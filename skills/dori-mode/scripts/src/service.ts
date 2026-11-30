@@ -14,6 +14,7 @@ import { freshnessTick } from "./freshness.ts";
 import { deadPaneTick } from "./dead-panes.ts";
 import { createLaneTerminal, isHcTerminal } from "./runtime/hc-panes.ts";
 import { startLaneEvents, type LaneEventSource } from "./lane-events.ts";
+import { panePresence } from "./panes.ts";
 import { syncRegistry } from "./sync.ts";
 import { sampleHost, guardTick } from "./host-guard.ts";
 import { canLaunch } from "./routing.ts";
@@ -79,6 +80,9 @@ export class DoriService {
   private startedAt = new Date().toISOString();
   private replay = { records: 0, lanes: 0 };
   private ingressHealth = new Map<string, { process: "starting" | "running" | "stopped" | "failed"; lastAcceptedAt?: string }>();
+  private capabilityHealth: { staleRejections: number; lastStaleAt: string | null; lastStaleAction: string | null } = {
+    staleRejections: 0, lastStaleAt: null, lastStaleAction: null,
+  };
   private lastHealth?: string;
   private ticks = new Set<string>();
   private lastTick = new Map<string, number>();
@@ -215,6 +219,7 @@ export class DoriService {
     this.phase = "ready"; this.writeHealth();
   }
   private healthSnapshot: Record<string, unknown> = {};
+  private laneEvents?: Pick<LaneEventSource, "live">;
   private writeHealth(): void {
     const value = { schemaVersion: 1, phase: this.phase, pid: process.pid, startedAt: this.startedAt, updatedAt: new Date().toISOString(), replay: this.replay, ...this.healthSnapshot };
     // Progress callbacks and idle observations need not rewrite identical state.
@@ -223,15 +228,20 @@ export class DoriService {
     atomicJson(join(this.config.stateDir, "service-health.json"), value); this.lastHealth = fingerprint;
   }
   setPhase(phase: ServicePhase): void { this.phase = phase; this.writeHealth(); }
+  setLaneEvents(source: Pick<LaneEventSource, "live">): void { this.laneEvents = source; }
   setIngressProcess(id: string, process: "starting" | "running" | "stopped" | "failed"): void {
     this.ingressHealth.set(id, { ...this.ingressHealth.get(id), process });
     this.healthSnapshot = { ...this.healthSnapshot, ingress: this.ingressStatus() }; this.writeHealth();
   }
-  private ingressStatus(): unknown[] {
-    return this.config.ingress.map(source => ({ id: source.id, process: this.ingressHealth.get(source.id)?.process ?? "starting",
-      lastAcceptedAt: this.ingressHealth.get(source.id)?.lastAcceptedAt ?? null,
-      // A child process alone is not evidence of the adapter's network state.
-      connection: "unverified", queued: this.inbox?.list().filter(row => row.source === source.id && row.state === "queued").length ?? 0 }));
+  private ingressStatus(rows = this.inbox.list()): unknown[] {
+    return this.config.ingress.map(source => {
+      const received = rows.filter(row => row.source === source.id);
+      return { id: source.id, process: this.ingressHealth.get(source.id)?.process ?? "starting",
+        lastAcceptedAt: this.ingressHealth.get(source.id)?.lastAcceptedAt ?? null,
+        // A child process alone is not evidence of the adapter's network state.
+        connection: "unverified", collected: received.length, delivered: received.filter(row => row.state === "sent").length,
+        queued: received.filter(row => row.state === "queued").length };
+    });
   }
   async health(): Promise<any> {
     const lead = await this.registry.read("lead"), rows = this.inbox.list();
@@ -244,8 +254,18 @@ export class DoriService {
     const queue = { queued: queued.length, unknown: rows.filter(row => row.state === "unknown").length, sending: rows.filter(row => row.state === "sending").length,
       oldestQueuedAt: oldest === undefined ? null : new Date(oldest).toISOString(), oldestQueuedAgeMs: oldest === undefined ? null : Math.max(0, this.deps.clock.now() - oldest) };
     const target = readWatchTarget(this.config.stateDir);
+    // Leave time for the launcher and operator health RPC deadlines.
+    const presence = target ? await panePresence(this.runner, target.binding.pane, Math.min(this.config.runtime.rpcTimeoutMs, 750)) : "unverified";
+    const events = { live: this.laneEvents?.live ?? false };
+    const paneMissing = presence === "missing";
+    const attach = "dori lead-attach --thread-id <UUID> --pane <ID> --cwd <DIR>";
+    const capability = this.capabilityHealth;
+    const next: string[] = [];
+    if (!events.live) next.push("dori serve");
+    if (paneMissing) next.push(attach);
+    if (capability.staleRejections) next.push(`After lead re-attach, refresh the adapter/bridge credentials using the scoped bridge returned by ${attach}.`);
     this.healthSnapshot = { delivery, queue, restart: this.leadRestarts.active() ? this.leadRestarts.status(this.leadRestarts.active()!.operationId) : null,
-      ingress: this.ingressStatus(), target: target ? { binding: target.binding, deliberateHold: target.deliberateHold, handoffPending: target.handoffPending, verified: false, source: "saved-binding" } : null }; this.writeHealth();
+      ingress: this.ingressStatus(rows), capability, events, next, target: target ? { binding: target.binding, deliberateHold: target.deliberateHold, handoffPending: target.handoffPending, verified: presence === "present", paneMissing, source: "saved-binding" } : null }; this.writeHealth();
     return { ...readJson<any>(join(this.config.stateDir, "service-health.json")), serviceReachable: true, sampledAt: new Date().toISOString() };
   }
   private activeHandoffPath(): string { return join(this.config.stateDir, "attachments", "handoff.json"); }
@@ -1195,7 +1215,15 @@ export class DoriService {
       const lead = await this.lane("lead");
       const pending = this.pendingHandoff();
       const instance = pending && pending.status !== "committed" ? pending.beforeAttachment.instance : this.attachment(lead).instance;
-      if (caller.role !== "lead" || caller.key !== "lead" || instance !== caller.instance) throw new Error("Stale lead capability");
+      if (caller.role !== "lead" || caller.key !== "lead" || instance !== caller.instance) {
+        this.capabilityHealth = {
+          staleRejections: this.capabilityHealth.staleRejections + 1,
+          lastStaleAt: new Date(this.deps.clock.now()).toISOString(),
+          // RPC actions are lowercase names; never retain arbitrary payloads or UUID credentials.
+          lastStaleAction: typeof action === "string" && /^[a-z]+(?:-[a-z]+)*$/.test(action) && action.length <= 64 ? action : null,
+        };
+        throw new Error("Stale lead capability");
+      }
       if (pending && !["health", "status"].includes(action)) throw new Error("Lead handoff incomplete; dispatch held");
     }
     if (action === "health") {
@@ -1740,6 +1768,7 @@ const serveService = async (config: DoriConfig): Promise<void> => {
   let stopping = false;
   const timer = setInterval(() => { void service.tick(); }, 1000);
   const laneEvents: LaneEventSource = await startLaneEvents(service.registry);
+  service.setLaneEvents(laneEvents);
   const guard = { alerting: false }; let guardBusy = false;
   const monitor = setInterval(() => {
     if (guardBusy) return; guardBusy = true;
