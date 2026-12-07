@@ -62,7 +62,26 @@ if(scenario==="reply"){
  const a={thread:"owner-thread",text:"hello",operationId:"reply"};await h("reply",a);await h("reply",a);assert.equal(hooks,1);await assert.rejects(h("reply",{...a,thread:"another"}),/different content/);assert.equal(ctx.outbox.get("reply").state,"sent");
 }
 if(scenario==="process"){
- cfg.ingress[0].command=[process.execPath,"-e",'console.log(JSON.stringify({id:"process",user:"owner",thread:"worker-thread",text:"adapter"}));setInterval(()=>{},1000)'];const stop=startPiIngress(ctx);const deadline=Date.now()+5000;while(!ctx.inbox.list().length&&Date.now()<deadline)await Bun.sleep(10);assert.equal(ctx.inbox.list().length,1);await stop();await stop();assert.equal(sends,1);
+ const ackFile=Bun.file(dir+"/adapter-ack.json");
+ cfg.ingress[0].command=[process.execPath,"-e",[
+   'console.error("INGRESS_TEST_DIAGNOSTIC");',
+   'console.log(JSON.stringify({id:"process",user:"owner",thread:"worker-thread",text:"adapter"}));',
+   'for await (const line of console) { await Bun.write('+JSON.stringify(ackFile.name)+', line); break; }',
+   'setInterval(()=>{},1000);',
+ ].join("\n")];
+ const stop=startPiIngress(ctx);
+ try {
+   const deadline=Date.now()+5000;
+   let ack;
+   while(Date.now()<deadline){
+     try { ack=await ackFile.json();break; } catch(error) {
+       if(error.code!=="ENOENT"&&!(error instanceof SyntaxError))throw error;
+       await Bun.sleep(10);
+     }
+   }
+   assert.deepEqual(ack,{ack:"process",thread:"worker-thread"});
+   assert.equal(ctx.inbox.list().length,1);assert.equal(sends,1);
+ } finally { await stop();await stop(); }
 }
 console.log("OK "+scenario);
 `;
@@ -73,7 +92,8 @@ for (const scenario of ["input", "epochs", "ingress", "approvals", "records", "h
       const script = join(dir, "check.ts"); writeFileSync(script, fixture.replace("ROOT", JSON.stringify(root)));
       const child = Bun.spawn([process.execPath, script, scenario, dir], { stdout: "pipe", stderr: "pipe" });
       const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-      expect({ code, err: err.trim() }).toEqual({ code: 0, err: "" }); expect(out.trim()).toBe(`OK ${scenario}`);
+      expect({ code, err: err.trim() }).toEqual({ code: 0, err: scenario === "process" ? "INGRESS_TEST_DIAGNOSTIC" : "" });
+      expect(out.trim()).toBe(`OK ${scenario}`);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 10000);
 }

@@ -102,7 +102,7 @@ export const startPiIngress = (ctx: PiContext, accept: (source: IngressConfig,ev
       for (let attempt = 0; !stopping; attempt++) {
         let child: ReturnType<typeof Bun.spawn> | undefined;
         try {
-          child = Bun.spawn(source.command, { stdin: "pipe", stdout: "pipe", stderr: "ignore" }); children.add(child);
+          child = Bun.spawn(source.command, { stdin: "pipe", stdout: "pipe", stderr: "inherit" }); children.add(child);
           health(ctx, source.id, { process: "running" });
           const decoder = new TextDecoder(); let pending = "";
           for await (const chunk of child.stdout as ReadableStream<Uint8Array>) {
