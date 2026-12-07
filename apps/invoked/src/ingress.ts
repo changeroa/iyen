@@ -1,6 +1,6 @@
+import { getAgentByName } from "agents";
 import { parseCreate, sha256 } from "./protocol.ts";
-import type { Reply } from "./run-store.ts";
-import type { Env } from "./runner.ts";
+import type { Env, Reply } from "./run-agent.ts";
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const reply = (r: Reply) => json(r.body, r.status);
@@ -22,17 +22,16 @@ export async function handle(req: Request, env: Env): Promise<Response> {
     if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
     let body;
     try { body = parseCreate(await req.json()); } catch (error) { return json({ error: error instanceof Error ? error.message : "invalid request" }, 400); }
-    // The (lead, launch_id) pair names the object, so a retried create reaches the same run.
-    return reply(await env.RUNS.get(env.RUNS.idFromName(`${lead}\n${body.launch_id}`)).create(lead, body));
+    // The run id names the object and is derived from (lead, launch_id), so a retried create reaches the same run.
+    const runId = await sha256(`${lead}\n${body.launch_id}`);
+    return reply(await (await getAgentByName(env.RUNS, runId)).create(lead, body));
   }
   const route = /^\/runs\/([0-9a-f]{64})(\/cancel)?$/.exec(url.pathname);
   if (!route) return json({ error: "not found" }, 404);
-  let id: DurableObjectId;
-  try { id = env.RUNS.idFromString(route[1]!); } catch { return json({ error: "run not found" }, 404); }
-  const stub = env.RUNS.get(id);
-  if (route[2]) return req.method === "POST" ? reply(await stub.cancel(lead)) : json({ error: "method not allowed" }, 405);
+  const run = await getAgentByName(env.RUNS, route[1]!);
+  if (route[2]) return req.method === "POST" ? reply(await run.cancel(lead)) : json({ error: "method not allowed" }, 405);
   if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
   const after = Number(url.searchParams.get("after_seq") ?? "0");
   if (!Number.isSafeInteger(after) || after < 0) return json({ error: "after_seq must be a nonnegative integer" }, 400);
-  return reply(await stub.read(lead, after));
+  return reply(await run.read(lead, after));
 }

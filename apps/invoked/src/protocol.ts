@@ -14,7 +14,7 @@ export type CreateRun = {
   allowed_tools: string[];
 };
 export type RunEvent = { seq: number; kind: EventKind; summary: string; evidence_refs: string[]; created_at: string };
-export type RunView = { run_id: string; status: RunStatus; step: number; last_seq: number; events: RunEvent[]; more: boolean };
+export type RunView = { run_id: string; status: RunStatus; last_seq: number; events: RunEvent[]; more: boolean };
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:#-]{0,127}$/;
 const text = (value: unknown, name: string, max: number): string => {

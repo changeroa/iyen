@@ -4,19 +4,23 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 export const MCP_URL = "https://mcp.test/mcp";
-export const MODEL_URL = "https://model.test/v1/chat/completions";
+export const LITELLM_BASE_URL = "https://llm.test/v1";
+const MODEL_URL = `${LITELLM_BASE_URL}/chat/completions`;
 export const SKILL_URI = "skill://iyen/cf-demo";
 
 const hex = (value: string) => new Bun.CryptoHasher("sha256").update(value).digest("hex");
 export const tokens = (entries: Record<string, string>) => JSON.stringify(Object.fromEntries(Object.entries(entries).map(([token, lead]) => [hex(token), lead])));
 
-let bundled: string | undefined;
-async function script(): Promise<string> {
-  if (bundled) return bundled;
-  const built = await Bun.build({ entrypoints: [resolve(import.meta.dir, "../src/index.ts")], target: "browser", format: "esm", external: ["cloudflare:workers"] });
+// pi-ai loads its provider API lazily, so the bundle is split and every chunk is handed to Miniflare as a module.
+let bundled: Promise<{ modulesRoot: string; modules: { type: "ESModule"; path: string }[] }> | undefined;
+const bundle = () => bundled ??= (async () => {
+  const modulesRoot = mkdtempSync(join(tmpdir(), "invoked-bundle-"));
+  const built = await Bun.build({ entrypoints: [resolve(import.meta.dir, "../src/index.ts")], outdir: modulesRoot, splitting: true, target: "browser",
+    format: "esm", external: ["cloudflare:*", "node:*"], naming: { entry: "index.js", chunk: "[name]-[hash].js" } });
   if (!built.success) throw new AggregateError(built.logs, "Worker bundle failed");
-  return bundled = await built.outputs[0]!.text();
-}
+  const paths = built.outputs.map(output => output.path).sort((a, b) => Number(b.endsWith("/index.js")) - Number(a.endsWith("/index.js")));
+  return { modulesRoot, modules: paths.map(path => ({ type: "ESModule" as const, path })) };
+})();
 
 export type ToolCall = { name: string; args: Record<string, unknown> };
 export type ModelTurn = { tool?: ToolCall; content?: string };
@@ -74,16 +78,19 @@ export class Doubles {
     const g = this.modelGates.get(index);
     if (g) { g.markStarted(); await g.wait; }
     const turn = this.turns[body.messages.filter(m => m.role === "assistant").length] ?? { content: "no scripted turn" };
-    const message = turn.tool
-      ? { role: "assistant", content: null, tool_calls: [{ id: `call_${index}`, type: "function", function: { name: turn.tool.name, arguments: JSON.stringify(turn.tool.args) } }] }
+    const delta = turn.tool
+      ? { role: "assistant", tool_calls: [{ index: 0, id: `call_${index}`, type: "function", function: { name: turn.tool.name, arguments: JSON.stringify(turn.tool.args) } }] }
       : { role: "assistant", content: turn.content ?? "" };
-    return Response.json({ choices: [{ index: 0, message, finish_reason: turn.tool ? "tool_calls" : "stop" }] });
+    const chunk = (choice: unknown) => `data: ${JSON.stringify({ id: `c${index}`, object: "chat.completion.chunk", choices: [choice] })}\n\n`;
+    return new Response(chunk({ index: 0, delta, finish_reason: null }) + chunk({ index: 0, delta: {}, finish_reason: turn.tool ? "tool_calls" : "stop" }) + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } });
   }
 }
 
 export const call = (name: string, args: Record<string, unknown> = {}): ModelTurn => ({ tool: { name, args } });
+export const mcpCall = (name: string, args: Record<string, unknown> = {}): ModelTurn => call("mcp_tool", { name, arguments: args });
 
-export type Bindings = { LEAD_TOKENS: string; ALLOWED_TOOLS?: string; STEP_DELAY_MS?: string; MAX_STEPS?: string };
+export type Bindings = { LEAD_TOKENS: string; ALLOWED_TOOLS?: string; MAX_TURNS?: string };
 export class LocalWorker {
   readonly dir = mkdtempSync(join(tmpdir(), "invoked-do-"));
   mf: Miniflare | undefined;
@@ -94,9 +101,9 @@ export class LocalWorker {
   async start(bindings: Partial<Bindings> = {}): Promise<this> {
     this.bindings = { ...this.bindings, ...bindings };
     this.mf = new Miniflare({
-      modules: true, script: await script(), compatibilityDate: "2025-09-01", host: "127.0.0.1", port: this.port,
-      durableObjects: { RUNS: { className: "RunStore", useSQLite: true } }, durableObjectsPersist: this.dir,
-      bindings: { ALLOWED_TOOLS: "notes.write", STEP_DELAY_MS: "0", SKILLAR_MCP_URL: MCP_URL, MODEL_URL, MODEL_NAME: "double", ...this.bindings },
+      ...await bundle(), compatibilityDate: "2026-07-30", compatibilityFlags: ["nodejs_compat"], host: "127.0.0.1", port: this.port,
+      durableObjects: { RUNS: { className: "RunAgent", useSQLite: true } }, durableObjectsPersist: this.dir,
+      bindings: { ALLOWED_TOOLS: "notes.write", SKILLAR_MCP_URL: MCP_URL, LITELLM_BASE_URL, LITELLM_KEY: "test-key", MODEL_ID: "double", ...this.bindings },
       outboundService: req => this.doubles.handle(req as unknown as Request) as any,
     });
     const url = await this.mf.ready;
