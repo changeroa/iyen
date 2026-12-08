@@ -108,8 +108,56 @@ the lead's hc terminal and then `iyen serve`.
 - `Managed Pi launch outcome unknown`: an earlier start left a host terminal.
   Keep that terminal and retry `iyen pi` with the same arguments so the service
   can reconcile it; do not delete it first.
-- Messages from people who are not owners are ignored unless you ran setup with `--guests`.
+- By default, messages from people who are not owners are ignored unless you ran setup with `--guests` or opted into the restricted Slack work pilot.
 - Voice messages are not transcribed.
+
+## Slack work pilot
+
+Add `slackWork` to the `slack` ingress entry in local `pi.json`. Example with fictional IDs:
+
+```json
+{
+  "channelOwnerUserIds": { "CEXAMPLE": ["UDELEGATE"] },
+  "guestWork": ["CEXAMPLE"],
+  "scopedReviewUserIds": ["UREVIEWER"]
+}
+```
+
+Use the Slack app's bot token for pilot replies. A channel delegate can run
+`iyen work pause <lane-key>` in the Slack thread assigned to a non-lead lane.
+Guests can run `iyen work text-stats <text>` in a configured channel. This uses
+no model or shell and posts only the counts, as the bot in the source thread.
+Restricted free-form messages are not forwarded to the lead. The global owner
+keeps the existing conversation and control paths. With `slackWork` enabled,
+role-bot replies are also refused, even for existing handoffs. Do not enable
+this pilot on an ingress that must deliver handoff replies to the lead.
+
+Explicit requests for protected operations are recorded in
+`<stateDir>/pi/slack-work/owner-decisions.json`. The file is an operator review
+ledger, not an execution queue or a thread-state transition. The pilot has no
+review/media executor, automatic approval, cross-thread delivery, or isolated
+general-purpose guest lane. Keep those paths disabled until separately verified.
+
+### Offline guest sandbox (optional Linux pilot)
+
+Set `isolatedTextStats: true` in `slackWork` to run `text-stats` in a disposable
+container. This requires a trusted local Docker daemon already available at
+`/var/run/docker.sock` and the `guestSandboxImage` digest in
+`skills/dori-mode/scripts/src/pi/guest-sandbox.ts` preloaded by an operator.
+Do not grant Docker access to the guest worker or add privileges to a service
+solely to enable this pilot. The launcher is trusted; the worker receives only
+text on stdin and has no host mounts, host environment, or network access. It
+returns only counts to the ingress process, which owns the same-thread bot reply.
+An unavailable or busy sandbox returns `executor-unavailable` without retrying
+on the host or forwarding to the lead. Leaving the option unset preserves the
+original model-free pilot. No subscription or API model is invoked in either mode.
+
+On a Linux test host with the pinned image already present, run
+`IYEN_TEST_GUEST_DOCKER=1 bun test test/guest-sandbox.test.ts test/pi-common.test.ts`
+from `skills/dori-mode/scripts` to test the real Docker and Slack ingress boundary.
+This does not verify production isolation or subscription billing. Keep general
+model-backed guest work disabled until a dedicated route enforces subscription-only
+access and fails closed on quota exhaustion without paid fallback.
 
 ## Advanced setup
 

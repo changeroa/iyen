@@ -362,7 +362,11 @@ export async function handleLanes(ctx: PiContext, action: string, args: any, cal
   if (lane.kind === "cf") return handleCfLane(ctx, action, args, lane);
   targetOf(lane);
   const deps = ctx.flow(lane);
-  if (action === "pause") return pauseLane(deps, lane, args.note ?? "Owner requested pause");
+  if (action === "pause") {
+    if (args.expectedSlackThread !== undefined && (lane.role === "lead" || lane.thread !== args.expectedSlackThread || statusOf(lane) === "closed"))
+      throw new Error("Slack pause belongs to another lane or thread");
+    return pauseLane(deps, lane, args.note ?? "Owner requested pause");
+  }
   if (action === "resume") {
     if (["working", "not-done"].includes(statusOf(lane)) && !lane.dispatchBlocked && !lane.holdReason)
       return { lane, lines: [`RESUMED ${key} already`], code: 0 };
