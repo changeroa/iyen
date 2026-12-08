@@ -1,0 +1,17 @@
+{
+  // Local only in this repository: `bun run dev` (wrangler dev) or the Miniflare tests. Same shape as talk-pi's agent/wrangler.jsonc.
+  "name": "iyen-invoked",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "durable_objects": { "bindings": [{ "name": "RUNS", "class_name": "RunAgent" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RunAgent"] }],
+  // Secrets: LEAD_TOKENS, SKILLAR_MCP_TOKEN, LITELLM_BASE_URL, LITELLM_KEY (wrangler secret / .dev.vars), as in talk-pi.
+  "vars": {
+    "ALLOWED_TOOLS": "",
+    "SKILLAR_MCP_URL": "https://skillar.sh/mcp",
+    "MODEL_ID": "talk-pi-sol",
+    "MAX_TURNS": "40"
+  }
+}
