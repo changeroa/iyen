@@ -170,7 +170,7 @@ describe("Pi terminal lifecycle", () => {
   });
   test("reconciles and removes a failed launch that already finished", async () => {
     edit(s => { s.mode.runFailure = true; s.mode.finishedRun = true; });
-    await expect(transport.startPi(cfg, spec)).rejects.toThrow("fingerprint/cwd mismatch");
+    await expect(transport.startPi(cfg, spec)).rejects.toThrow("exited before reporting startup readiness");
     expect(state().terminals).toHaveLength(0);
     expect(calls().some(c => c.args[0] === "kill")).toBe(false);
   });
@@ -337,4 +337,26 @@ describe("Pi positive recovery evidence", () => {
     expect(state().hostCalls).toHaveLength(0);
     expect(calls().some(c => ["kill", "rm"].includes(c.args[0]!))).toBe(false);
   });
+});
+
+test("Pi profile validation uses the configured machine and rejects unsupported effort or an unknown model", async () => {
+  cfg.machines.oracle!.agentDir = join(dir, "target-profile");
+  writeFileSync(cfg.machines.oracle!.binary, `console.log('provider model context max-out thinking images\\nopenai basic 16K 4K no yes');`);
+  const remote = { ...spec, on: "oracle", model: "openai/basic" };
+  await expect(transport.validatePiProfile(cfg, { ...remote, effort: "low" })).rejects.toThrow("openai/basic does not support effort low");
+  await transport.validatePiProfile(cfg, { ...remote, effort: "off" });
+  await expect(transport.validatePiProfile(cfg, { ...remote, model: "openai/missing" })).rejects.toThrow("not available on oracle");
+  expect(calls().every(call => call.args[0] === "exec" && call.args.includes("oracle") && call.stdin?.includes("target-profile"))).toBe(true);
+});
+
+test("startup absence refuses a terminal with partial identity or an unreadable machine", async () => {
+  const remote = { ...spec, on: "oracle" };
+  await transport.assertPiStartupAbsent(cfg, remote);
+  edit(s => { s.terminals = [{ address: "oracle/t1", labels: { "dori.pi.key": spec.key }, state: "finished" }]; });
+  await expect(transport.assertPiStartupAbsent(cfg, remote)).rejects.toThrow("terminal exists or identity is ambiguous");
+  edit(s => { s.mode.getUnavailable = true; });
+  await expect(transport.assertPiStartupAbsent(cfg, remote)).rejects.toThrow("outcome unknown");
+  edit(s => { s.mode.unreachable = true; s.terminals = []; });
+  await expect(transport.assertPiStartupAbsent(cfg, remote)).rejects.toThrow("machine observation unavailable");
+  expect(calls().every(call => ["ls", "get"].includes(call.args[0]!))).toBe(true);
 });

@@ -15,6 +15,10 @@ let PiService: typeof import("../src/pi/service.ts").PiService;
 const bundleDir = mkdtempSync(join(tmpdir(), "pi-lanes-bundle-"));
 const fixtureSymbol = Symbol.for("iyen.pi-lanes.test.transport");
 const transport = {
+  validatePiProfile: async (_cfg: unknown, spec: PiLaunch) => {
+    if (spec.model === "provider/basic" && spec.effort !== "off") throw new Error(`Pi model ${spec.model} does not support effort ${spec.effort}`);
+  },
+  assertPiStartupAbsent: async () => { if (absenceError) throw new Error("Pi startup absence unconfirmed"); },
   startPi: async (_cfg: unknown, spec: PiLaunch): Promise<PiTarget> => {
     starts.push(spec);
     const lane = await ctx.registry.read(spec.key);
@@ -31,7 +35,8 @@ const transport = {
   },
   callPi: async (target: PiTarget, action: string) => {
     controls.push({ target, action });
-    return { ...target, threadId: target.sessionId, state: nativeState, held: action === "hold", goal: null, ...profile, ...snapshotPatch };
+    const started = starts.find(spec => spec.instance === target.instance) ?? profile;
+    return { ...target, threadId: target.sessionId, state: nativeState, held: action === "hold", goal: null, model: started.model, effort: started.effort, ...snapshotPatch };
   },
   machineRun: async (_cfg: unknown, on: string | undefined, argv: readonly string[], opts?: RunOptions) => {
     commands.push({ on, argv: [...argv], opts });
@@ -61,7 +66,7 @@ beforeAll(async () => {
       plugins: [{ name: "lane-fixture-transport", setup(build) {
         build.onResolve({ filter: /^\.\/transport\.ts$/ }, () => ({ path: "transport", namespace: "lane-fixture" }));
         build.onLoad({ filter: /.*/, namespace: "lane-fixture" }, () => ({ loader: "js", contents:
-          'const t=globalThis[Symbol.for("iyen.pi-lanes.test.transport")]; export const withPiServiceCalls=(_hook,effect)=>effect(); export const leadInstructions=()=>""; export const findPi=async()=>undefined; export const exitedPi=async()=>false; export const startPi=(...a)=>t.startPi(...a); export const stopPi=(...a)=>t.stopPi(...a); export const inspectPiTerminal=(...a)=>t.inspectPiTerminal(...a); export const callPi=(...a)=>t.callPi(...a); export const machineRun=(...a)=>t.machineRun(...a);' }));
+          'const t=globalThis[Symbol.for("iyen.pi-lanes.test.transport")]; export const withPiServiceCalls=(_hook,effect)=>effect(); export const leadInstructions=()=>""; export const findPi=async()=>undefined; export const exitedPi=async()=>false; export const validatePiProfile=(...a)=>t.validatePiProfile(...a); export const assertPiStartupAbsent=(...a)=>t.assertPiStartupAbsent(...a); export const startPi=(...a)=>t.startPi(...a); export const stopPi=(...a)=>t.stopPi(...a); export const inspectPiTerminal=(...a)=>t.inspectPiTerminal(...a); export const callPi=(...a)=>t.callPi(...a); export const machineRun=(...a)=>t.machineRun(...a);' }));
       } }] });
     if (!built.success) throw new AggregateError(built.logs, "Could not build lane fixture");
     await Bun.write(join(bundleDir, `${entry}.mjs`), built.outputs[0]!);
@@ -74,6 +79,7 @@ afterAll(() => { delete (globalThis as any)[fixtureSymbol]; rmSync(bundleDir, { 
 let dir: string, ctx: PiContext;
 let starts: PiLaunch[], stops: PiTarget[], controls: { target: PiTarget; action: string }[];
 let commands: { on?: string; argv: string[]; opts?: RunOptions }[];
+let absenceError: boolean;
 let missing: Set<string>, startError: boolean, stopError: boolean, inputError: boolean, worktreeError: boolean;
 let adopted: PiTarget | undefined, snapshotPatch: Record<string, unknown>, nativeState: string;
 let dirty: string, ahead: string, branchHead: string | undefined;
@@ -90,7 +96,7 @@ const sample = async (argv: readonly string[]) => {
 const head = "a".repeat(40), profile = { model: "provider/model", effort: "high" };
 const admin: PiCaller = { role: "admin" };
 const makeTarget = (spec: PiLaunch): PiTarget => ({ key: spec.key, instance: spec.instance, machine: spec.on,
-  address: spec.on ? `${spec.on}:t-lane` : "t-lane", cwd: spec.cwd, sessionId: spec.sessionId ?? `session-${spec.instance}`,
+  address: `${spec.on ? spec.on + "/" : ""}t${starts.length}`, cwd: spec.cwd, sessionId: spec.sessionId ?? `session-${spec.instance}`,
   sessionFile: spec.sessionFile ?? `/native/${spec.instance}.jsonl`, controlDir: `/native/control/${spec.instance}`, node: "/usr/bin/node" });
 const baseArgs = () => ({ key: "lane-one", title: "Lane one", brief: join(dir, "brief.md"), done: 'command ["verify"]',
   cwd: localCwd, ...profile, operationId: "launch-one" });
@@ -100,6 +106,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "pi-lanes-"));
   localCwd = join(dir, "repo"); mkdirSync(localCwd);
   resources = { memFreePct: 80, diskFreeGb: 100 }; sampleError = false;
+  absenceError = false;
   starts = []; stops = []; controls = []; commands = []; missing = new Set(); startError = false; stopError = false; inputError = false;
   adopted = undefined; snapshotPatch = {}; nativeState = "idle"; dirty = ""; ahead = "0"; branchHead = head; worktreeError = false;
   const common = { ...defaultConfig("/operator"), stateDir: dir, defaultCwd: localCwd };
@@ -439,4 +446,60 @@ test("an absent receipt cannot produce STARTUP_OK", async () => {
   ctx.input = async () => ({ turnId: "" });
   expect((await launch()).startup).toStartWith("STARTUP_UNCONFIRMED");
   expect(ctx.operations.get("launch-one")?.state).toBe("unknown"); expect((await get()).dispatchBlocked).toBe(true);
+});
+
+test("smokeA reports the exact key rule without creating a lane or touching the host", async () => {
+  await expect(launch({ key: "smokeA" })).rejects.toThrow('Invalid lane key "smokeA"; expected /^[a-z0-9][a-z0-9._-]{1,60}$/');
+  expect(await ctx.registry.list()).toEqual([]);
+  expect(commands).toEqual([]);
+  expect(starts).toEqual([]);
+});
+
+test("unsupported effort stops before registration; the same model works with off", async () => {
+  await expect(launch({ model: "provider/basic", effort: "low", worktree: true })).rejects.toThrow("Pi model provider/basic does not support effort low");
+  expect(await ctx.registry.list()).toEqual([]);
+  expect(starts).toEqual([]);
+  expect(existsSync(join(dir, "briefs"))).toBe(false);
+  expect(commands.some(call => call.argv.includes("worktree"))).toBe(false);
+  expect((await launch({ model: "provider/basic", effort: "off", operationId: "off" })).startup).toStartWith("STARTUP_OK");
+});
+
+for (const action of ["close", "retire"]) {
+  test(`${action} closes a persisted unbound startup only after proving terminal absence`, async () => {
+    startError = true;
+    await expect(launch()).rejects.toThrow("spawn outcome unknown");
+    ctx.operations = new Mailbox(dir, "operations");
+    const lane = await get();
+    expect(lane).toMatchObject({ status: "working", runtime: { state: "starting" } });
+    const args = { key: lane.key, operationId: "retire-failed-start", evidence: "Startup failed", expectedInstance: lane.runtime!.hostInstanceId,
+      expectedGeneration: lane.runtime!.generation, expectedTerminalId: "absent" };
+    absenceError = true;
+    await expect(handleLanes(ctx, action, args, admin)).rejects.toThrow("absence unconfirmed");
+    expect((await get()).status).toBe("working");
+    absenceError = false;
+    if (action === "retire") await expect(handleLanes(ctx, action, { ...args, expectedGeneration: 99 }, admin)).rejects.toThrow("instance and generation");
+    const result = await handleLanes(ctx, action, args, admin);
+    expect(result).toMatchObject(action === "close" ? { closed: true } : { retired: true, runtimeStop: "not-addressable" });
+    expect(await handleLanes(ctx, action, args, admin)).toMatchObject(action === "close" ? { closed: true } : { retired: true });
+    expect(await get()).toMatchObject({ status: "closed", runtime: { state: "stopped" } });
+    expect(await Bun.file(lane.brief).exists()).toBe(true);
+    expect(stops).toEqual([]);
+  });
+}
+
+test("two independently bound lanes complete the service lifecycle without cross-lane close", async () => {
+  const service = new PiService(ctx);
+  const a = await service.handle("launch", baseArgs());
+  const b = await service.handle("launch", { ...baseArgs(), key: "lane-two", operationId: "launch-two" });
+  expect(a.lane.pi.address).not.toBe(b.lane.pi.address);
+  for (const key of ["lane-one", "lane-two"]) {
+    expect(await service.handle("status", { key })).toMatchObject({ key, status: "working" });
+    const operationId = `smoke:${key}`, text = `Check ${key}`;
+    const sent = await service.handle("input", { key, text, operationId });
+    expect(sent.turnId).toBeString();
+    expect(await service.handle("input-status", { key, text, operationId })).toMatchObject({ turnId: sent.turnId });
+    expect(await service.handle("close", { key })).toMatchObject({ closed: true });
+    expect(await service.handle("status", { key })).toMatchObject({ status: "closed" });
+  }
+  expect(stops.map(target => target.address)).toEqual([a.lane.pi.address, b.lane.pi.address]);
 });

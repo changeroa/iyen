@@ -86,6 +86,28 @@ export async function machineRun(cfg: PiConfig, on: string | undefined, argv: re
   return execute(machineConfig(cfg, on), on, argv, opts, input);
 }
 
+export async function validatePiProfile(cfg: PiConfig, spec: Pick<PiLaunch, "on" | "cwd" | "model" | "effort">): Promise<void> {
+  const { on, cwd, model, effort } = spec;
+  if (model.startsWith("-") || /[\s:\x00-\x1f]/.test(model)) throw new Error(`Invalid exact Pi model ${JSON.stringify(model)}`);
+  if (!["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(effort))
+    throw new Error(`Invalid Pi effort ${JSON.stringify(effort)}; expected off, minimal, low, medium, high, xhigh or max`);
+  const machine = machineConfig(cfg, on);
+  const result = await machineRun(cfg, on, [machine.node, machine.binary, "--list-models", ...(machine.agentDir ? ["--agent-dir", machine.agentDir] : [])], { cwd });
+  if (result.code !== 0) throw new Error(`Cannot verify Pi model availability on ${on ?? "local"} (${result.code})`);
+  // Pi 1.8 lists available models for the selected profile without opening a session.
+  const lines = result.out.trim().split(/\r?\n/).map(line => line.trim().split(/\s+/));
+  const header = lines.findIndex(row => row.join(" ") === "provider model context max-out thinking images");
+  if (header < 0) throw new Error(`Cannot verify Pi model ${model} on ${on ?? "local"}; no readable model catalog`);
+  const rows = lines.slice(header + 1);
+  if (rows.some(row => row.length !== 6 || !["yes", "no"].includes(row[4]!)))
+    throw new Error(`Cannot verify Pi model ${model}; invalid model catalog`);
+  const matches = rows.filter(([provider, id]) => model === id || model === `${provider}/${id}`);
+  if (matches.length === 0) throw new Error(`Pi model ${model} is not available on ${on ?? "local"}`);
+  if (matches.length > 1) throw new Error(`Ambiguous Pi model ${model}; specify provider/model`);
+  if (effort !== "off" && matches[0]![4] === "no")
+    throw new Error(`Pi model ${model} does not support effort ${effort}; use --effort off`);
+}
+
 const DEPLOY = String.raw`
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 let temp;
@@ -272,6 +294,24 @@ async function launches(target: Omit<PiTarget, "address" | "sessionId" | "sessio
   }
   return matches;
 }
+/** An unbound lane has no address to stop. Even a partial identity or a
+ * finished terminal must be reconciled, not treated as absent. */
+export async function assertPiStartupAbsent(cfg: PiConfig, scope: Pick<PiLaunch, "on" | "cwd" | "instance" | "key">): Promise<void> {
+  const { on, cwd, instance, key } = scope;
+  const machine = machineConfig(cfg, on);
+  if (!absolute(cwd) || !nonempty(instance) || !nonempty(key)) throw new Error("Incomplete Pi startup identity; outcome unknown");
+  const controlDir = control(machine, instance);
+  const expected = fingerprint({ machine: on, cwd, instance, key, node: machine.node, controlDir });
+  for (const row of await listing(on)) {
+    if (addressMachine(row.address) !== on) continue;
+    const full = parsed<Terminal>(await hc(["get", "--json", row.address]), "Pi startup absence inspection");
+    if (full?.address !== row.address || !full.labels || typeof full.labels !== "object" || Array.isArray(full.labels))
+      throw new Error("Pi terminal identity unreadable; startup absence unconfirmed");
+    if ([row.labels, full.labels].some(labels => labels?.[`${LABEL}instance`] === instance ||
+      labels?.[`${LABEL}key`] === key || labels?.[`${LABEL}control-dir`] === controlDir || labels?.[`${LABEL}fingerprint`] === expected))
+      throw new Error("Pi startup terminal exists or identity is ambiguous; reconcile target identity");
+  }
+}
 // The service reads its configured Iyen persona locally. Only a selected lead
 // receives this context, via a private file on that machine (never hc argv).
 export function leadInstructions(cfg: PiConfig): string {
@@ -342,7 +382,8 @@ export async function startPi(cfg: PiConfig, spec: PiLaunch): Promise<PiTarget> 
   const deadline = Date.now() + startupMs;
   try {
     for (;;) {
-      await terminal(pending, true, Math.max(1, Math.min(RPC_MS, deadline - Date.now())));
+      const observed = await terminal(pending, false, Math.max(1, Math.min(RPC_MS, deadline - Date.now())));
+      if (observed.state === "finished") throw new Error("Pi host exited before reporting startup readiness");
       let snapshot: any;
       try { snapshot = await hostCall<any>(pending, "inspect", {}, Math.max(1, Math.min(RPC_MS, deadline - Date.now()))); }
       catch (error) {

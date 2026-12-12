@@ -14,7 +14,8 @@ let sends=0,lookups=0,inspects=0,busy=true,held=false,approval=false,steerReady=
 let lose=false,uncertain=false,changeEpoch=false,block=false,defer=false,malformed=false,release,request,finished;
 const inputs=[];
 const receipts=new Map();
-mock.module(root+"pi/transport.ts",()=>({withPiServiceCalls:(_authorize,fn)=>fn(),callPi:async(t,a,v)=>{
+mock.module(root+"pi/transport.ts",()=>({withPiServiceCalls:(_authorize,fn)=>fn(),
+ assertPiStartupAbsent:()=>{throw Error("unexpected startup cleanup");},validatePiProfile:()=>{throw Error("unexpected lane launch");},callPi:async(t,a,v)=>{
  if(a==="inspect"){inspects++;return {...t,threadId:t.sessionId,native:true,state:approval?"waiting_approval":busy?"running":"idle",held,inputReady:!busy&&!held&&!approval,steerReady:busy&&!held&&!approval&&steerReady};}
  if(a==="operation"){lookups++;return receipts.get(v.operationId)||{};}
  if(a==="input"){
