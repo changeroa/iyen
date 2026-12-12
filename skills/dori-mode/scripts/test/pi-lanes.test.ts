@@ -85,6 +85,7 @@ let adopted: PiTarget | undefined, snapshotPatch: Record<string, unknown>, nativ
 let dirty: string, ahead: string, branchHead: string | undefined;
 let localCwd: string, resources: { memFreePct: number; diskFreeGb: number }, sampleError: boolean;
 const isSample = (argv: readonly string[]) => ["sysctl", "memory_pressure", "df", "cat"].includes(argv[0]!);
+const isCwdCheck = (argv: readonly string[]) => argv[0]?.endsWith("node") && argv[1] === "-e" && argv[2]?.includes(".statSync(");
 const sample = async (argv: readonly string[]) => {
   if (!isSample(argv)) throw new Error(`Operator runner must not run target command ${argv.join(" ")}`);
   if (sampleError) throw new Error("Host sample unavailable");
@@ -148,7 +149,7 @@ for (const on of [undefined, "oracle"]) {
       expect(await ctx.registry.list()).toEqual([]); expect(ctx.inbox.list()).toEqual([]);
       expect(existsSync(join(dir, "briefs"))).toBe(false);
       expect(starts).toEqual([]); expect(stops).toEqual([]); expect(controls).toEqual([]);
-      expect(commands.every(call => call.on === on && isSample(call.argv))).toBe(true);
+      expect(commands.every(call => call.on === on && (isCwdCheck(call.argv) || isSample(call.argv)))).toBe(true);
       ctx.operations = new Mailbox(dir, "operations");
       await expect(launch({ ...args, title: "Changed intent" })).rejects.toThrow("different content");
       expect((await launch(args)).queued).toBe(true);
@@ -168,7 +169,8 @@ test("an unavailable admission sample remains queued and can retry after recover
   await expect(launch({ worktree: true })).rejects.toThrow("Host sample unavailable");
   const instance = (ctx.operations.get("launch-one")!.metadata as any).instance;
   expect(ctx.operations.get("launch-one")?.state).toBe("queued");
-  expect(await ctx.registry.list()).toEqual([]); expect(starts).toEqual([]); expect(commands).toEqual([]);
+  expect(await ctx.registry.list()).toEqual([]); expect(starts).toEqual([]);
+  expect(commands.map(call => isCwdCheck(call.argv))).toEqual([true]);
   expect(existsSync(join(dir, "briefs"))).toBe(false);
   ctx.operations = new Mailbox(dir, "operations"); sampleError = false;
   await launch({ worktree: true }); expect(starts[0]?.instance).toBe(instance);
@@ -245,7 +247,8 @@ test("the actual iyen entrypoint keeps denied launches retryable through the Pi 
     expect(await invoke(4)).toMatchObject({ queued: true, retryable: true, operationId: "entry-launch" });
     const instance = (ctx.operations.get("entry-launch")!.metadata as any).instance;
     expect(ctx.operations.get("entry-launch")?.state).toBe("queued"); expect(await ctx.registry.list()).toEqual([]);
-    expect(starts).toEqual([]); expect(commands).toEqual([]); expect(existsSync(join(dir, "briefs"))).toBe(false);
+    expect(starts).toEqual([]); expect(commands.map(call => isCwdCheck(call.argv))).toEqual([true]);
+    expect(existsSync(join(dir, "briefs"))).toBe(false);
     ctx.operations = new Mailbox(dir, "operations"); resources.memFreePct = 80;
     expect((await invoke()).startup).toStartWith("STARTUP_OK"); expect(starts[0]?.instance).toBe(instance);
     expect((await invoke()).startup).toStartWith("STARTUP_OK"); expect(starts).toHaveLength(1);
@@ -454,6 +457,32 @@ test("smokeA reports the exact key rule without creating a lane or touching the 
   expect(commands).toEqual([]);
   expect(starts).toEqual([]);
 });
+
+for (const on of [undefined, "oracle"]) {
+  test(`${on ?? "local"} rejects unsupported effort under memory pressure but queues off`, async () => {
+    resources.memFreePct = 0;
+    const args = { on, model: "provider/basic", worktree: true };
+    await expect(launch({ ...args, effort: "low" })).rejects.toThrow("Pi model provider/basic does not support effort low");
+    expect(ctx.operations.get("launch-one")).toBeUndefined();
+    expect(await ctx.registry.list()).toEqual([]);
+    expect(starts).toEqual([]);
+    expect(commands.map(call => isCwdCheck(call.argv))).toEqual([true]);
+    const valid = { ...args, effort: "off" };
+    const held = await launch(valid);
+    expect(held).toMatchObject({ queued: true, retryable: true, operationId: "launch-one" });
+    expect(held.reasons.join(" ")).toContain("memory free");
+    expect(ctx.operations.get("launch-one")?.state).toBe("queued");
+    const instance = (ctx.operations.get("launch-one")!.metadata as any).instance;
+    expect(await ctx.registry.list()).toEqual([]);
+    expect(starts).toEqual([]);
+    expect(existsSync(join(dir, "briefs"))).toBe(false);
+    expect(commands.some(call => call.argv.includes("worktree"))).toBe(false);
+    resources.memFreePct = 80;
+    expect((await launch(valid)).startup).toStartWith("STARTUP_OK");
+    expect(starts).toHaveLength(1);
+    expect(starts[0]?.instance).toBe(instance);
+  });
+}
 
 test("unsupported effort stops before registration; the same model works with off", async () => {
   await expect(launch({ model: "provider/basic", effort: "low", worktree: true })).rejects.toThrow("Pi model provider/basic does not support effort low");

@@ -88,28 +88,32 @@ async function authorize(ctx: PiContext, caller: PiCaller, action: string, key: 
   if (lane?.retirement && action !== "retire" && action !== "close") throw new Error("Retired lane cannot accept new work; use a new key");
 }
 
-async function operation(ctx: PiContext, action: string, args: any, work: (intent: Intent) => Promise<any>) {
+async function operation(ctx: PiContext, action: string, args: any) {
   const id = required(args.operationId, "Stable operationId");
   const existing = ctx.operations.get(id);
+  const text = canonical({ action, args });
+  if (existing && (existing.text !== text || existing.target !== args.key)) throw new Error("Operation ID reused with different content");
   const meta: Intent = existing?.metadata as Intent ?? { action, instance: randomUUID() };
-  const row = ctx.operations.put({ id, target: args.key, text: canonical({ action, args }), state: "queued", at: now(), metadata: meta });
   if (meta.action !== action || !meta.instance) throw new Error("Operation intent is invalid");
-  if (row.state === "sent") {
+  if (existing?.state === "sent") {
     if (meta.result === undefined) throw new Error("Operation receipt missing; inspect status");
     return meta.result;
   }
-  if (row.state !== "queued") throw new Error("Operation outcome unknown; reconcile, do not replay");
-  if (action === "launch") {
-    machine(ctx, args.on);
+  if (existing && existing.state !== "queued") throw new Error("Operation outcome unknown; reconcile, do not replay");
+  const prepared = action === "launch" ? await validateNew(ctx, args) : undefined;
+  if (ctx.operations.get(id) !== existing) throw new Error("Operation changed during preflight; inspect status before retrying");
+  const row = ctx.operations.put({ id, target: args.key, text, state: "queued", at: now(), metadata: meta });
+  if (prepared) {
     const verdict = canLaunch(await hostSample(ctx, args.on), ctx.cfg.common.guard);
+    if (ctx.operations.get(id) !== row) throw new Error("Operation changed during admission; inspect status before retrying");
     // Admission is read-only. Preserve this exact intent and instance for a
     // later retry, before any lane, brief, worktree or terminal is created.
     if (!verdict.ok) return { queued: true, retryable: true, operationId: id, reasons: verdict.reasons };
   }
   ctx.operations.mark(id, { state: "sending" });
   try {
-    const result = await work(meta);
-    const confirmed = !result?.startup?.startsWith("STARTUP_UNCONFIRMED");
+    const result = prepared ? await launch(ctx, args, meta, prepared) : action === "adopt" ? await adopt(ctx, args) : await recover(ctx, action, args, meta);
+    const confirmed = !("startup" in result && result.startup.startsWith("STARTUP_UNCONFIRMED"));
     ctx.operations.mark(id, { state: confirmed ? "sent" : "unknown", metadata: { ...meta, result } });
     return result;
   } catch (error) {
@@ -131,6 +135,7 @@ async function validateNew(ctx: PiContext, args: any): Promise<{ original: strin
   const original = args.on === undefined ? realpathSync(resolve(args.cwd ?? ctx.cfg.common.defaultCwd)) : posix.normalize(args.cwd);
   const text = args.briefText !== undefined ? required(args.briefText, "Brief text") : await Bun.file(required(args.brief, "Operator-local brief file")).text();
   if (!await pathExists(ctx, args.on, original)) throw new Error("Target cwd does not exist");
+  await validatePiProfile(ctx.cfg, { on: args.on, cwd: original, model: args.model, effort: args.effort });
   return { original, text };
 }
 
@@ -178,9 +183,7 @@ async function releaseWork(ctx: PiContext, key: string) {
   catch (error) { console.error(`Iyen threads: record of ${key} not moved before stop: ${error instanceof Error ? error.message : String(error)}`); return undefined; }
 }
 
-async function launch(ctx: PiContext, args: any, intent: Intent) {
-  const { original, text: briefSource } = await validateNew(ctx, args);
-  await validatePiProfile(ctx.cfg, { on: args.on, cwd: original, model: args.model, effort: args.effort });
+async function launch(ctx: PiContext, args: any, intent: Intent, { original, text: briefSource }: { original: string; text: string }) {
   const materials = (args.material ?? []).filter((m: unknown): m is string => typeof m === "string" && Boolean(m.trim()));
   const text = materials.length ? `${briefSource}\n\n## Target material\n${materials.map((m: string) => `- ${m}`).join("\n")}\n` : briefSource;
   const cwd = args.worktree ? (args.on === undefined ? join(original, ".iyen-worktrees", args.key) : posix.join(original, ".iyen-worktrees", args.key)) : original;
@@ -397,7 +400,7 @@ export async function handleLanes(ctx: PiContext, action: string, args: any, cal
     return launchCfLane(ctx, args);
   }
   if (action === "launch" || action === "adopt" || action === "recover" || action === "reopen")
-    return operation(ctx, action, args, intent => action === "launch" ? launch(ctx, args, intent) : action === "adopt" ? adopt(ctx, args) : recover(ctx, action, args, intent));
+    return operation(ctx, action, args);
   if (action === "retire") return retire(ctx, args);
   const lane = await ctx.registry.read(key);
   if (!lane) throw new Error(`Unknown lane ${key}`);
