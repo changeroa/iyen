@@ -8,7 +8,7 @@ import { doneSyntaxErrors } from "../signals.ts";
 import { canLaunch } from "../routing.ts";
 import { hostSample } from "./common.ts";
 import { handleCfLane, launchCfLane } from "./cf-lanes.ts";
-import { callPi, exitedPi, inspectPiTerminal, machineRun, startPi, stopPi } from "./transport.ts";
+import { assertPiStartupAbsent, callPi, exitedPi, inspectPiTerminal, machineRun, startPi, stopPi, validatePiProfile } from "./transport.ts";
 import { workIdFor, workThreads } from "./threads.ts";
 import type { PiCaller, PiContext, PiLaunch, PiTarget } from "./types.ts";
 
@@ -81,34 +81,39 @@ async function authorize(ctx: PiContext, caller: PiCaller, action: string, key: 
     if (!lead.pi || lead.pi.key !== "lead" || lead.pi.sessionId !== lead.runtime.threadId ||
       lead.pi.cwd !== lead.cwd || lead.pi.machine !== lead.machine) throw new Error("Current Pi lead target required");
   } else if (caller.role !== "admin") throw new Error("Operator or scoped Pi capability required");
-  if (!LANE_KEY.test(key) || key === "lead") throw new Error("Lane lifecycle cannot manage the lead");
+  if (!LANE_KEY.test(key)) throw new Error(`Invalid lane key ${JSON.stringify(key)}; expected ${LANE_KEY}`);
+  if (key === "lead") throw new Error("Lane lifecycle cannot manage the lead");
   const lane = await ctx.registry.read(key);
   if (lane?.role === "lead") throw new Error("Lane lifecycle cannot manage the lead");
   if (lane?.retirement && action !== "retire" && action !== "close") throw new Error("Retired lane cannot accept new work; use a new key");
 }
 
-async function operation(ctx: PiContext, action: string, args: any, work: (intent: Intent) => Promise<any>) {
+async function operation(ctx: PiContext, action: string, args: any) {
   const id = required(args.operationId, "Stable operationId");
   const existing = ctx.operations.get(id);
+  const text = canonical({ action, args });
+  if (existing && (existing.text !== text || existing.target !== args.key)) throw new Error("Operation ID reused with different content");
   const meta: Intent = existing?.metadata as Intent ?? { action, instance: randomUUID() };
-  const row = ctx.operations.put({ id, target: args.key, text: canonical({ action, args }), state: "queued", at: now(), metadata: meta });
   if (meta.action !== action || !meta.instance) throw new Error("Operation intent is invalid");
-  if (row.state === "sent") {
+  if (existing?.state === "sent") {
     if (meta.result === undefined) throw new Error("Operation receipt missing; inspect status");
     return meta.result;
   }
-  if (row.state !== "queued") throw new Error("Operation outcome unknown; reconcile, do not replay");
-  if (action === "launch") {
-    machine(ctx, args.on);
+  if (existing && existing.state !== "queued") throw new Error("Operation outcome unknown; reconcile, do not replay");
+  const prepared = action === "launch" ? await validateNew(ctx, args) : undefined;
+  if (ctx.operations.get(id) !== existing) throw new Error("Operation changed during preflight; inspect status before retrying");
+  const row = ctx.operations.put({ id, target: args.key, text, state: "queued", at: now(), metadata: meta });
+  if (prepared) {
     const verdict = canLaunch(await hostSample(ctx, args.on), ctx.cfg.common.guard);
+    if (ctx.operations.get(id) !== row) throw new Error("Operation changed during admission; inspect status before retrying");
     // Admission is read-only. Preserve this exact intent and instance for a
     // later retry, before any lane, brief, worktree or terminal is created.
     if (!verdict.ok) return { queued: true, retryable: true, operationId: id, reasons: verdict.reasons };
   }
   ctx.operations.mark(id, { state: "sending" });
   try {
-    const result = await work(meta);
-    const confirmed = !result?.startup?.startsWith("STARTUP_UNCONFIRMED");
+    const result = prepared ? await launch(ctx, args, meta, prepared) : action === "adopt" ? await adopt(ctx, args) : await recover(ctx, action, args, meta);
+    const confirmed = !("startup" in result && result.startup.startsWith("STARTUP_UNCONFIRMED"));
     ctx.operations.mark(id, { state: confirmed ? "sent" : "unknown", metadata: { ...meta, result } });
     return result;
   } catch (error) {
@@ -130,6 +135,7 @@ async function validateNew(ctx: PiContext, args: any): Promise<{ original: strin
   const original = args.on === undefined ? realpathSync(resolve(args.cwd ?? ctx.cfg.common.defaultCwd)) : posix.normalize(args.cwd);
   const text = args.briefText !== undefined ? required(args.briefText, "Brief text") : await Bun.file(required(args.brief, "Operator-local brief file")).text();
   if (!await pathExists(ctx, args.on, original)) throw new Error("Target cwd does not exist");
+  await validatePiProfile(ctx.cfg, { on: args.on, cwd: original, model: args.model, effort: args.effort });
   return { original, text };
 }
 
@@ -177,8 +183,7 @@ async function releaseWork(ctx: PiContext, key: string) {
   catch (error) { console.error(`Iyen threads: record of ${key} not moved before stop: ${error instanceof Error ? error.message : String(error)}`); return undefined; }
 }
 
-async function launch(ctx: PiContext, args: any, intent: Intent) {
-  const { original, text: briefSource } = await validateNew(ctx, args);
+async function launch(ctx: PiContext, args: any, intent: Intent, { original, text: briefSource }: { original: string; text: string }) {
   const materials = (args.material ?? []).filter((m: unknown): m is string => typeof m === "string" && Boolean(m.trim()));
   const text = materials.length ? `${briefSource}\n\n## Target material\n${materials.map((m: string) => `- ${m}`).join("\n")}\n` : briefSource;
   const cwd = args.worktree ? (args.on === undefined ? join(original, ".iyen-worktrees", args.key) : posix.join(original, ".iyen-worktrees", args.key)) : original;
@@ -313,9 +318,49 @@ async function recover(ctx: PiContext, action: string, args: any, intent: Intent
   return { recovering: true, key: lane.key, lane: await ctx.registry.read(lane.key), sessionId: target.sessionId };
 }
 
+function unboundPiLane(lane: Lane) {
+  return lane.role === "lane" && (lane.kind === undefined || lane.kind === "hc") && lane.runtime?.kind === "pi" &&
+    lane.runtime.backend === "hc-pi" && lane.pi === undefined && lane.hcTerminal === undefined &&
+    lane.pane === undefined && lane.tab === undefined && lane.runtime.threadId === undefined;
+}
+
+type AbsentRetirement = { operationId: string; evidence: string; expectedInstance: string; expectedGeneration: number };
+async function closeFailedStartup(ctx: PiContext, lane: Lane, note: string, retireArgs?: AbsentRetirement) {
+  const runtime = lane.runtime!;
+  const payloadHash = retireArgs ? digest(retireArgs) : undefined;
+  if (retireArgs && (retireArgs.expectedInstance !== runtime.hostInstanceId || retireArgs.expectedGeneration !== runtime.generation))
+    throw new Error("Exact Pi retirement instance and generation required for absent terminal");
+  const retired = { retired: true, key: lane.key, filesPreserved: true, runtimeStop: "not-addressable" };
+  if (statusOf(lane) === "closed") {
+    if (!retireArgs) return { closed: true, lines: [`CLOSED ${lane.key} already`] };
+    if (lane.retirement?.phase === "closed" && lane.retirement.payloadHash === payloadHash) return retired;
+    throw new Error("Lane already closed or retirement payload changed");
+  }
+  if (statusOf(lane) !== "working" || runtime.state !== "starting" || lane.dispatchBlocked !== true || lane.holdReason !== "recovery" ||
+    lane.claim || lane.cleanupFence || lane.retirement || !Number.isSafeInteger(runtime.generation) || runtime.generation < 1 ||
+    ctx.operations.list().some(row => row.target === lane.key && row.state === "sending"))
+    throw new Error("Pi startup failure not established; reconcile target identity");
+  const scope = { on: lane.machine, cwd: required(lane.cwd, "Recorded cwd"), instance: required(runtime.hostInstanceId, "Recorded Pi instance"), key: lane.key };
+  const retirement = retireArgs && { evidence: required(retireArgs.evidence, "Retirement evidence"),
+    operationId: required(retireArgs.operationId, "Stable operationId"), payloadHash: payloadHash!,
+    scopeHash: digest({ ...scope, generation: runtime.generation }) };
+  await assertPiStartupAbsent(ctx.cfg, scope);
+  const at = now();
+  await ctx.registry.update(lane.key, current => {
+    if (current.revision !== lane.revision || !unboundPiLane(current) || current.runtime!.hostInstanceId !== scope.instance)
+      throw new Error("Pi startup identity changed; outcome unknown");
+    return withStatus(current, "closed", retirement ? `Retired failed startup: ${retirement.evidence}` : note, at, {
+      closedAt: at, dispatchBlocked: true, runtime: { ...runtime, state: "stopped", held: true },
+      ...(retirement ? { retirement: { ...retirement, phase: "closed", runtimeStop: "not-addressable", requestedAt: at, closedAt: at } } : {}),
+    });
+  });
+  return retireArgs ? retired : { closed: true, lines: [`CLOSED ${lane.key}: no Pi startup terminal; files and mail preserved`] };
+}
+
 async function retire(ctx: PiContext, args: any) {
   let lane = (await ctx.registry.read(args.key))!;
   if (!lane) throw new Error(`Unknown lane ${args.key}`);
+  if (args.expectedTerminalId === "absent" && unboundPiLane(lane)) return closeFailedStartup(ctx, lane, "", args);
   const target = targetOf(lane);
   const evidence = required(args.evidence, "Retirement evidence");
   const id = required(args.operationId, "Stable operationId");
@@ -355,11 +400,12 @@ export async function handleLanes(ctx: PiContext, action: string, args: any, cal
     return launchCfLane(ctx, args);
   }
   if (action === "launch" || action === "adopt" || action === "recover" || action === "reopen")
-    return operation(ctx, action, args, intent => action === "launch" ? launch(ctx, args, intent) : action === "adopt" ? adopt(ctx, args) : recover(ctx, action, args, intent));
+    return operation(ctx, action, args);
   if (action === "retire") return retire(ctx, args);
   const lane = await ctx.registry.read(key);
   if (!lane) throw new Error(`Unknown lane ${key}`);
   if (lane.kind === "cf") return handleCfLane(ctx, action, args, lane);
+  if (action === "close" && unboundPiLane(lane)) return closeFailedStartup(ctx, lane, args.note ?? "Closed failed Pi startup");
   targetOf(lane);
   const deps = ctx.flow(lane);
   if (action === "pause") return pauseLane(deps, lane, args.note ?? "Owner requested pause");
