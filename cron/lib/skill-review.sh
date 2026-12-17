@@ -1,0 +1,23 @@
+#!/bin/bash
+# Weekly skill-collection review.
+# The Workshop root is enforced by construction: the agent edits a private copy, and the runner only produces a
+# patch for the owner. Nothing is applied to the live collection automatically.
+set -u
+SRC=/Users/iyen/gisul/current/skills
+DAY=$(date +%F)
+OUTD=/Users/iyen/.dori/cron/reports/skill-collection-review; mkdir -p "$OUTD"
+WORK=$(mktemp -d /tmp/dori-skill-review.XXXXXX)
+trap 'rm -rf "$WORK"' EXIT
+cp -Rp "$SRC" "$WORK/base"; cp -Rp "$SRC" "$WORK/skills"
+PROMPT=$(cat /Users/iyen/.dori/cron/jobs/skill-collection-review-iyen/prompt.md)
+(cd "$WORK/skills" && perl -e 'alarm shift; exec @ARGV' 2400 /Users/iyen/.local/bin/omo -p --session-dir /Users/iyen/.dori/cron/sessions \
+   --append-system-prompt /Users/iyen/.dori/cron/lib/job-system.md "$PROMPT" </dev/null >"$WORK/summary.txt") || { echo "JOB_FAILED: omo review exit $?"; exit 0; }
+(cd "$WORK" && diff -ruN base skills) >"$OUTD/$DAY.patch"
+cp "$WORK/summary.txt" "$OUTD/$DAY.md"
+if [ -s "$OUTD/$DAY.patch" ]; then
+  files=$(grep -c '^+++ ' "$OUTD/$DAY.patch")
+  printf '[주간 스킬 모음 리뷰] gisul 스킬 %s개 파일에 대한 정리안을 만들었어요. 아직 적용하지 않았습니다.\n패치: %s\n요약:\n%s\n\n적용하려면 "스킬 정리안 적용"이라고 답장해 주세요.' "$files" "$OUTD/$DAY.patch" "$(head -c 6000 "$WORK/summary.txt")"
+else
+  head -n 1 "$WORK/summary.txt" | grep -q '^JOB_FAILED' && { head -n 1 "$WORK/summary.txt"; exit 0; }
+  echo NO_REPLY
+fi

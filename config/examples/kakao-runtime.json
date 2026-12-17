@@ -1,0 +1,8 @@
+{
+  "sshHost": "<redacted>",
+  "remoteClient": "<redacted>",
+  "pollMs": 0,
+  "enabled": true,
+  "leadPane": "<redacted>",
+  "stateDir": "<redacted>"
+}

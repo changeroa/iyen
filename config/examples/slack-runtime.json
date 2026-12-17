@@ -1,0 +1,37 @@
+{
+  "teamId": "<redacted>",
+  "selfUserId": "<redacted>",
+  "ownerUserIds": [
+    "<redacted>"
+  ],
+  "channelOwnerUserIds": {
+    "<id-0>": [
+      "<redacted>"
+    ]
+  },
+  "guestWorkChannels": [
+    "<redacted>"
+  ],
+  "allowedChannels": [
+    "<redacted>"
+  ],
+  "requireMention": true,
+  "leadPane": "<redacted>",
+  "stateDir": "<redacted>",
+  "userSecret": "<redacted>",
+  "appSecret": "<redacted>",
+  "enabled": true,
+  "nameCallChannels": [
+    "<redacted>"
+  ],
+  "ambientChannels": [
+    "<redacted>"
+  ],
+  "tokenFiles": {
+    "CHANNELS_SLACK_USER_TOKEN_464A71ABD30087B4": "<redacted>",
+    "CHANNELS_SLACK_APP_TOKEN_GATEWAY": "<redacted>"
+  },
+  "trustedBotUserIds": [
+    "<redacted>"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "enabled": true,
+  "selfUserId": "<redacted>",
+  "ownerUserIds": [
+    "<redacted>"
+  ],
+  "pairingCode": null,
+  "leadPane": "<redacted>",
+  "stateDir": "<redacted>",
+  "tokenFile": "<redacted>",
+  "botUsername": "<redacted>"
+}

@@ -1,0 +1,152 @@
+#!/usr/bin/env node
+// Publish today's @fomodang Reel through the official Instagram API (Instagram Login).
+// Usage: ig-post-reel.mjs post [--dry-run] [--date YYYY-MM-DD]
+//        ig-post-reel.mjs refresh            (refresh long-lived token if older than 7 days)
+//        ig-post-reel.mjs check              (token + account + publishing limit, no writes)
+// Secrets live only in 1Password vault claw item "Fomodang Instagram API"
+// (fields: app_id, app_secret, access_token, ig_user_id, token_expires_at). Never printed.
+// Output: one JSON line on stdout. Exit 0 ok/skip, 1 failure.
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+
+const HOME = process.env.HOME;
+const QUEUE = `${HOME}/.dori/state/fomodang-ig-queue.json`;
+const OP_ITEM = 'Fomodang Instagram API';
+// New Meta apps only get unified login: a never-expiring system user token on graph.facebook.com.
+const GRAPH = 'https://graph.facebook.com/v23.0';
+const CF_ACC = '8277c1acc712e4a9d00479255015c200';
+const BUCKET = 'fomodang-ig-temp';
+const R2_PUBLIC = 'https://pub-0eab8e2cfffe4b1e8bfaf02eaee3e306.r2.dev';
+
+const args = process.argv.slice(2);
+const cmd = args[0];
+const dry = args.includes('--dry-run');
+const dateArg = args.includes('--date') ? args[args.indexOf('--date') + 1] : null;
+const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
+
+const out = (o, code = 0) => { console.log(JSON.stringify(o)); process.exit(code); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function opEnv() {
+  const env = { ...process.env };
+  for (const l of readFileSync(`${HOME}/.config/op-claw/1password.env`, 'utf8').split('\n')) {
+    const m = l.match(/^(?:export\s+)?([A-Z_]+)=(.*)$/);
+    if (m) env[m[1]] = m[2].replace(/^['"]|['"]$/g, '');
+  }
+  return env;
+}
+// Local op 2.42.0 on this Mac hangs on every command (2026-11-16), so op runs on oracle-1.
+// The service account token goes over ssh stdin only; nothing is cached on disk.
+const shq = (a) => `'${String(a).replace(/'/g, `'\\''`)}'`;
+function op(opArgs, opts = {}) {
+  const remote = `read -r T; OP_SERVICE_ACCOUNT_TOKEN="$T" timeout 60 op ${opArgs.map(shq).join(' ')} </dev/null`;
+  return execFileSync('ssh', ['-o', 'ConnectTimeout=15', '-o', 'BatchMode=yes', 'oracle-1', remote], {
+    input: `${opEnv().OP_SERVICE_ACCOUNT_TOKEN}\n`, encoding: 'utf8', timeout: 90000, ...opts,
+  });
+}
+function secrets() {
+  const j = JSON.parse(op(['item', 'get', OP_ITEM, '--vault', 'claw', '--format', 'json']));
+  const s = {};
+  for (const f of j.fields) if (f.label) s[f.label] = f.value;
+  if (!s.access_token || !s.ig_user_id) throw new Error('1Password item missing access_token/ig_user_id');
+  return s;
+}
+function saveToken(token, expiresAt) {
+  op(['item', 'edit', OP_ITEM, '--vault', 'claw', `access_token[concealed]=${token}`, `token_expires_at[text]=${expiresAt}`], { stdio: ['pipe', 'ignore', 'ignore'] });
+}
+async function api(method, path, params, token) {
+  const u = new URL(GRAPH + path);
+  const body = new URLSearchParams({ ...params, access_token: token });
+  const r = method === 'GET'
+    ? await fetch(`${u}?${body}`)
+    : await fetch(u, { method, body });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(`${method} ${path}: ${r.status} ${j.error?.message ?? ''} (code ${j.error?.code ?? '?'}/${j.error?.error_subcode ?? '?'})`);
+  return j;
+}
+function cfHeaders() {
+  return {
+    'X-Auth-Email': readFileSync(`${HOME}/.config/secrets/cloudflare-email`, 'utf8').trim(),
+    'X-Auth-Key': readFileSync(`${HOME}/.config/secrets/cloudflare-api-key`, 'utf8').trim(),
+  };
+}
+const r2url = (key) => `https://api.cloudflare.com/client/v4/accounts/${CF_ACC}/r2/buckets/${BUCKET}/objects/${key}`;
+async function r2put(key, file) {
+  const r = await fetch(r2url(key), { method: 'PUT', headers: { ...cfHeaders(), 'content-type': 'video/mp4' }, body: readFileSync(file) });
+  if (!r.ok) throw new Error(`R2 upload ${r.status} ${(await r.text()).slice(0, 200)}`);
+  const pub = `${R2_PUBLIC}/${key}`;
+  const h = await fetch(pub, { method: 'HEAD' });
+  if (!h.ok) throw new Error(`public URL not reachable: ${h.status}`);
+  return pub;
+}
+async function r2del(key) {
+  await fetch(r2url(key), { method: 'DELETE', headers: cfHeaders() }).catch(() => {});
+}
+function loadQueue() { return JSON.parse(readFileSync(QUEUE, 'utf8')); }
+function saveQueue(q) { writeFileSync(QUEUE + '.tmp', JSON.stringify(q, null, 2)); renameSync(QUEUE + '.tmp', QUEUE); }
+
+async function refresh(force = false) {
+  const s = secrets();
+  if (s.token_expires_at === 'never') return { refreshed: false, tokenExpiresAt: 'never' };
+  const left = s.token_expires_at ? Date.parse(s.token_expires_at) - Date.now() : 0;
+  if (!force && left > 53 * 864e5) return { refreshed: false, tokenExpiresAt: s.token_expires_at };
+  const u = `https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(s.access_token)}`;
+  const j = await (await fetch(u)).json();
+  if (!j.access_token) throw new Error(`token refresh failed: ${j.error?.message ?? 'no token'}`);
+  const exp = new Date(Date.now() + j.expires_in * 1000).toISOString();
+  saveToken(j.access_token, exp);
+  return { refreshed: true, tokenExpiresAt: exp };
+}
+
+async function post() {
+  const date = dateArg ?? today;
+  if (!dry && date !== today) out({ ok: false, error: `refusing to publish item for ${date} on ${today}` }, 1);
+  const q = loadQueue();
+  const item = q.items.find((i) => i.date === date);
+  if (!item || (!dry && item.status !== 'pending')) out({ ok: true, skip: true, reason: item ? `status=${item.status}` : 'no item today' });
+  const next = q.items.find((i) => i.date > date && i.status === 'pending');
+  const key = `${date}-${item.youtubeId}-${Date.now()}.mp4`;
+  const fail = (e) => {
+    if (!dry) { item.status = 'failed'; item.reason = String(e.message ?? e); saveQueue(q); }
+    out({ ok: false, dryRun: dry, date, title: item.title, error: String(e.message ?? e) }, 1);
+  };
+  try {
+    let tok = { refreshed: false };
+    try { tok = await refresh(); } catch (e) { tok = { refreshError: e.message }; }
+    const s = secrets();
+    const limit = await api('GET', `/${s.ig_user_id}/content_publishing_limit`, { fields: 'quota_usage,config' }, s.access_token);
+    const videoUrl = await r2put(key, item.file);
+    const c = await api('POST', `/${s.ig_user_id}/media`, { media_type: 'REELS', video_url: videoUrl, caption: item.caption, share_to_feed: 'true' }, s.access_token);
+    let status = 'IN_PROGRESS';
+    for (let i = 0; i < 60 && status === 'IN_PROGRESS'; i++) {
+      await sleep(10000);
+      status = (await api('GET', `/${c.id}`, { fields: 'status_code,status' }, s.access_token)).status_code;
+    }
+    if (status !== 'FINISHED') { await r2del(key); throw new Error(`container ${c.id} status ${status}`); }
+    if (dry) { await r2del(key); out({ ok: true, dryRun: true, date, title: item.title, containerId: c.id, status, quota: limit.data?.[0], token: tok }); }
+    const p = await api('POST', `/${s.ig_user_id}/media_publish`, { creation_id: c.id }, s.access_token);
+    await r2del(key);
+    const m = await api('GET', `/${p.id}`, { fields: 'permalink,media_product_type,timestamp' }, s.access_token);
+    // Confirm the Reel is listed on the account.
+    const list = await api('GET', `/${s.ig_user_id}/media`, { fields: 'id,permalink', limit: '5' }, s.access_token);
+    const listed = (list.data ?? []).some((x) => x.id === p.id);
+    const pub = await fetch(m.permalink, { redirect: 'follow' }).then((r) => r.status).catch(() => 0);
+    item.status = 'posted'; item.permalink = m.permalink; item.mediaId = p.id; item.postedAt = new Date().toISOString(); item.reason = null;
+    saveQueue(q);
+    out({ ok: true, date, title: item.title, permalink: m.permalink, mediaId: p.id, listedOnProfile: listed, permalinkHttp: pub, next: next ? { date: next.date, title: next.title } : null, token: tok });
+  } catch (e) { await r2del(key); fail(e); }
+}
+
+async function check() {
+  const s = secrets();
+  const me = await api('GET', `/${s.ig_user_id}`, { fields: 'id,username,media_count' }, s.access_token);
+  const limit = await api('GET', `/${s.ig_user_id}/content_publishing_limit`, { fields: 'quota_usage,config' }, s.access_token);
+  out({ ok: true, username: me.username, mediaCount: me.media_count, quota: limit.data?.[0], tokenExpiresAt: s.token_expires_at });
+}
+
+try {
+  if (cmd === 'post') await post();
+  else if (cmd === 'refresh') out({ ok: true, ...(await refresh(args.includes('--force'))) });
+  else if (cmd === 'check') await check();
+  else out({ ok: false, error: 'usage: post [--dry-run] [--date D] | refresh [--force] | check' }, 1);
+} catch (e) { out({ ok: false, error: String(e.message ?? e) }, 1); }

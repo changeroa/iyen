@@ -1,0 +1,54 @@
+import {joinPoint} from './aspects/index.mjs';
+// Detects Slack events stuck between the inbox and the lead pane, and decides when to alert or redeliver.
+export const ALERT_MS=10*60*1000;
+export const PROCESSING_ALERT_MS=20*60*1000;
+export const REDISPATCH_MS=10*60*1000;
+export const MAX_REDISPATCH=2;
+export const NUDGE_MS=10*60*1000;
+export const MAX_NUDGE=2;
+export const TELEGRAM_ALERT_CHAT='@owner';
+
+// An accepted event the lead never finished gets a reminder line in the lead pane, at most MAX_NUDGE times, NUDGE_MS apart.
+export function nudgeDue(e,now){
+ if(e.status!=='processing'||(e.nudgeCount??0)>=MAX_NUDGE)return false;
+ const at=Date.parse(e.nudgedAt??e.acceptedAt??e.submittedAt??e.receivedAt);
+ return Number.isFinite(at)&&now-at>=NUDGE_MS;
+}
+export function nudgeText(id,minutes,command){
+ return '[QUEUE] '+id+' 접수 후 미완료 '+minutes+'분: 처리 끝났으면 '+command+' finish --event '+id+', 아니면 지금 마무리하고 finish';
+}
+
+// Tracks how long one event has been stuck; alerts once per event after the threshold.
+export function track(prev,id,reason,now,threshold=ALERT_MS){
+ const t=prev&&prev.id===id?prev:{id,since:now,alerted:false};
+ const alert=!t.alerted&&now-t.since>=threshold;
+ return {tracker:{...t,reason,alerted:t.alerted||alert},alert};
+}
+
+// A submitted or failed delivery that was never accepted may be redelivered once the lead is idle again.
+export function redispatchDue(e,accepted,now){
+ if(accepted||!['submitted','blocked'].includes(e.status))return false;
+ if((e.redispatchCount??0)>=MAX_REDISPATCH)return false;
+ const at=Date.parse(e.submittedAt??e.receivedAt);
+ return Number.isFinite(at)&&now-at>=REDISPATCH_MS;
+}
+
+const labels={
+ lead_busy:'이연이 창이 계속 바쁨 상태',
+ lead_missing:'이연이 창을 찾을 수 없음',
+ lead_failed:'이연이 창 상태 확인 실패',
+ submitted:'전달했지만 접수되지 않음',
+ blocked:'전달 실패',
+ processing:'접수했지만 완료되지 않음'
+};
+export function alertText(id,reason,minutes,pane){
+ return '[수신 알림·자동] Slack 메시지 '+id+'가 '+minutes+'분째 처리되지 않고 있어요.\n• 상태: '+(labels[reason]??reason)+'\n• 이연이 창('+pane+') 입력창에 글이 남아 있거나 작업이 멈췄을 수 있어요.';
+}
+
+// Mirrors the owner alert to Telegram so it does not depend on the lead or Slack.
+export const telegramAlert=(text,options)=>sendTelegram(text,{chatId:TELEGRAM_ALERT_CHAT,...options});
+const sendTelegram=joinPoint('telegram.send',async(text,{token,chatId,fetch:f=fetch})=>{
+ const r=await f('https://api.telegram.org/bot'+token+'/sendMessage',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chat_id:chatId,text})});
+ const body=await r.json().catch(()=>({}));
+ if(!r.ok||body.ok!==true)throw new Error('telegram_'+(body.error_code??r.status));
+});

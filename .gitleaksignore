@@ -1,0 +1,2 @@
+# fake credentials used as fixtures by the redaction test
+runtime/dui-redact.test.mjs:aws-access-token:12

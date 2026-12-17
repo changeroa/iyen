@@ -3,31 +3,35 @@ on:
   pull_request:
   push:
     branches: [main]
+permissions:
+  contents: read
 jobs:
-  pi:
+  # harness/ is the live dori harness (dori-superagent + skills/dori-mode); its own CI target runs as-is.
+  harness:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: skills/dori-mode/scripts
+        working-directory: harness
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: harness/skills/dori-mode/scripts
+      - run: bun run ci
+  # runtime/, guardrail/ and cron/: the Slack/Discord/Telegram services, aspects and scheduled-job runner.
+  runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - run: bunx tsc --noEmit
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - run: node --test $(find runtime -name '*.test.mjs' | sort)
       - run: bun test
-  invoked:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-        working-directory: skills/dori-mode/scripts
-      - run: bun install --frozen-lockfile
-        working-directory: apps/invoked
-      - run: bunx tsc --noEmit
-        working-directory: apps/invoked
-      - run: bun test --timeout 30000
-        working-directory: apps/invoked
+        working-directory: cron

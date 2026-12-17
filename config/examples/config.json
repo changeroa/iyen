@@ -1,0 +1,58 @@
+{
+  "stateDir": "<redacted>",
+  "laneWorkspace": "<redacted>",
+  "workspaces": [
+    "<redacted>"
+  ],
+  "ignorePanes": [
+    "<redacted>"
+  ],
+  "leadPane": "<redacted>",
+  "defaultCwd": "<redacted>",
+  "agentCommand": [
+    "<redacted>"
+  ],
+  "defaultModel": "<redacted>",
+  "launchKeywords": "<redacted>",
+  "sessionsDir": "<redacted>",
+  "nudgeAfterMin": 0,
+  "postAfterMin": 0,
+  "closeAfterMin": 0,
+  "heavySlots": 0,
+  "heavyMaxLoad": 0,
+  "deadPanePatterns": [
+    "<redacted>"
+  ],
+  "guard": {
+    "loadAlert": 0,
+    "loadOk": 0,
+    "memFreeMinPct": 0,
+    "diskFreeMinGb": 0,
+    "panesMax": 0
+  },
+  "hooks": {
+    "transcribe": [
+      "<redacted>"
+    ]
+  },
+  "laneRuntime": "<redacted>",
+  "leadRuntime": "<redacted>",
+  "repoIdentities": {
+    "IYENTeam/agent-team": {
+      "name": "<redacted>",
+      "email": "<redacted>"
+    },
+    "edsunyoung/easyd-frontend": {
+      "name": "<redacted>",
+      "email": "<redacted>"
+    },
+    "changeroa/agent-dashboard": {
+      "name": "<redacted>",
+      "email": "<redacted>"
+    },
+    "changeroa/style-gallery-site": {
+      "name": "<redacted>",
+      "email": "<redacted>"
+    }
+  }
+}
