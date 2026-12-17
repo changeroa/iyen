@@ -70,7 +70,14 @@ const LEGACY_RUNTIME = new HerdrRuntime().kind;
 export const upgradeLane = (lane: Lane): Lane =>
   lane.sessionRef || !lane.pane
     ? lane
-    : { ...lane, sessionRef: { runtime: /^t\d+[a-z0-9]*$/.test(lane.pane) ? "hc" : LEGACY_RUNTIME, id: lane.pane, ...(lane.tab ? { container: lane.tab } : {}) } };
+    : {
+        ...lane,
+        sessionRef: {
+          runtime: /^t\d+[a-z0-9]*$/.test(lane.pane) ? "hc" : LEGACY_RUNTIME,
+          id: lane.pane,
+          ...(lane.tab ? { container: lane.tab } : {}),
+        },
+      };
 
 /** The lane's session, whichever way the record was written (or built in memory). */
 export const sessionOf = (lane: Lane): SessionRef | undefined => upgradeLane(lane).sessionRef;

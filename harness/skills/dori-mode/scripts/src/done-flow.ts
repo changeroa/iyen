@@ -141,7 +141,7 @@ export const closeLane = async (
   const ref = sessionOf(lane);
   if (ref) {
     const procs = await laneProcesses(runtimesOf(deps), deps.run, ref);
-    if (lane.hcTerminal) await deps.registry.update(lane.key, current => ({ ...current, hcTerminal: undefined }));
+    if (lane.hcTerminal) await deps.registry.update(lane.key, (current) => ({ ...current, hcTerminal: undefined }));
     const closed = await closeSession(deps, ref);
     cleanup.push(closed);
     if (!closed.endsWith("not closed")) cleanup.push(await stopLeftovers(deps.run, procs));
