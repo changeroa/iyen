@@ -1,0 +1,129 @@
+{
+  "enabled": true,
+  "selfUserId": "<redacted>",
+  "ownerUserIds": [
+    "<redacted>"
+  ],
+  "mentionRoleIds": [
+    "<redacted>"
+  ],
+  "leadPane": "<redacted>",
+  "stateDir": "<redacted>",
+  "guilds": {
+    "<id-0>": {
+      "requireMention": true,
+      "users": [
+        "<redacted>"
+      ],
+      "channels": {
+        "<id-0>": {
+          "requireMention": true,
+          "nameCall": true,
+          "enabled": false
+        },
+        "<id-1>": {
+          "requireMention": true,
+          "users": [
+            "<redacted>"
+          ],
+          "enabled": false
+        },
+        "<id-2>": {
+          "requireMention": true,
+          "users": [
+            "<redacted>"
+          ],
+          "enabled": false
+        },
+        "<id-3>": {
+          "requireMention": true,
+          "users": [
+            "<redacted>"
+          ],
+          "enabled": false
+        },
+        "<id-4>": {
+          "requireMention": true,
+          "users": [
+            "<redacted>"
+          ],
+          "enabled": false
+        },
+        "<id-5>": {
+          "requireMention": true,
+          "users": [
+            "<redacted>"
+          ],
+          "enabled": false
+        },
+        "<id-6>": {
+          "requireMention": true,
+          "users": [
+            "<redacted>"
+          ],
+          "enabled": false
+        },
+        "<id-7>": {
+          "requireMention": false,
+          "users": [
+            "<redacted>"
+          ],
+          "enabled": false
+        },
+        "<id-8>": {
+          "requireMention": false,
+          "enabled": false
+        },
+        "<id-9>": {
+          "requireMention": false,
+          "enabled": false
+        },
+        "<id-10>": {
+          "requireMention": true,
+          "users": [
+            "<redacted>"
+          ],
+          "enabled": false
+        },
+        "<id-11>": {
+          "requireMention": true,
+          "users": [
+            "<redacted>"
+          ],
+          "enabled": false
+        },
+        "<id-12>": {
+          "requireMention": false,
+          "nameCall": true,
+          "users": [
+            "<redacted>"
+          ],
+          "enabled": true
+        }
+      }
+    },
+    "<id-1>": {
+      "requireMention": true,
+      "users": [
+        "<redacted>"
+      ],
+      "channels": {
+        "<id-0>": {
+          "requireMention": true,
+          "users": [
+            "<redacted>"
+          ],
+          "enabled": true
+        }
+      }
+    },
+    "<id-2>": {
+      "requireMention": true,
+      "users": [
+        "<redacted>"
+      ],
+      "ignoreOtherMentions": true,
+      "channels": {}
+    }
+  }
+}

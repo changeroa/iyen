@@ -1,0 +1,19 @@
+[
+  {
+    "name": "real F3 message 9999999999999999930",
+    "flags": 0,
+    "attachment": {"content_type":"video/mp4","original_content_type":"audio/x-m4a","filename":"qa.m4a","flags":null,"duration_secs":null,"waveform":null},
+    "audio": true
+  },
+  {"name":"audio MIME without audio extension","flags":0,"attachment":{"content_type":"audio/ogg","filename":"upload.bin"},"audio":true},
+  {"name":"Discord voice message flag","flags":8192,"attachment":{"content_type":"application/octet-stream","filename":"voice.bin"},"audio":true},
+  {"name":"voice flag combined with other flags","flags":8196,"attachment":{"filename":"voice.bin"},"audio":true},
+  {"name":"mp4 duration field","flags":0,"attachment":{"content_type":"video/mp4","filename":"voice.mp4","duration_secs":2.1},"audio":true},
+  {"name":"webm waveform field","flags":0,"attachment":{"content_type":"video/webm","filename":"voice.webm","waveform":"AAAA"},"audio":true},
+  {"name":"mp4 waveform field","flags":0,"attachment":{"filename":"voice.mp4","waveform":"AAAA"},"audio":true},
+  {"name":"webm duration field","flags":0,"attachment":{"filename":"voice.webm","duration_secs":0},"audio":true},
+  {"name":"ordinary mp4 video","flags":0,"attachment":{"content_type":"video/mp4","filename":"movie.mp4"},"audio":false},
+  {"name":"ordinary webm video","flags":0,"attachment":{"filename":"movie.webm","duration_secs":null,"waveform":null},"audio":false},
+  {"name":"image with duration field","flags":0,"attachment":{"content_type":"image/png","filename":"image.png","duration_secs":2},"audio":false},
+  {"name":"unrelated message flags","flags":4,"attachment":{"filename":"file.bin"},"audio":false}
+]

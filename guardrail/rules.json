@@ -1,0 +1,223 @@
+{
+  "generated_from": "policies/*.md",
+  "rules": [
+    {
+      "id": "guest-owner-proxy",
+      "kind": "permanent",
+      "scope": "global",
+      "actions": [
+        "secret.read-owner",
+        "message.send-as-owner"
+      ],
+      "subjects": [
+        "level:guest-worker"
+      ],
+      "resources": [
+        "*"
+      ],
+      "effect": "require-approval",
+      "approvers": [
+        "owner"
+      ],
+      "check": "pre-action",
+      "source": "slack {{@agent-team-channel:slack}}/1796569319.595589 채널 개념도 만들어 (2026-12-07)",
+      "since": "2026-12-07",
+      "severity": "high",
+      "stage": "record",
+      "stage_review": "2026-12-14",
+      "message": "#대화방 손님 요청이라도 회장님 비밀정보와 회장님 이름의 외부 메시지는 회장님 승인 후에 합니다"
+    },
+    {
+      "id": "guest-no-work-outside-daehwabang",
+      "kind": "permanent",
+      "scope": "global",
+      "actions": [
+        "*"
+      ],
+      "subjects": [
+        "level:guest"
+      ],
+      "resources": [
+        "*"
+      ],
+      "effect": "deny",
+      "check": "pre-action",
+      "source": "slack {{@agent-team-channel:slack}}/1796569319.595589 채널 개념도 만들어 (2026-12-07)",
+      "since": "2026-12-07",
+      "severity": "high",
+      "stage": "record",
+      "stage_review": "2026-12-14",
+      "message": "손님은 #대화방에서만 일을 요청할 수 있습니다"
+    },
+    {
+      "id": "money-approval",
+      "kind": "permanent",
+      "scope": "global",
+      "actions": [
+        "pay",
+        "credit.topup",
+        "plan.upgrade",
+        "paid-api.enable",
+        "domain.purchase"
+      ],
+      "subjects": [
+        "*",
+        "!level:owner"
+      ],
+      "resources": [
+        "*"
+      ],
+      "effect": "require-approval",
+      "approvers": [
+        "owner"
+      ],
+      "check": "pre-action",
+      "source": "slack Ev0CNGRZUNUB https://iyen.slack.com/archives/{{@skillar-channel:slack}}/p1796194957053619 그리고 운영 원칙 하나 더 : 돈 쓰는건 나한테 확인받아",
+      "since": "2026-12-02",
+      "severity": "high",
+      "stage": "enforce",
+      "message": "돈이 나가는 행동은 회장님 확인 후에만 합니다"
+    },
+    {
+      "id": "irreversible-delete",
+      "kind": "permanent",
+      "scope": "global",
+      "actions": [
+        "repo.delete",
+        "branch.delete",
+        "cloud.delete",
+        "data.delete"
+      ],
+      "subjects": [
+        "*",
+        "!level:owner"
+      ],
+      "resources": [
+        "*",
+        "!attr:reversible"
+      ],
+      "effect": "require-approval",
+      "approvers": [
+        "owner",
+        "owner-equivalent"
+      ],
+      "check": "pre-action",
+      "source": "design rules-ontology-design-20261203 유즈케이스 2",
+      "since": "2026-12-03",
+      "severity": "high",
+      "stage": "record",
+      "stage_review": "2026-12-10",
+      "message": "되돌릴 수 없는 삭제는 회장님 또는 #대화방에서 승인한 승우님 확인 후에 합니다"
+    },
+    {
+      "id": "merge-lead-only",
+      "kind": "permanent",
+      "scope": "project",
+      "actions": [
+        "repo.merge"
+      ],
+      "subjects": [
+        "*",
+        "!id:iyeon",
+        "!level:owner",
+        "!id:seungwoo"
+      ],
+      "resources": [
+        "project:skillar",
+        "project:dui",
+        "project:healine"
+      ],
+      "effect": "deny",
+      "check": "pre-action",
+      "source": "slack Ev0CJ1M5R6CR 병합과 배포도 니가 정해도 됨 / Ev0CJN3HUU6B 치명적인거 아니면 그냥 알아서 오케이하고 진행하셈 / policies/team.md 병합 결정",
+      "since": "2026-12-03",
+      "severity": "high",
+      "stage": "record",
+      "stage_review": "2026-12-10",
+      "message": "skillar·dui·healine 병합은 이연이가 합니다. 이연이를 멘션해 병합을 요청하세요"
+    },
+    {
+      "id": "healine-critical-owner",
+      "kind": "permanent",
+      "scope": "project",
+      "actions": [
+        "repo.merge",
+        "deploy"
+      ],
+      "subjects": [
+        "*",
+        "!level:owner",
+        "!id:seungwoo"
+      ],
+      "resources": [
+        "project:healine&attr:critical"
+      ],
+      "effect": "require-approval",
+      "approvers": [
+        "owner"
+      ],
+      "check": "pre-action",
+      "source": "slack Ev0CJN3HUU6B 치명적인거 아니면 그냥 알아서 오케이하고 진행하셈 / 2026-12-03 회장님 결정({{@daehwabang-channel:slack}}/1796201574.567419)",
+      "since": "2026-12-03",
+      "severity": "high",
+      "stage": "record",
+      "stage_review": "2026-12-10",
+      "message": "healine의 치명적 변경은 회장님 승인 후 병합·배포합니다"
+    },
+    {
+      "id": "merge-owner-default",
+      "kind": "permanent",
+      "scope": "global",
+      "actions": [
+        "repo.merge"
+      ],
+      "subjects": [
+        "*",
+        "!level:owner",
+        "!id:seungwoo"
+      ],
+      "resources": [
+        "type:repo",
+        "!project:skillar",
+        "!project:dui",
+        "!project:healine"
+      ],
+      "effect": "require-approval",
+      "approvers": [
+        "owner"
+      ],
+      "check": "pre-action",
+      "source": "design rules-ontology-design-20261203 유즈케이스 3 (그 외 회장님)",
+      "since": "2026-12-03",
+      "severity": "high",
+      "stage": "record",
+      "stage_review": "2026-12-10",
+      "message": "이 저장소의 병합은 회장님이 정합니다"
+    },
+    {
+      "id": "lead-consequential-record",
+      "kind": "permanent",
+      "scope": "global",
+      "actions": [
+        "fs.delete",
+        "post.external",
+        "release.publish"
+      ],
+      "subjects": [
+        "kind:lead",
+        "kind:lane"
+      ],
+      "resources": [
+        "*"
+      ],
+      "effect": "record",
+      "check": "pre-action",
+      "source": "slack {{@board-channel:slack}}/1796617533.109209 ㅇㅇ 고고 (2026-12-07, 정책 묶음 승인)",
+      "since": "2026-12-07",
+      "severity": "medium",
+      "stage": "record",
+      "stage_review": "2026-12-14",
+      "message": "되돌리기 어려운 리드·레인 명령을 기록합니다"
+    }
+  ]
+}

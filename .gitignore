@@ -3,3 +3,13 @@ node_modules/
 .DS_Store
 __pycache__/
 *.pyc
+# personal layer (identity, personal jobs, LEAD sections) lives only on the machine; see private.example/
+private/
+# runtime data and credentials stay in IYEN_HOME (~/.dori), never in the repo
+*.token
+secrets/
+state/
+sessions/
+logs/
+*.bak*
+*.before-*

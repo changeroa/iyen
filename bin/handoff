@@ -1,0 +1,155 @@
+#!/usr/bin/env bun
+import { joinPoint } from "/Users/iyen/.dori/runtime/aspects/index.mjs";
+const viewerBase = joinPoint("handoff.link", (host: string) => `https://${host}`);
+const CDP = process.env.HANDOFF_CDP ?? "http://127.0.0.1:9333";
+const PUBLIC = process.env.HANDOFF_PUBLIC ?? viewerBase("@mac-mini");
+const LOCAL = process.env.HANDOFF_LOCAL ?? "http://127.0.0.1:9334";
+const NOTES = `${process.env.HOME}/.dori/handoff-chrome/tabs.json`;
+
+type Target = { id: string; type: string; title: string; url: string };
+type Note = { url: string; note?: string; created: string };
+
+const die = (msg: string, code = 2): never => {
+  console.error(`handoff: ${msg}`);
+  process.exit(code);
+};
+
+async function readNotes(): Promise<Record<string, Note>> {
+  const f = Bun.file(NOTES);
+  return (await f.exists()) ? await f.json() : {};
+}
+const writeNotes = (n: Record<string, Note>) => Bun.write(NOTES, JSON.stringify(n, null, 2));
+
+async function pages(): Promise<Target[]> {
+  const r = await fetch(`${CDP}/json/list`).catch(() => die(`handoff Chrome not reachable at ${CDP}`));
+  return ((await r.json()) as Target[]).filter((t) => t.type === "page");
+}
+
+async function cdpCall(wsUrl: string, method: string, params: object = {}): Promise<any> {
+  const ws = new WebSocket(wsUrl);
+  try {
+    await new Promise((res, rej) => {
+      ws.onopen = res;
+      ws.onerror = () => rej(new Error(`cannot connect ${wsUrl}`));
+    });
+    ws.send(JSON.stringify({ id: 1, method, params }));
+    const msg: any = await new Promise((res) => {
+      ws.onmessage = (ev) => {
+        const m = JSON.parse(String(ev.data));
+        if (m.id === 1) res(m);
+      };
+    });
+    if (msg.error) throw new Error(`${method}: ${msg.error.message}`);
+    return msg.result;
+  } finally {
+    ws.close();
+  }
+}
+
+function parseFlags(args: string[]) {
+  const pos: string[] = [];
+  const flags: Record<string, string> = {};
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--json") flags.json = "1";
+    else if (a.startsWith("--")) flags[a.slice(2)] = args[++i] ?? die(`${a} needs a value`);
+    else pos.push(a);
+  }
+  return { pos, flags };
+}
+
+async function open(url: string, note?: string) {
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = `https://${url}`;
+  const ver: any = await (await fetch(`${CDP}/json/version`)).json();
+  const { targetId } = await cdpCall(ver.webSocketDebuggerUrl, "Target.createTarget", {
+    url, newWindow: true, width: 1280, height: 900,
+  });
+  const notes = await readNotes();
+  notes[targetId] = { url, note, created: new Date().toISOString() };
+  await writeNotes(notes);
+  console.log(`id: ${targetId}`);
+  console.log(`viewer: ${PUBLIC}/t/${targetId}`);
+  console.log(`local: ${LOCAL}/t/${targetId}`);
+  console.log(`cdp: ${CDP}  (playwright: chromium.connectOverCDP('${CDP}'))`);
+  if (note) console.log(`note: ${note}`);
+}
+
+async function list(json: boolean) {
+  const notes = await readNotes();
+  const ps = await pages();
+  if (json) {
+    console.log(JSON.stringify(ps.map((p) => ({ ...p, note: notes[p.id]?.note, viewer: `${PUBLIC}/t/${p.id}` })), null, 2));
+    return;
+  }
+  if (!ps.length) return console.log("(no tabs)");
+  for (const p of ps) {
+    console.log(`${p.id}  ${p.title || "(untitled)"}\n    ${p.url}${notes[p.id]?.note ? `\n    note: ${notes[p.id]!.note}` : ""}\n    ${PUBLIC}/t/${p.id}`);
+  }
+}
+
+async function close(id: string) {
+  const ps = await pages();
+  if (!ps.some((p) => p.id === id)) die(`no tab ${id}`);
+  if (ps.length === 1) {
+    const ver: any = await (await fetch(`${CDP}/json/version`)).json();
+    await cdpCall(ver.webSocketDebuggerUrl, "Target.createTarget", { url: "about:blank" });
+  }
+  const r = await fetch(`${CDP}/json/close/${id}`);
+  if (!r.ok) die(`close failed: ${r.status} ${await r.text()}`);
+  const notes = await readNotes();
+  delete notes[id];
+  await writeNotes(notes);
+  console.log(`closed ${id}`);
+}
+
+async function wait(id: string, flags: Record<string, string>) {
+  const re = flags["url-match"] ? new RegExp(flags["url-match"]) : undefined;
+  const sel = flags["selector"];
+  if (!re && !sel) die("wait needs --url-match REGEX or --selector CSS");
+  const deadline = Date.now() + Number(flags["timeout"] ?? 15) * 60_000;
+  while (Date.now() < deadline) {
+    const t = (await pages()).find((p) => p.id === id);
+    if (!t) die(`tab ${id} is gone`, 3);
+    if (re && re.test(t.url)) {
+      console.log(`matched url: ${t.url}`);
+      return;
+    }
+    if (sel) {
+      const r = await cdpCall(`${CDP.replace(/^http/, "ws")}/devtools/page/${id}`, "Runtime.evaluate", {
+        expression: `!!document.querySelector(${JSON.stringify(sel)})`, returnByValue: true,
+      }).catch(() => undefined);
+      if (r?.result?.value === true) {
+        console.log(`matched selector: ${sel} at ${t.url}`);
+        return;
+      }
+    }
+    await Bun.sleep(2000);
+  }
+  die(`timeout waiting on ${id}`, 1);
+}
+
+const usage = `handoff open <url> [--note TEXT]   open URL in a new handoff Chrome window, print viewer link
+handoff list [--json]               list open tabs with viewer links
+handoff close <id>                  close a tab
+handoff wait <id> (--url-match REGEX | --selector CSS) [--timeout MIN]
+                                    exit 0 on match, 1 on timeout (default 15 min), 3 if the tab closed`;
+
+const [cmd, ...rest] = process.argv.slice(2);
+const { pos, flags } = parseFlags(rest);
+switch (cmd) {
+  case "open":
+    await open(pos[0] ?? die("open needs <url>"), flags.note);
+    break;
+  case "list":
+    await list(!!flags.json);
+    break;
+  case "close":
+    await close(pos[0] ?? die("close needs <id>"));
+    break;
+  case "wait":
+    await wait(pos[0] ?? die("wait needs <id>"), flags);
+    break;
+  default:
+    console.log(usage);
+    process.exit(cmd ? 2 : 0);
+}

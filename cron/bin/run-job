@@ -1,0 +1,158 @@
+#!/bin/bash
+# Dori scheduled-job runner.
+# Usage: run-job <job> [--force]
+#   --force skips the job's gate (manual verification runs).
+# Job definition: ~/.dori/cron/jobs/<job>/job.env (+ prompt.md | gate | message.txt).
+#   Discovery and job-file rendering go through cron/lib/jobs.mjs (join points cron.discover and
+#   prompt.render, docs/ASPECTS.md): the personal aspect adds $IYEN_PRIVATE_DIR/jobs and role IDs.
+# Gate contract: exit 0 = fire (stdout appended to the prompt), exit 10 = skip, other = failure.
+#   Gates write their next state to $GATE_PENDING; it is committed only on skip or success.
+# Agent contract: final answer is delivered verbatim; "NO_REPLY" = nothing to send;
+#   a first line starting with "JOB_FAILED" marks the run failed.
+set -u
+JOB=${1:?job name required}
+FORCE=${2:-}
+ROOT=${DORI_CRON_ROOT:-/Users/iyen/.dori/cron}
+OMO=${DORI_OMO_BIN:-/Users/iyen/.local/bin/omo}
+JOBS_JS=$(cd "$(dirname "$0")/../lib" && pwd)/jobs.mjs
+JD=$("$ROOT/bin/node" "$JOBS_JS" find "$ROOT/jobs" "$JOB") || { echo "unknown job: $JOB" >&2; exit 64; }
+render() { "$ROOT/bin/node" "$JOBS_JS" render "$1"; }
+
+export HOME=/Users/iyen TZ=Asia/Seoul LANG=en_US.UTF-8
+export PATH=/Users/iyen/.local/bin:/Users/iyen/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+KIND=agent TARGET= TIMEOUT=600 MODEL= WORKDIR=$ROOT/work ALLOW_EMPTY=0 THREAD= LOCK_GROUP= LOCK_WAIT=0
+CMD=() AGENT_ARGS=()
+# eval, not . <(...): macOS bash 3.2 sources nothing from a process substitution.
+ENV_TEXT=$(render "$JD/job.env") || { echo "render failed: $JD/job.env" >&2; exit 65; }
+eval "$ENV_TEXT"
+OWNER_DM=@owner-dm  # role name; deliver.mjs (slack.send join point) turns it into the channel ID
+
+STATE=$ROOT/state; LOGD=$ROOT/logs/$JOB; LOCKS=$ROOT/locks
+mkdir -p "$STATE" "$LOGD" "$LOCKS"
+TS=$(date +%Y%m%dT%H%M%S)
+RUN=$LOGD/$TS
+log() { printf '%s [%s] %s\n' "$(date '+%F %T')" "$JOB" "$*" >>"$LOGD/run.log"; }
+
+# --- overlap guard: one run per job (or per LOCK_GROUP, e.g. all Google schedule writers).
+# Busy lock: skip, or wait up to LOCK_WAIT seconds. Stale locks (dead pid) are reclaimed.
+LOCK=$LOCKS/${LOCK_GROUP:-$JOB}.lock
+waited=0
+until mkdir "$LOCK" 2>/dev/null; do
+  pid=$(cat "$LOCK/pid" 2>/dev/null || true)
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    if [ "$waited" -ge "$LOCK_WAIT" ]; then log "skip: ${LOCK_GROUP:-$JOB} run $pid still active"; exit 0; fi
+    sleep 5; waited=$((waited + 5))
+  else
+    rm -rf "$LOCK"
+  fi
+done
+echo $$ >"$LOCK/pid"
+export GATE_STATE=$STATE/$JOB.gate.json GATE_PENDING=$STATE/$JOB.gate.json.pending
+rm -f "$GATE_PENDING"
+trap 'rm -f "$GATE_PENDING"; rm -rf "$LOCK"' EXIT
+
+with_timeout() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
+slack_send() { # $1=channel $2=file  -> prints ts list
+  DORI_SLACK_TOKEN=$(cat /Users/iyen/.dori/slack-user.token) \
+    /Users/iyen/.dori/cron/bin/node "$ROOT/lib/deliver.mjs" "$1" "$2" ${THREAD:+"$THREAD"}
+}
+record() { # status detail ts
+  /Users/iyen/.dori/cron/bin/node -e 'const [f,job,status,detail,ts,log]=process.argv.slice(1);require("fs").writeFileSync(f,JSON.stringify({job,at:new Date().toISOString(),status,detail,ts:ts?ts.split(" "):[],log},null,1)+"\n")' \
+    "$STATE/$JOB.last.json" "$JOB" "$1" "$2" "${3:-}" "$RUN.log"
+}
+fail() {
+  local why=$1
+  log "FAIL: $why (log $RUN.log)"
+  record fail "$why" "${SENT:-}"
+  # failure alert to the owner DM: at most hourly per job; the same reason repeats only daily
+  local stamp=$STATE/$JOB.alert now last lastwhy key gap=3600
+  # agent-written reasons vary in wording; key on an error code (e.g. refresh_failed_400) when present
+  key=$(printf '%s' "$why" | grep -oE '[a-z][a-z0-9]*(_[a-z0-9]+)+' | head -n 1)
+  [ -n "$key" ] || key=$(printf '%s' "$why" | cut -c1-80)
+  now=$(date +%s); last=$(head -n 1 "$stamp" 2>/dev/null || echo 0); lastwhy=$(sed -n 2p "$stamp" 2>/dev/null)
+  [ "$lastwhy" = "$key" ] && gap=86400
+  if [ $((now - ${last:-0})) -ge $gap ]; then
+    printf '[정기 작업 실패] %s\n원인: %s\n로그: %s\n(같은 작업은 1시간에 한 번, 같은 원인은 하루에 한 번만 알려요)' "$JOB" "$why" "$RUN.log" >"$RUN.alert"
+    if THREAD= slack_send "$OWNER_DM" "$RUN.alert" >>"$RUN.log" 2>&1; then printf '%s\n%s\n' "$now" "$key" >"$stamp"; else log "alert send failed"; fi
+  fi
+  exit 1
+}
+
+log "start (kind=$KIND force=${FORCE:-no})"
+: >"$RUN.log"
+
+# --- gate
+CONTEXT= SENT=
+if [ -x "$JD/gate" ] && [ "$FORCE" != "--force" ]; then
+  CONTEXT=$(cd "$JD" && with_timeout 180 "$JD/gate" 2>>"$RUN.log"); rc=$?
+  if [ $rc -eq 10 ]; then
+    [ -f "$GATE_PENDING" ] && mv "$GATE_PENDING" "$GATE_STATE"
+    log "gate: skip"; record skip "gate said nothing to do"; rm -f "$RUN.log"; exit 0
+  fi
+  [ $rc -eq 0 ] || fail "gate exit $rc"
+  log "gate: fire"
+fi
+
+# --- run
+OUT=$RUN.out
+case $KIND in
+  command)
+    (cd "$WORKDIR" && with_timeout "$TIMEOUT" "${CMD[@]}" </dev/null >"$OUT" 2>>"$RUN.log"); rc=$?
+    cat "$OUT" >>"$RUN.log"
+    [ $rc -eq 0 ] || fail "command exit $rc$( [ $rc -eq 142 ] && echo ' (timeout)')"
+    ;;
+  static)
+    render "$JD/message.txt" >"$OUT"
+    ;;
+  agent)
+    MODEL=$("$ROOT/bin/node" "$ROOT/lib/model-selection.mjs" select "$STATE" "$MODEL" 2>"$RUN.model-error"); rc=$?
+    if [ $rc -ne 0 ]; then
+      cat "$RUN.model-error" >>"$RUN.log"
+      fail "$(cat "$RUN.model-error")"
+    fi
+    log "model=$MODEL (verified subscription selection)"
+    PROMPT=$(render "$JD/prompt.md")
+    [ -n "$CONTEXT" ] && PROMPT="$PROMPT
+
+## 이번 실행을 깨운 조건 (게이트 출력)
+$CONTEXT"
+    PROMPT="$PROMPT
+
+(현재 시각: $(date '+%Y-%m-%d %H:%M %Z (%A)'))"
+    mkdir -p "$WORKDIR"
+    # Session logs are kept so agent-trace ships cron runs under their omo session id; 14 days is enough.
+    SESSIONS=$ROOT/sessions; mkdir -p "$SESSIONS"
+    find "$SESSIONS" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} + 2>/dev/null
+    (cd "$WORKDIR" && with_timeout "$TIMEOUT" "$OMO" -p --session-dir "$SESSIONS" \
+        --model "$MODEL" --no-model-fallback --no-recommended-models ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} --append-system-prompt "$ROOT/lib/job-system.md" "$PROMPT" \
+        </dev/null >"$OUT" 2>"$RUN.model-error"); rc=$?
+    cat "$RUN.model-error" >>"$RUN.log"
+    { echo "--- agent output ---"; cat "$OUT"; } >>"$RUN.log"
+    if [ $rc -ne 0 ]; then
+      WHY=$("$ROOT/bin/node" "$ROOT/lib/model-selection.mjs" failure "$STATE" "$MODEL" "$rc" "$RUN.model-error")
+      fail "${WHY:-agent failed; output/log retained; no automatic replay}"
+    fi
+    ;;
+  *) fail "unknown KIND=$KIND" ;;
+esac
+
+if head -n 1 "$OUT" | grep -q '^JOB_FAILED'; then fail "$(head -n 1 "$OUT" | cut -c1-300)"; fi
+# JOB_PARTIAL: deliver the rest of the output as usual, then alert like a failure.
+PARTIAL=
+if head -n 1 "$OUT" | grep -q '^JOB_PARTIAL'; then
+  PARTIAL=$(head -n 1 "$OUT" | cut -c1-300); tail -n +2 "$OUT" >"$OUT.body"; mv "$OUT.body" "$OUT"
+fi
+BODY=$(sed -e 's/[[:space:]]*$//' "$OUT")
+if [ -z "$BODY" ] && [ "$KIND" = agent ] && [ "$ALLOW_EMPTY" != 1 ]; then fail "agent returned empty output"; fi
+
+if [ -n "$TARGET" ] && [ -n "$BODY" ] && [ "$BODY" != NO_REPLY ]; then
+  SENT=$(slack_send "$TARGET" "$OUT" 2>>"$RUN.log") || fail "slack delivery to $TARGET failed"
+  log "delivered to $TARGET ts=$SENT"
+fi
+[ -f "$GATE_PENDING" ] && mv "$GATE_PENDING" "$GATE_STATE"
+if [ -n "$PARTIAL" ]; then log "partial delivery ts=$SENT"; fail "$PARTIAL (본문은 ${TARGET:-없음}에 전달됨 ts=${SENT:-없음})"; fi
+record ok "${TARGET:+to $TARGET}" "$SENT"
+log "ok"
+# keep the newest ~60 runs per job (up to 3 files each)
+ls -1t "$LOGD" | grep -v '^run.log$' | tail -n +181 | while read -r f; do rm -f "$LOGD/$f"; done
+exit 0

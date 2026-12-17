@@ -1,0 +1,28 @@
+{
+  "enabled": true,
+  "transport": "<redacted>",
+  "teamId": "<redacted>",
+  "selfUserId": "<redacted>",
+  "ownerUserIds": [
+    "<redacted>"
+  ],
+  "ownerOnly": false,
+  "allowedChannels": [
+    "<redacted>"
+  ],
+  "requireMention": false,
+  "ambientChannels": [
+    "<redacted>"
+  ],
+  "leadPane": "<redacted>",
+  "stateDir": "<redacted>",
+  "userSecret": "<redacted>",
+  "tokenFiles": {
+    "datUser": "<redacted>"
+  },
+  "cookieFile": "<redacted>",
+  "pollIntervalMs": 0,
+  "pollOwnerDms": true,
+  "startAt": "<redacted>",
+  "alertsEnabled": false
+}

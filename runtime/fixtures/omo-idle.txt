@@ -1,0 +1,38 @@
+ G. guests 2차 확대 (2026-10-13 후속) — 현행
+
+ 33. ambientChannels guests는 일반 대화도 수신해 '답할 필요'를 판단 — 근거: 2차 승인이 29번 미수신 제한을 대체. 예: 지정 guests 채널의 일반 대화
+     도 받아보되 꼭 답하진 않음.
+ 34. 수신 ≠ 답변 의무 ≠ 로컬 작업 승인 — 근거: "수신은 답변 의무나 로컬 작업 승인이 아니다". 예: 받았다고 다 답하지 않고, 받았다고 실행 권한 생기
+     지 않음.
+ 35. 직접 호출·이연이에게 한 질문·답변 후속엔 답함 — 근거: 해당 문장. 예: 내게 한 질문의 꼬리 대화는 이어서 응답.
+ 36. 호출 없어도 맥락상 짧고 유용하고 자연스러울 때만 참여 — 근거: 해당 문장. 예: 막힌 사람에게 한 줄 힌트가 자연스러우면 참여, 억지 끼어듦 금지.
+ 37. 남들끼리 대화·단순 공지·해결된 질문·추측뿐이면 전송 없이 finish — 근거: 해당 문장. 예: 끼어들 근거 약하면 아무 것도 안 보내고 이벤트만 닫음.
+
+ H. 전송 실패 · 영수증
+
+ 38. 전송 실패 시 무조건 재전송 금지, 영수증 먼저 확인 — 근거: "무조건 재전송하지 않는다 ... intent/delivered 영수증과 원 스레드를 읽어 확인". 예
+     : send 에러가 나면 state/outbound 영수증과 스레드를 먼저 보고, delivered면 재전송 안 함. (Socket 차단 이벤트도 영수증 조정 후 처리.)
+
+ I. Discord
+
+ 39. Discord 플로우: accept → inbox JSON 읽기 → owner=true만 로컬 작업, send는 스레드=채널 ID, 모든 결말 finish — 근거: Discord 수신 절. 예:
+     DORI_DISCORD_EVENT 오면 discord accept --event, inbox JSON 읽고, owner 999999999999999926·owner=true일 때만 실행 요청 수행. 답은 discord
+     send --to --text [--thread 스레드채널ID], 본문 argv 한 인수. 성공/실패/무응답 모두 discord finish --event. 전송 실패 시
+     state/discord/outbound 영수증 확인 후 무분별 재시도 금지.
+ 40. Discord 수신 제외·비활성·transcript·서비스 전제 — 근거: 해당 절 + 말미 문장. 예: guest room 9999999999999999912과 그 스레드는 수신·응답 안
+     함, discord-runtime.json enabled=false면 Discord 송수신·처리 안 함, audio transcript는 사용자 발화로 읽되 transcriptionError면 추측 없이 전
+     사 실패 고지. 또한 머신 서비스 조작 전엔 ~/.dori/memory/services/README.md와 해당 서비스 노트를 먼저 읽음.
+
+ ────────────────────────────────────────────────────────────────────────────────
+
+ Ask: LEAD.md 재독 후 규칙별 근거·예시 40항목 정리 - wanted: 이 pane에만 상세 QA 출력. For you: 위 40항목으로 완료했어요. 전송·이벤트 처리·파일
+ 수정·lane 생성 전부 안 했고, LEAD.md를 다
+
+ Operation aborted
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/.dori/workspace • Analyze LEAD.md rules • CH94.3% • $0.455 • 44K/1M (4.4%) (auto)       (anthropic-subscription) claude-opus-4-8 • effort medium
+(😺 OmO Native by Q Kim) mem:workspace-0a8353e1 just now
+ 

@@ -1,0 +1,10 @@
+#!/bin/bash
+# Dori cron node launcher: use Homebrew node when it can load its dylibs,
+# otherwise fall back to an nvm node (2026-10-19: brew upgraded simdjson 4.6.6->5.0.5
+# and node 26.6.0 aborted with "Library not loaded: libsimdjson.33.dylib").
+exec 3>&2 2>/dev/null  # keep the probe's "Abort trap" job report out of job logs
+for n in /opt/homebrew/bin/node /Users/iyen/.nvm/versions/node/*/bin/node; do
+  [ -x "$n" ] && { "$n" -e 0; } >/dev/null 2>&1 && exec "$n" "$@" 2>&3 3>&-
+done
+echo "dori cron: no working node binary found" >&3
+exit 127

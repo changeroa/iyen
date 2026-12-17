@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/homebrew/opt/node@24/bin/node /Users/iyen/.dori/runtime/telegram-command.mjs "$@"

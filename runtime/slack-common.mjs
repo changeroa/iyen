@@ -1,0 +1,36 @@
+import {readFile,mkdir,writeFile,rename,unlink,rm} from 'node:fs/promises';
+import {spawn} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {resolve} from 'node:path';
+import {joinPoint} from './aspects/index.mjs';
+export const configPath='/Users/iyen/.dori/slack-runtime.json';
+export function selectedConfigPath(){return process.env.DORI_SLACK_CONFIG?resolve(process.env.DORI_SLACK_CONFIG):configPath;}
+export async function config(){return JSON.parse(await readFile(selectedConfigPath(),'utf8'));}
+export async function secret(cfg,name){const file=cfg.tokenFiles?.[name];if(file){try{const v=(await readFile(file,'utf8')).trim();if(v)return v;}catch(e){if(e.code!=='ENOENT')throw e;}}if(!cfg.secretModule)throw new Error('secret_unavailable');const mod=await import(cfg.secretModule);const r=await mod.a({name});if(!r.ok||!r.value)throw new Error('secret_unavailable');return r.value;}
+export async function atomic(path,value){await mkdir(path.slice(0,path.lastIndexOf('/')),{recursive:true,mode:0o700});const tmp=path+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify(value,null,2)+'\n',{mode:0o600});await rename(tmp,path);}
+export async function json(path,fallback){try{return JSON.parse(await readFile(path,'utf8'));}catch(e){if(e.code==='ENOENT')return fallback;throw e;}}
+export async function locked(path,fn){
+ const dir=path+'.d',token=randomUUID();let acquired=false;
+ for(let i=0;i<50&&!acquired;i++){try{await mkdir(dir,{mode:0o700});await atomic(dir+'/owner.json',{pid:process.pid,token});acquired=true;}catch(e){if(e.code!=='EEXIST')throw e;const owner=await json(dir+'/owner.json',null);if(owner?.pid){let alive=false;try{process.kill(owner.pid,0);alive=true;}catch{}if(!alive){const stale=dir+'.stale.'+randomUUID();try{await rename(dir,stale);await rm(stale,{recursive:true});}catch{}continue;}}await new Promise(r=>setTimeout(r,100));}}
+ if(!acquired)throw new Error('sender_busy');try{return await fn();}finally{const owner=await json(dir+'/owner.json',null);if(owner?.token===token)await rm(dir,{recursive:true});}
+}
+export const api=joinPoint('slack.api',(token,method,params={})=>slackApi(token,method,params));
+async function slackApi(token,method,params={}){
+ if(!/^(?:[A-Za-z][A-Za-z0-9]*\.)+[A-Za-z][A-Za-z0-9]*$/.test(method))throw new Error('invalid_api_method');
+ const url=new URL('https://slack.com/api/'+method);
+ const read=['conversations.history','conversations.replies','conversations.info','conversations.list','users.info','users.list','users.lookupByEmail'].includes(method);
+ if(read)url.search=new URLSearchParams(Object.entries(params).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)]));
+ const headers={Authorization:'Bearer '+token,...(read?{}:{'Content-Type':'application/json; charset=utf-8'})};
+ // Session cookies belong only to the explicitly selected workspace and xoxc auth.
+ if(token.startsWith('xoxc-')){
+  const cfg=await config();
+  if(cfg.cookieFile){
+   let cookie;try{cookie=(await readFile(cfg.cookieFile,'utf8')).trim();}catch{throw new Error('cookie_unavailable');}
+   if(!cookie||/[\s;\x00-\x1f\x7f]/.test(cookie))throw new Error('invalid_cookie');
+   headers.Cookie='d='+cookie;
+  }
+ }
+ const r=await fetch(url,{method:read?'GET':'POST',headers,...(read?{}:{body:JSON.stringify(params)}),redirect:'error',signal:AbortSignal.timeout(20000)});
+ const d=await r.json();if(!r.ok||!d.ok)throw new Error(method+':'+(d.error??r.status));return d;
+}
+export function run(argv,env={}){return new Promise((resolve,reject)=>{const p=spawn(argv[0],argv.slice(1),{env:{...process.env,...env},stdio:['ignore','pipe','pipe']});let out='',err='';p.stdout.on('data',d=>{out+=d;});p.stderr.on('data',d=>{err+=d;});p.on('error',reject);const timer=setTimeout(()=>{p.kill('SIGTERM');reject(new Error('command_timeout'));},30000);p.on('close',code=>{clearTimeout(timer);resolve({code,out,err});});});}
