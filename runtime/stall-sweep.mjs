@@ -4,6 +4,9 @@
 // node stall-sweep.mjs [--dry-run]
 import {config,secret,api,atomic,json} from './slack-common.mjs';
 import {isWaiting,readGql,WAIT_LABEL_ID} from './linear-decisions.mjs';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+const execFileP=promisify(execFile);
 
 export const QUIET_MIN=30,DEDUPE_MIN=60;
 const ACTIVE_STATES=new Set(['To Do','In Progress','In Review']);
@@ -32,6 +35,22 @@ export function classify({issue,messages,now,botIds,owners}){
  return null;
 }
 
+// A role bridge that could not start a turn logs {to:'iyen',kind:'turn_failed',key:'CH/TS',mention,reason} to
+// oracle-1 ~/roles/metrics/alerts.jsonl (IYEN-103). It counts while no bot has replied in the thread since that mention.
+export function turnFailure(records,thread,messages,botIds){
+ const key=thread.channel+'/'+thread.ts;
+ const hit=records.filter(r=>r.to==='iyen'&&r.kind==='turn_failed'&&r.key===key&&messages.some(m=>m.ts===r.mention))
+  .filter(r=>!messages.some(m=>Number(m.ts)>Number(r.mention)&&(botIds.has(m.user)||(m.bot_id&&!m.user))));
+ return hit.at(-1)?.reason??null;
+}
+
+async function turnFailedRecords(){
+ let out;
+ try{({stdout:out}=await execFileP('ssh',['-o','BatchMode=yes','-o','ConnectTimeout=8','oracle-1','tail -n 500 ~/roles/metrics/alerts.jsonl 2>/dev/null'],{timeout:20000}));}
+ catch(e){console.error('turn_failed lookup failed:',(e.stderr||e.message||'').trim());return [];}
+ return out.split('\n').filter(Boolean).map(l=>{try{return JSON.parse(l);}catch{return null;}}).filter(r=>r?.kind==='turn_failed');
+}
+
 export function stallLine(flags){
  return '[STALL] '+flags.map(f=>`${f.id} ${f.url} ${f.reason}`).join(' | ');
 }
@@ -47,13 +66,13 @@ export async function sweep({dryRun=false,now=Date.now()}={}){
  const cfg=await config();const token=await secret(cfg,'CHANNELS_SLACK_USER_TOKEN_464A71ABD30087B4');
  const botIds=new Set(cfg.trustedBotUserIds??[]);const owners=new Set([...botIds,cfg.selfUserId,...(cfg.ownerUserIds??[])]);
  const statePath=cfg.stateDir+'/stall-sweep.json';const seen=await json(statePath,{});
- const flags=[];
+ const flags=[];const failures=await turnFailedRecords();
  for(const issue of await linearIssues()){
   if(isWaiting(issue)){console.log(`skip owner-wait ${issue.identifier} (label ${WAIT_LABEL_ID.slice(0,8)})`);continue;}
   const thread=threadOf(issue);if(!thread)continue;
   const r=await api(token,'conversations.replies',{channel:thread.channel,ts:thread.ts,limit:'200'});
   const messages=r.messages??[];
-  const reason=classify({issue,messages,now,botIds,owners});
+  const reason=turnFailure(failures,thread,messages,botIds)??classify({issue,messages,now,botIds,owners});
   if(!reason)continue;
   const flag={id:issue.identifier,url:thread.url,reason,deduped:now-(seen[issue.identifier]??0)<DEDUPE_MIN*60000};
   flags.push(flag);

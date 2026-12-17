@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {classify,etaRunning,stallLine,threadOf} from './stall-sweep.mjs';
+import {classify,etaRunning,stallLine,threadOf,turnFailure} from './stall-sweep.mjs';
 
 const NOW=Date.parse('2026-12-16T06:00:00Z');
 const ts=minAgo=>String((NOW-minAgo*60000)/1000);
@@ -33,6 +33,17 @@ test('quiet tickets outside active states or without an assignee are left alone'
  const quiet=[{user:HUMAN,ts:ts(120),text:'보류'}];
  assert.equal(run(quiet,{...issue,state:{name:'Backlog'}}),null);
  assert.equal(run(quiet,{...issue,assignee:null}),null);
+});
+
+test('a turn_failed record for an unanswered mention in the ticket thread becomes the stall reason',()=>{
+ const thread={channel:'C1',ts:'100.000001'};
+ const rec={ts:1,to:'iyen',kind:'turn_failed',role:'dev',key:'C1/100.000001',mention:'200.000001',reason:'turn failed: spawn E2BIG C1/100.000001'};
+ const asked=[{user:HUMAN,ts:'100.000001',text:'티켓'},{user:LEAD,ts:'200.000001',text:`<@${BOT}> 해줘`}];
+ assert.equal(turnFailure([rec],thread,asked,botIds),rec.reason);
+ assert.equal(turnFailure([rec],thread,[...asked,{user:BOT,ts:'300.000001',text:'착수'}],botIds),null);
+ assert.equal(turnFailure([{...rec,key:'C1/999.000001'}],thread,asked,botIds),null);
+ assert.equal(turnFailure([{...rec,mention:'555.000001'}],thread,asked,botIds),null);
+ assert.equal(turnFailure([{...rec,kind:'capped'}],thread,asked,botIds),null);
 });
 
 test('the thread comes from the Slack attachment or description, and the line lists every flag',()=>{
