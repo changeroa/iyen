@@ -5,6 +5,7 @@
 import {config,secret,api,atomic,json} from './slack-common.mjs';
 import {isWaiting,readGql,WAIT_LABEL_ID} from './linear-decisions.mjs';
 import {execFile} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
 import {promisify} from 'node:util';
 const execFileP=promisify(execFile);
 
@@ -44,9 +45,10 @@ export function turnFailure(records,thread,messages,botIds){
  return hit.at(-1)?.reason??null;
 }
 
-async function turnFailedRecords(){
+async function turnFailedRecords(alertsFile){
  let out;
- try{({stdout:out}=await execFileP('ssh',['-o','BatchMode=yes','-o','ConnectTimeout=8','oracle-1','tail -n 500 ~/roles/metrics/alerts.jsonl 2>/dev/null'],{timeout:20000}));}
+ if(alertsFile)out=await readFile(alertsFile,'utf8');
+ else try{({stdout:out}=await execFileP('ssh',['-o','BatchMode=yes','-o','ConnectTimeout=8','oracle-1','tail -n 500 ~/roles/metrics/alerts.jsonl 2>/dev/null'],{timeout:20000}));}
  catch(e){console.error('turn_failed lookup failed:',(e.stderr||e.message||'').trim());return [];}
  return out.split('\n').filter(Boolean).map(l=>{try{return JSON.parse(l);}catch{return null;}}).filter(r=>r?.kind==='turn_failed');
 }
@@ -62,12 +64,17 @@ async function linearIssues(){
  return d.issues.nodes;
 }
 
-export async function sweep({dryRun=false,now=Date.now()}={}){
+// Dry-run test hooks (IYEN-103 mock-failure check): alertsFile replaces the oracle-1 log, extraThread adds one
+// Slack thread that has no Linear ticket.
+export async function sweep({dryRun=false,now=Date.now(),alertsFile=null,extraThread=null}={}){
+ if((alertsFile||extraThread)&&!dryRun)throw new Error('test_hooks_require_dry_run');
  const cfg=await config();const token=await secret(cfg,'CHANNELS_SLACK_USER_TOKEN_464A71ABD30087B4');
  const botIds=new Set(cfg.trustedBotUserIds??[]);const owners=new Set([...botIds,cfg.selfUserId,...(cfg.ownerUserIds??[])]);
  const statePath=cfg.stateDir+'/stall-sweep.json';const seen=await json(statePath,{});
- const flags=[];const failures=await turnFailedRecords();
- for(const issue of await linearIssues()){
+ const flags=[];const failures=await turnFailedRecords(alertsFile);
+ const issues=await linearIssues();
+ if(extraThread){const [ch,ts]=extraThread.split('/');issues.push({identifier:'TEST',state:{name:'In Progress'},assignee:null,labels:{nodes:[]},attachments:{nodes:[{url:`https://iyen.slack.com/archives/${ch}/p${ts.replace('.','')}`}]}});}
+ for(const issue of issues){
   if(isWaiting(issue)){console.log(`skip owner-wait ${issue.identifier} (label ${WAIT_LABEL_ID.slice(0,8)})`);continue;}
   const thread=threadOf(issue);if(!thread)continue;
   const r=await api(token,'conversations.replies',{channel:thread.channel,ts:thread.ts,limit:'200'});
@@ -86,7 +93,8 @@ export async function sweep({dryRun=false,now=Date.now()}={}){
 }
 
 if(import.meta.main??process.argv[1]?.endsWith('stall-sweep.mjs')){
- const r=await sweep({dryRun:process.argv.includes('--dry-run')});
+ const arg=k=>{const i=process.argv.indexOf(k);return i>0?process.argv[i+1]:null;};
+ const r=await sweep({dryRun:process.argv.includes('--dry-run'),alertsFile:arg('--alerts-file'),extraThread:arg('--thread')});
  for(const f of r.flags)console.log(`FLAG ${f.id} ${f.url} ${f.reason}${f.deduped?' (deduped)':''}`);
  console.log(r.delivered?'DELIVERED '+r.delivered.id:'NO_DELIVERY');
 }
