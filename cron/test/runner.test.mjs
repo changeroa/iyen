@@ -28,8 +28,10 @@ async function run(root,failure=false,{job='check',privateDir=join(root,'no-priv
  try{last=JSON.parse(await readFile(join(root,`state/${job}.last.json`),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
  return {code,out,err,last};
 }
+// bin/node and bin/run-job resolve node and the job PATH from this Mac's Homebrew and nvm paths, so the real runner only runs on darwin.
+const darwinTest=test.skipIf(process.platform!=='darwin');
 const prompts=async root=>(await readFile(join(root,'calls.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line).at(-1));
-test('runs a job that exists only in the private dir and renders its names from people.json',async()=>{
+darwinTest('runs a job that exists only in the private dir and renders its names from people.json',async()=>{
  // Given
  const root=await fixture('chatgpt-subscription/gpt-6.1-sol');
  const priv=join(root,'private');
@@ -45,7 +47,7 @@ test('runs a job that exists only in the private dir and renders its names from 
  expect(result.last.status).toBe('ok');
  expect((await prompts(root))[0]).toStartWith('Read slack:C0TESTMEMO then return NO_REPLY.');
 });
-test('a missing private dir leaves tokens in place and the public job still runs',async()=>{
+darwinTest('a missing private dir leaves tokens in place and the public job still runs',async()=>{
  // Given
  const root=await fixture('chatgpt-subscription/gpt-6.1-sol');
  await writeFile(join(root,'jobs/check/prompt.md'),'Board {{@board-channel:slack}}. Return NO_REPLY.');
@@ -56,7 +58,7 @@ test('a missing private dir leaves tokens in place and the public job still runs
  expect((await prompts(root))[0]).toStartWith('Board {{@board-channel:slack}}. Return NO_REPLY.');
  expect((await run(root,false,{job:'personal'})).code).toBe(64);
 });
-test('runs the actual runner with persisted verified model and no fallback',async()=>{
+darwinTest('runs the actual runner with persisted verified model and no fallback',async()=>{
  // Given
  const root=await fixture('chatgpt-subscription/gpt-6.1-sol');
  // When
@@ -69,7 +71,7 @@ test('runs the actual runner with persisted verified model and no fallback',asyn
  expect(calls[0]).toContain('--no-model-fallback');
  expect(JSON.parse(await readFile(join(root,'state/check.last.json'),'utf8')).status).toBe('ok');
 });
-test('keeps partial output and never replays a failed side-effectful job',async()=>{
+darwinTest('keeps partial output and never replays a failed side-effectful job',async()=>{
  // Given
  const root=await fixture();
  // When
