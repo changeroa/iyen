@@ -4,6 +4,10 @@
 // node stall-sweep.mjs [--dry-run]
 import {config,secret,api,atomic,json} from './slack-common.mjs';
 import {isWaiting,readGql,WAIT_LABEL_ID} from './linear-decisions.mjs';
+import {execFile} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
+import {promisify} from 'node:util';
+const execFileP=promisify(execFile);
 
 export const QUIET_MIN=30,DEDUPE_MIN=60;
 const ACTIVE_STATES=new Set(['To Do','In Progress','In Review']);
@@ -20,16 +24,45 @@ export function etaRunning(messages,now){
 }
 
 // owners: user ids that count as a next owner when mentioned (role bots, 이연, the owner for decisions).
-export function classify({issue,messages,now,botIds,owners}){
+// A role bot that ends a turn with "할 일: 없음" has parked the ticket on purpose (e.g. an explicit hold). Quiet time
+// does not count until someone other than a bot or the lead writes after that.
+export function heldByBot(messages,botIds,lead){
+ const isBot=m=>botIds.has(m.user)||Boolean(m.bot_id&&!m.user);
+ for(let i=messages.length-1;i>=0;i--){
+  const m=messages[i];
+  if(isBot(m)&&/할 일\s*:\s*없음/.test(m.text??''))return true;
+  if(!isBot(m)&&m.user!==lead)return false;
+ }
+ return false;
+}
+
+export function classify({issue,messages,now,botIds,owners,lead}){
  const last=messages.at(-1);if(!last)return null;
  const fromBot=botIds.has(last.user)||Boolean(last.bot_id&&!last.user);
  const mentions=[...(last.text??'').matchAll(/<@([A-Z0-9]+)>/g)].map(m=>m[1]);
  const handedOff=mentions.some(id=>owners.has(id))||/할 일\s*:\s*없음/.test(last.text??'');
  if(fromBot&&!handedOff)return 'bot ended its turn without a next owner';
  const quiet=Math.floor((now-Number(last.ts)*1000)/60000);
- if(quiet>=QUIET_MIN&&ACTIVE_STATES.has(issue.state?.name)&&issue.assignee&&!etaRunning(messages,now))
+ if(quiet>=QUIET_MIN&&ACTIVE_STATES.has(issue.state?.name)&&issue.assignee&&!etaRunning(messages,now)&&!heldByBot(messages,botIds,lead))
   return `no message for ${quiet} min while ${issue.state.name}`;
  return null;
+}
+
+// A role bridge that could not start a turn logs {to:'iyen',kind:'turn_failed',key:'CH/TS',mention,reason} to
+// oracle-1 ~/roles/metrics/alerts.jsonl (IYEN-103). It counts while no bot has replied in the thread since that mention.
+export function turnFailure(records,thread,messages,botIds){
+ const key=thread.channel+'/'+thread.ts;
+ const hit=records.filter(r=>r.to==='iyen'&&r.kind==='turn_failed'&&r.key===key&&messages.some(m=>m.ts===r.mention))
+  .filter(r=>!messages.some(m=>Number(m.ts)>Number(r.mention)&&(botIds.has(m.user)||(m.bot_id&&!m.user))));
+ return hit.at(-1)?.reason??null;
+}
+
+async function turnFailedRecords(alertsFile){
+ let out;
+ if(alertsFile)out=await readFile(alertsFile,'utf8');
+ else try{({stdout:out}=await execFileP('ssh',['-o','BatchMode=yes','-o','ConnectTimeout=8','oracle-1','tail -n 500 ~/roles/metrics/alerts.jsonl 2>/dev/null'],{timeout:20000}));}
+ catch(e){console.error('turn_failed lookup failed:',(e.stderr||e.message||'').trim());return [];}
+ return out.split('\n').filter(Boolean).map(l=>{try{return JSON.parse(l);}catch{return null;}}).filter(r=>r?.kind==='turn_failed');
 }
 
 export function stallLine(flags){
@@ -43,17 +76,22 @@ async function linearIssues(){
  return d.issues.nodes;
 }
 
-export async function sweep({dryRun=false,now=Date.now()}={}){
+// Dry-run test hooks (IYEN-103 mock-failure check): alertsFile replaces the oracle-1 log, extraThread adds one
+// Slack thread that has no Linear ticket.
+export async function sweep({dryRun=false,now=Date.now(),alertsFile=null,extraThread=null}={}){
+ if((alertsFile||extraThread)&&!dryRun)throw new Error('test_hooks_require_dry_run');
  const cfg=await config();const token=await secret(cfg,'CHANNELS_SLACK_USER_TOKEN_464A71ABD30087B4');
  const botIds=new Set(cfg.trustedBotUserIds??[]);const owners=new Set([...botIds,cfg.selfUserId,...(cfg.ownerUserIds??[])]);
  const statePath=cfg.stateDir+'/stall-sweep.json';const seen=await json(statePath,{});
- const flags=[];
- for(const issue of await linearIssues()){
+ const flags=[];const failures=await turnFailedRecords(alertsFile);
+ const issues=await linearIssues();
+ if(extraThread){const [ch,ts]=extraThread.split('/');issues.push({identifier:'TEST',state:{name:'In Progress'},assignee:null,labels:{nodes:[]},attachments:{nodes:[{url:`https://iyen.slack.com/archives/${ch}/p${ts.replace('.','')}`}]}});}
+ for(const issue of issues){
   if(isWaiting(issue)){console.log(`skip owner-wait ${issue.identifier} (label ${WAIT_LABEL_ID.slice(0,8)})`);continue;}
   const thread=threadOf(issue);if(!thread)continue;
   const r=await api(token,'conversations.replies',{channel:thread.channel,ts:thread.ts,limit:'200'});
   const messages=r.messages??[];
-  const reason=classify({issue,messages,now,botIds,owners});
+  const reason=turnFailure(failures,thread,messages,botIds)??classify({issue,messages,now,botIds,owners,lead:cfg.selfUserId});
   if(!reason)continue;
   const flag={id:issue.identifier,url:thread.url,reason,deduped:now-(seen[issue.identifier]??0)<DEDUPE_MIN*60000};
   flags.push(flag);
@@ -67,7 +105,8 @@ export async function sweep({dryRun=false,now=Date.now()}={}){
 }
 
 if(import.meta.main??process.argv[1]?.endsWith('stall-sweep.mjs')){
- const r=await sweep({dryRun:process.argv.includes('--dry-run')});
+ const arg=k=>{const i=process.argv.indexOf(k);return i>0?process.argv[i+1]:null;};
+ const r=await sweep({dryRun:process.argv.includes('--dry-run'),alertsFile:arg('--alerts-file'),extraThread:arg('--thread')});
  for(const f of r.flags)console.log(`FLAG ${f.id} ${f.url} ${f.reason}${f.deduped?' (deduped)':''}`);
  console.log(r.delivered?'DELIVERED '+r.delivered.id:'NO_DELIVERY');
 }
