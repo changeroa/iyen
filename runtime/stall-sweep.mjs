@@ -24,14 +24,26 @@ export function etaRunning(messages,now){
 }
 
 // owners: user ids that count as a next owner when mentioned (role bots, 이연, the owner for decisions).
-export function classify({issue,messages,now,botIds,owners}){
+// A role bot that ends a turn with "할 일: 없음" has parked the ticket on purpose (e.g. an explicit hold). Quiet time
+// does not count until someone other than a bot or the lead writes after that.
+export function heldByBot(messages,botIds,lead){
+ const isBot=m=>botIds.has(m.user)||Boolean(m.bot_id&&!m.user);
+ for(let i=messages.length-1;i>=0;i--){
+  const m=messages[i];
+  if(isBot(m)&&/할 일\s*:\s*없음/.test(m.text??''))return true;
+  if(!isBot(m)&&m.user!==lead)return false;
+ }
+ return false;
+}
+
+export function classify({issue,messages,now,botIds,owners,lead}){
  const last=messages.at(-1);if(!last)return null;
  const fromBot=botIds.has(last.user)||Boolean(last.bot_id&&!last.user);
  const mentions=[...(last.text??'').matchAll(/<@([A-Z0-9]+)>/g)].map(m=>m[1]);
  const handedOff=mentions.some(id=>owners.has(id))||/할 일\s*:\s*없음/.test(last.text??'');
  if(fromBot&&!handedOff)return 'bot ended its turn without a next owner';
  const quiet=Math.floor((now-Number(last.ts)*1000)/60000);
- if(quiet>=QUIET_MIN&&ACTIVE_STATES.has(issue.state?.name)&&issue.assignee&&!etaRunning(messages,now))
+ if(quiet>=QUIET_MIN&&ACTIVE_STATES.has(issue.state?.name)&&issue.assignee&&!etaRunning(messages,now)&&!heldByBot(messages,botIds,lead))
   return `no message for ${quiet} min while ${issue.state.name}`;
  return null;
 }
@@ -79,7 +91,7 @@ export async function sweep({dryRun=false,now=Date.now(),alertsFile=null,extraTh
   const thread=threadOf(issue);if(!thread)continue;
   const r=await api(token,'conversations.replies',{channel:thread.channel,ts:thread.ts,limit:'200'});
   const messages=r.messages??[];
-  const reason=turnFailure(failures,thread,messages,botIds)??classify({issue,messages,now,botIds,owners});
+  const reason=turnFailure(failures,thread,messages,botIds)??classify({issue,messages,now,botIds,owners,lead:cfg.selfUserId});
   if(!reason)continue;
   const flag={id:issue.identifier,url:thread.url,reason,deduped:now-(seen[issue.identifier]??0)<DEDUPE_MIN*60000};
   flags.push(flag);
