@@ -148,7 +148,10 @@ $CONTEXT"
         --model "$MODEL" --no-model-fallback --no-recommended-models ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} --append-system-prompt "$ROOT/lib/job-system.md" "$PROMPT" \
         </dev/null >"$OUT" 2>"$RUN.model-error"); rc=$?
     cat "$RUN.model-error" >>"$RUN.log"
-    { echo "--- agent output ---"; cat "$OUT"; } >>"$RUN.log"
+    # Confirmed publication uses stdout as the report, not as a log entry.
+    if [ "$CONFIRM_SLACK" != 1 ]; then
+      { echo "--- agent output ---"; cat "$OUT"; } >>"$RUN.log"
+    fi
     if [ $rc -ne 0 ]; then
       WHY=$("$ROOT/bin/node" "$ROOT/lib/model-selection.mjs" failure "$STATE" "$MODEL" "$rc" "$RUN.model-error")
       fail "${WHY:-agent failed; output/log retained; no automatic replay}"
