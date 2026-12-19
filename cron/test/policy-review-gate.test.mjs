@@ -117,3 +117,29 @@ test('recognizes exact lane transitions, including multiple entries at the same 
   await f.commit();
   expect(await f.run()).toEqual([]);
 });
+
+test('migrates a legacy lane checkpoint without dropping a distinct same-time transition', async () => {
+  const at = '2026-12-19T09:59:00Z';
+  const posted = {existing: since};
+  const f = await setup({
+    // The old gate picked only the last matching entry (closed) and keyed it by timestamp.
+    checkpoint: {since, posted, seen: {[`lane:one:${at}`]: since}},
+    readGql: async () => ({issues: page([])}),
+    readLanes: async () => [{key: 'one', openedAt: '2026-12-19T09:30:00Z', history: [
+      {status: 'working', at: '2026-12-19T09:50:00Z'},
+      {status: 'verified-done', at},
+      {status: 'closed', at},
+    ]}],
+  });
+  const events = await f.run('2026-12-19T10:01:00Z');
+  expect(events.map(e => e.description)).toEqual([
+    expect.stringContaining('[verified-done]'), expect.stringContaining('[closed]'),
+  ]);
+  const keys = events.map(e => e.key);
+  expect(new Set(keys).size).toBe(2);
+  const pending = await f.pending();
+  expect(Object.keys(pending.seen)).toEqual(expect.arrayContaining(keys));
+  expect(pending.posted).toEqual(posted);
+  await f.commit();
+  expect(await f.run('2026-12-19T10:02:00Z')).toEqual([]);
+});

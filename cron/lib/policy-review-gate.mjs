@@ -45,10 +45,10 @@ export async function runGate({readGql, readLanes, statePath, pendingPath, now =
   const seen = keep(prev.seen, at => at);
   const posted = prev.posted ?? {}; // A confirmed item stays deduplicated after the event lookback expires.
   const events = [];
-  function add(key, at, description, legacy) {
+  function add(key, at, description) {
     if (!(at >= floor) || Object.hasOwn(seen, key)) return;
     seen[key] = new Date(now).toISOString();
-    if (!legacy || !Object.hasOwn(seen, legacy) || Date.parse(seen[legacy]) < at) events.push({key, description});
+    events.push({key, description});
   }
   const issues = new Set();
   for await (const nodes of pages(async after => (await readGql(ISSUES, {after, from})).issues)) {
@@ -70,10 +70,10 @@ export async function runGate({readGql, readLanes, statePath, pendingPath, now =
     for (const [index, h] of (lane.history ?? []).entries()) {
       const at = Date.parse(h.at);
       if (LANE_CLOSE.has(h.status) && h.status !== previous) {
-        // The registry appends history without a UUID; the index distinguishes same-ms entries in a lane.
+        // The append-only history index distinguishes same-time entries.
+        // A legacy timestamp key cannot identify the handled entry; replay rather than drop one.
         add(`lane:${lane.key}:${lane.openedAt}:${index}:${at}`, at,
-          `레인 ${lane.key} [${h.status}] (${lane.title ?? ''}) 스레드 ${lane.thread ?? '-'} 브리프 ${lane.brief ?? '-'}`,
-          `lane:${lane.key}:${h.at}`);
+          `레인 ${lane.key} [${h.status}] (${lane.title ?? ''}) 스레드 ${lane.thread ?? '-'} 브리프 ${lane.brief ?? '-'}`);
       }
       if (h.status) previous = h.status;
     }
