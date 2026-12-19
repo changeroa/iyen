@@ -43,6 +43,13 @@ test("the lane footer calls the skill CLI by its own path, never a bare dori tha
   expect(text).not.toMatch(/(^|\s)dori (report|claim-done)/);
 });
 
+test("the launch footer routes unverified deployments to blocker reports before offering a done claim", () => {
+  const text = footer(working, "lead:p1");
+  expect(text).toMatch(
+    /For deployment briefs[^\n]+references\/done-protocol\.md[^\n]+blockers, not done claims\.[\s\S]+When done: [^\n]+ claim-done quiet-lane/,
+  );
+});
+
 test("adopting a lane refuses a Done line the watcher could never check", async () => {
   const deps = depsFor(world, fakeClock(T0), state.dir);
   await expect(
