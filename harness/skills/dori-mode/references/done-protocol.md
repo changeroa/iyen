@@ -10,6 +10,32 @@ dori claim-done <your-lane-key> --evidence "<merge SHA, closed issue, version, l
 
 The key is in your brief's lane footer. If you leave it out, the lane registered for your pane is used.
 
+## Deployment lanes
+
+Use the brief's full target list, including files you skipped. For each target,
+record its designated destination in the deployment environment, installation
+status, and evidence that the installed file matches the intended release (for
+example, a byte comparison to the release artifact). A successful deploy command
+or an existing file alone is not evidence of the installed version. Report
+`verified=true` only if every target is confirmed installed at the intended
+version and every behavior check in the brief passes.
+
+Mark an absent file or one confirmed to be at the wrong version `not_installed`.
+One such target makes the result `partial`, `verified=false`, even if other checks
+pass. For each `not_installed` target, record its destination, the evidence for
+the verdict, and what differs between expected and observed behavior. Mark any
+unconfirmed installation or behavioral impact explicitly as `unknown`; do not
+treat it as a pass. If verification is incomplete or fails without a confirmed
+`not_installed` target, still report `verified=false` and name the unchecked or
+failing checks.
+
+Save the result and report it to the lead with a link using a `blocker` report,
+not a `done` report or `claim-done`, if the deployment is unverified. A partial
+lane stays open until the lead reviews the missing files and behavioral impact
+and explicitly authorizes closing that result as partial in the work thread.
+Silence or a request to fix or reverify is not authorization. If the lead closes
+the lane, the deployment record stays `partial`, `verified=false`.
+
 ## What happens next
 
 1. The Dori gets a `LANE_DONE_CLAIMED` event, and you get a `[LEAD]` line saying when the lane closes.
