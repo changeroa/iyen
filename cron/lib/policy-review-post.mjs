@@ -9,6 +9,21 @@ const eventType = 'dori_policy_review';
 // Only explicit pre-delivery rejections permit another send. Timeouts, 5xx and generic errors do not.
 const rejected = new Set(['channel_not_found', 'not_in_channel', 'is_archived', 'missing_scope', 'invalid_auth', 'not_authed', 'no_permission', 'msg_too_long']);
 
+// Only fixed, known codes go into logs; Slack response fields can contain arbitrary text.
+const diagnosticCodes = new Set([...rejected, 'account_inactive', 'token_revoked', 'invalid_arguments',
+  'invalid_metadata', 'ratelimited', 'rate_limited', 'internal_error', 'fatal_error',
+  'service_unavailable', 'request_timeout', 'restricted_action']);
+
+function logSlackFailure(method, error) {
+  const {httpStatus, slackError} = error ?? {};
+  const status = Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599;
+  const fields = [method];
+  if (status) fields.push(`http_status=${httpStatus}`);
+  if (diagnosticCodes.has(slackError)) fields.push(`slack_error=${slackError}`);
+  if (fields.length === 1) fields.push('no_usable_response');
+  console.error(`policy Slack: ${fields.join(' ')}`);
+}
+
 class DeliveryUnknown extends Error {
   constructor(cause) { super('policy_post_unconfirmed', {cause}); }
 }
@@ -32,9 +47,11 @@ export async function publish({file, result, channel, call, commit, readPosted =
       try {
         const reply = await call('chat.postMessage', {channel: attempt.channel, text: attempt.text,
           unfurl_links: false, unfurl_media: false, metadata: {event_type: eventType, event_payload: {id: attempt.id}}});
-        if (reply.channel === attempt.channel && validTs(reply.ts)) attempt.ts = reply.ts;
+        if (reply?.channel === attempt.channel && validTs(reply.ts)) attempt.ts = reply.ts;
+        else console.error('policy Slack: chat.postMessage invalid_confirmation');
       } catch (e) {
-        if (e.slackRejected === true && rejected.has(e.slackError)) {
+        logSlackFailure('chat.postMessage', e);
+        if (e?.slackRejected === true && rejected.has(e.slackError)) {
           attempt.status = 'retryable';
           await save(file, attempt);
           throw new Error('policy_slack_rejected');
@@ -45,21 +62,36 @@ export async function publish({file, result, channel, call, commit, readPosted =
       // Only a positive match is evidence. Absence can be caused by lag, permissions or retention.
       const cursors = new Set();
       let cursor;
+      let latest = String(now() / 1000);
+      const oldest = String((attempt.createdAt - 300_000) / 1000);
       for (let page = 0; page < 20; page++) {
         let history;
         try {
           history = await call('conversations.history', {channel: attempt.channel, cursor, limit: 15,
-            oldest: String((attempt.createdAt - 300_000) / 1000), include_all_metadata: true});
+            oldest, latest, include_all_metadata: true});
         } catch (error) {
+          logSlackFailure('conversations.history', error);
           throw new DeliveryUnknown(error);
         }
-        if (!Array.isArray(history?.messages)) throw new DeliveryUnknown();
+        if (!Array.isArray(history?.messages)) {
+          console.error('policy Slack: conversations.history invalid_response');
+          throw new DeliveryUnknown();
+        }
         const match = history.messages.find(m => m?.metadata?.event_type === eventType &&
           m.metadata.event_payload?.id === attempt.id && validTs(m.ts));
         if (match) { attempt.ts = match.ts; break; }
         cursor = history.response_metadata?.next_cursor;
-        if (!cursor || cursors.has(cursor)) break;
-        cursors.add(cursor);
+        if (cursor) {
+          if (cursors.has(cursor)) break;
+          cursors.add(cursor);
+        } else {
+          // Slack returns newest first and excludes the time bounds by default.
+          const boundary = history.messages.at(-1)?.ts;
+          if (!history.has_more || !validTs(boundary) || Number(boundary) >= Number(latest) ||
+              Number(boundary) <= Number(oldest)) break;
+          latest = boundary;
+          cursors.clear();
+        }
       }
     }
     if (!validTs(attempt.ts)) throw new DeliveryUnknown();

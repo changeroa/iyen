@@ -6,51 +6,94 @@ import {fileURLToPath} from 'node:url';
 
 const cron = fileURLToPath(new URL('../', import.meta.url));
 
-test('run-job reports JOB_FAILED on lost Slack response, then recovers ts without replay', async () => {
+test.each(['delayed', 'rejected'])('run-job confirms exactly one Slack post after %s', async scenario => {
   const root = await mkdtemp(join(tmpdir(), 'policy-review-runner-'));
   const job = 'policy';
   const dir = join(root, 'jobs', job);
   const state = join(root, 'state');
   const status = join(state, `${job}.last.json`);
   const message = join(root, 'message.json');
-  const ts = '1797672882.904879';
+  const startedAt = Date.now() - 10_800_000;
+  const ts = ((startedAt + 10_800_000 - 1000) / 1000).toFixed(6);
+  const boundary = (Number(ts) + 0.1).toFixed(6);
+  const canary = 'never-log-private-data';
+  const report = 'Policy report with a private body marker';
+  const model = 'chatgpt-subscription/gpt-6.1-sol';
   try {
     await Promise.all([dir, state, join(root, 'bin')].map(d => mkdir(d, {recursive: true})));
     await symlink(join(cron, 'lib'), join(root, 'lib'));
     await writeFile(join(root, 'bin/node'), `#!/bin/bash\nexec ${JSON.stringify(process.execPath)} --bun "$@"\n`, {mode: 0o755});
-    await writeFile(join(dir, 'job.env'), 'KIND=static\nTARGET=C0TEST\nCONFIRM_SLACK=1\n');
-    await writeFile(join(dir, 'message.txt'), 'Policy report');
+    const kind = scenario === 'rejected' ? 'agent' : 'static';
+    await writeFile(join(dir, 'job.env'), `KIND=${kind}\nTARGET=C0TEST\nCONFIRM_SLACK=1\nMODEL=${model}\n`);
+    await writeFile(join(dir, 'message.txt'), `${report}\n`);
+    await writeFile(join(dir, 'prompt.md'), 'Generate the policy report.');
+    await writeFile(join(state, 'model-selection.json'), JSON.stringify({verified: {[model]: Date.now()}, blocks: {}}));
+    await writeFile(join(root, 'omo'), `#!/bin/bash\nprintf '%s\\n' ${JSON.stringify(report)}\n`, {mode: 0o755});
     await writeFile(join(dir, 'gate'), `#!/bin/bash
 [ -f "$GATE_STATE" ] && exit 10
 printf '%s\\n' '{"posted":{"item":"2026-12-19T10:00:00Z"}}' > "$GATE_PENDING"
 `, {mode: 0o755});
     await writeFile(join(state, `${job}.alert`), '9999999999\n');
-    await writeFile(join(root, 'token'), 'fake-token');
+    await writeFile(join(root, 'token'), `fake-token-${canary}`);
     await writeFile(join(root, 'config.json'), JSON.stringify({tokenFiles: {userSecret: join(root, 'token')}}));
     await writeFile(join(root, 'slack.mjs'), `
 import {readFile,writeFile} from 'node:fs/promises';
+if (process.env.TEST_MODE === 'lost') Date.now = () => ${startedAt};
+const message = ${JSON.stringify(message)};
 globalThis.fetch=async (url, opts)=>{
-  switch(new URL(url).pathname){
-    case '/api/chat.postMessage':
-      await writeFile(${JSON.stringify(message)},JSON.stringify({ts:'${ts}',metadata:JSON.parse(opts.body).metadata}),{flag:'wx'});
-      throw new Error('simulated lost response');
-    case '/api/conversations.history':
-      if (process.env.TEST_HISTORY === 'error') throw new Error('simulated history failure');
-      return Response.json({ok:true,messages:process.env.TEST_HISTORY === 'empty' ? [] : [JSON.parse(await readFile(${JSON.stringify(message)},'utf8'))]});
+  const {pathname, searchParams} = new URL(url);
+  switch(pathname){
+    case '/api/chat.postMessage': {
+      if (JSON.parse(opts.body).text !== ${JSON.stringify(report)}) throw new Error('unexpected report text');
+      if (process.env.TEST_MODE === 'reject') return Response.json({ok:false,error:'not_in_channel',detail:opts.body});
+      await writeFile(message,JSON.stringify({ts:'${ts}',metadata:JSON.parse(opts.body).metadata}),{flag:'wx'});
+      if (process.env.TEST_MODE === 'lost') return new Response(opts.body, {status:502});
+      return Response.json({ok:true,channel:'C0TEST',ts:'${ts}'});
+    }
+    case '/api/conversations.history': {
+      if (process.env.TEST_MODE === 'error') return Response.json({ok:false,error:'${canary}'}, {status:503});
+      if (process.env.TEST_MODE === 'empty') return Response.json({ok:true,messages:[]});
+      if (process.env.TEST_MODE !== 'found') throw new Error('unexpected history read');
+      const posted = JSON.parse(await readFile(message,'utf8'));
+      const oldest = Number(searchParams.get('oldest'));
+      const latest = Number(searchParams.get('latest'));
+      if (!(oldest < Number(posted.ts) && Number(posted.ts) < latest) || searchParams.get('include_all_metadata') !== 'true') {
+        return Response.json({ok:true,messages:[]});
+      }
+      if (latest !== Number('${boundary}')) return Response.json({ok:true,has_more:true,messages:[{ts:'${boundary}'}]});
+      return Response.json({ok:true,messages:[posted]});
+    }
     default: throw new Error('unexpected call');
   }
 };`);
-    const run = async (history = 'found') => {
-      const env = {...process.env, TEST_HISTORY: history, DORI_CRON_ROOT: root, DORI_SLACK_CONFIG: join(root, 'config.json'),
+    const run = async (mode = 'found') => {
+      const env = {...process.env, TEST_MODE: mode, DORI_CRON_ROOT: root, DORI_OMO_BIN: join(root, 'omo'), DORI_SLACK_CONFIG: join(root, 'config.json'),
         IYEN_PRIVATE_DIR: join(root, 'absent'), BUN_OPTIONS: `--preload ${join(root, 'slack.mjs')}`};
       const child = Bun.spawn(['/bin/bash', join(cron, 'bin/run-job'), job], {env, stderr: 'inherit'});
       return {code: await child.exited, last: JSON.parse(await readFile(status, 'utf8'))};
     };
-    for (const history of ['found', 'error', 'empty']) {
-      expect(await run(history)).toMatchObject({code: 1, last: {status: 'fail', detail: 'JOB_FAILED: delivery_unknown', reason: 'delivery_unknown'}});
-      await expect(readFile(join(state, `${job}.gate.json`))).rejects.toThrow();
+    if (scenario === 'delayed') {
+      for (const [mode, diagnostic] of [['lost', 'chat.postMessage http_status=502'],
+        ['error', 'conversations.history http_status=503'], ['empty', null]]) {
+        const failed = await run(mode);
+        expect(failed).toMatchObject({code: 1, last: {status: 'fail', detail: 'JOB_FAILED: delivery_unknown', reason: 'delivery_unknown'}});
+        const log = await readFile(failed.last.log, 'utf8');
+        if (diagnostic) expect(log).toContain(diagnostic);
+        expect(log).not.toContain(canary);
+        expect(log).not.toContain(report);
+        await expect(readFile(join(state, `${job}.gate.json`))).rejects.toThrow();
+      }
+    } else {
+      const failed = await run('reject');
+      expect(failed).toMatchObject({code: 1, last: {status: 'fail'}});
+      expect(failed.last).not.toHaveProperty('reason');
+      const log = await readFile(failed.last.log, 'utf8');
+      expect(log).toContain('chat.postMessage http_status=200 slack_error=not_in_channel');
+      expect(log).not.toContain(canary);
+      expect(log).not.toContain(report);
+      await expect(readFile(message)).rejects.toThrow();
     }
-    const recovered = await run();
+    const recovered = await run(scenario === 'rejected' ? 'retry' : 'found');
     expect(recovered).toMatchObject({code: 0, last: {status: 'ok', ts: [ts]}});
     expect(recovered.last).not.toHaveProperty('reason');
     const gate = JSON.parse(await readFile(join(state, `${job}.gate.json`), 'utf8'));
