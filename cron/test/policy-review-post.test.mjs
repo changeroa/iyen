@@ -59,7 +59,7 @@ test('failed ts persistence is recoverable by history; failed final commit reuse
   await expect(f.run({save: (file, attempt) => {
     if (attempt.ts) throw new Error('disk unavailable');
     return atomic(file, attempt);
-  }})).rejects.toThrow('disk unavailable');
+  }})).rejects.toThrow('policy_post_unconfirmed');
   expect(await f.state()).toBeNull();
   expect(await f.outbox()).not.toHaveProperty('ts');
   await expect(f.run({commit: () => { throw new Error('last.json unavailable'); }})).rejects.toThrow('last.json unavailable');

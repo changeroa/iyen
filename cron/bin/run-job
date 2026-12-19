@@ -59,14 +59,14 @@ slack_send() { # $1=channel $2=file  -> prints ts list
   DORI_SLACK_TOKEN=$(cat /Users/iyen/.dori/slack-user.token) \
     /Users/iyen/.dori/cron/bin/node "$ROOT/lib/deliver.mjs" "$1" "$2" ${THREAD:+"$THREAD"}
 }
-record() { # status detail ts
-  "$ROOT/bin/node" -e 'const [f,job,status,detail,ts,log]=process.argv.slice(1);require("fs").writeFileSync(f,JSON.stringify({job,at:new Date().toISOString(),status,detail,ts:ts?ts.split(" "):[],log},null,1)+"\n")' \
-    "$STATE/$JOB.last.json" "$JOB" "$1" "$2" "${3:-}" "$RUN.log"
+record() { # status detail ts reason
+  "$ROOT/bin/node" -e 'const [f,job,status,detail,ts,log,reason]=process.argv.slice(1);require("fs").writeFileSync(f,JSON.stringify({job,at:new Date().toISOString(),status,detail,ts:ts?ts.split(" "):[],log,...(reason?{reason}:{})},null,1)+"\n")' \
+    "$STATE/$JOB.last.json" "$JOB" "$1" "$2" "${3:-}" "$RUN.log" "${4:-}"
 }
 fail() {
   local why=$1
   log "FAIL: $why (log $RUN.log)"
-  record fail "$why" "${SENT:-}"
+  record fail "$why" "${SENT:-}" "${2:-}"
   # failure alert to the owner DM: at most hourly per job; the same reason repeats only daily
   local stamp=$STATE/$JOB.alert now last lastwhy key gap=3600
   # agent-written reasons vary in wording; key on an error code (e.g. refresh_failed_400) when present
@@ -88,8 +88,11 @@ log "start (kind=$KIND force=${FORCE:-no})"
 CONTEXT= SENT=
 OUTBOX=$STATE/$JOB.slack-outbox.json
 confirmed_post() {
+  local rc=0
   SENT=$("$ROOT/bin/node" "$ROOT/lib/policy-review-post.mjs" "$OUTBOX" "$GATE_STATE" \
-    "$STATE/$JOB.last.json" "$JOB" "$RUN.log" "$TARGET" "$@" 2>>"$RUN.log") || fail "JOB_FAILED: policy Slack post not confirmed or not persisted"
+    "$STATE/$JOB.last.json" "$JOB" "$RUN.log" "$TARGET" "$@" 2>>"$RUN.log") || rc=$?
+  [ "$rc" -ne 2 ] || fail "JOB_FAILED: delivery_unknown" delivery_unknown
+  [ "$rc" -eq 0 ] || fail "JOB_FAILED: policy Slack post not confirmed or not persisted"
   [ -n "$SENT" ] || fail "JOB_FAILED: policy Slack message ts missing"
   log "ok: confirmed Slack publication ts=$SENT"
 }

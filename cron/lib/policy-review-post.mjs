@@ -9,6 +9,10 @@ const eventType = 'dori_policy_review';
 // Only explicit pre-delivery rejections permit another send. Timeouts, 5xx and generic errors do not.
 const rejected = new Set(['channel_not_found', 'not_in_channel', 'is_archived', 'missing_scope', 'invalid_auth', 'not_authed', 'no_permission', 'msg_too_long']);
 
+class DeliveryUnknown extends Error {
+  constructor(cause) { super('policy_post_unconfirmed', {cause}); }
+}
+
 export async function publish({file, result, channel, call, commit, readPosted = async () => ({}), save = atomic, now = Date.now}) {
   return locked(file, async () => {
     let attempt = await json(file, null);
@@ -35,16 +39,22 @@ export async function publish({file, result, channel, call, commit, readPosted =
           await save(file, attempt);
           throw new Error('policy_slack_rejected');
         }
-        throw new Error('policy_post_unconfirmed');
+        throw new DeliveryUnknown(e);
       }
     } else if (attempt.status === 'uncertain' && !attempt.ts) {
       // Only a positive match is evidence. Absence can be caused by lag, permissions or retention.
       const cursors = new Set();
       let cursor;
       for (let page = 0; page < 20; page++) {
-        const history = await call('conversations.history', {channel: attempt.channel, cursor, limit: 15,
-          oldest: String((attempt.createdAt - 300_000) / 1000), include_all_metadata: true});
-        const match = history.messages.find(m => m.metadata?.event_type === eventType &&
+        let history;
+        try {
+          history = await call('conversations.history', {channel: attempt.channel, cursor, limit: 15,
+            oldest: String((attempt.createdAt - 300_000) / 1000), include_all_metadata: true});
+        } catch (error) {
+          throw new DeliveryUnknown(error);
+        }
+        if (!Array.isArray(history?.messages)) throw new DeliveryUnknown();
+        const match = history.messages.find(m => m?.metadata?.event_type === eventType &&
           m.metadata.event_payload?.id === attempt.id && validTs(m.ts));
         if (match) { attempt.ts = match.ts; break; }
         cursor = history.response_metadata?.next_cursor;
@@ -52,9 +62,16 @@ export async function publish({file, result, channel, call, commit, readPosted =
         cursors.add(cursor);
       }
     }
-    if (!validTs(attempt.ts)) throw new Error('policy_post_unconfirmed');
+    if (!validTs(attempt.ts)) throw new DeliveryUnknown();
+    const needsConfirmation = attempt.status !== 'confirmed';
     attempt.status = 'confirmed';
-    await save(file, attempt);
+    try {
+      await save(file, attempt);
+    } catch (error) {
+      // On restart, the durable attempt may still have no ts.
+      if (needsConfirmation) throw new DeliveryUnknown(error);
+      throw error;
+    }
     await commit(attempt);
     await unlink(file);
     return attempt.ts;
@@ -83,5 +100,8 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch(() => { console.error('JOB_FAILED: policy Slack publication not confirmed or not persisted'); process.exitCode = 1; });
+  main().catch(error => {
+    console.error('JOB_FAILED: policy Slack publication not confirmed or not persisted');
+    process.exitCode = error instanceof DeliveryUnknown ? 2 : 1;
+  });
 }
