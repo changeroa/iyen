@@ -1,0 +1,19 @@
+#!/usr/bin/env bun
+import {readFile, readdir} from 'node:fs/promises';
+import {join} from 'node:path';
+import {readGql} from '../../../runtime/linear-decisions.mjs';
+import {runGate} from '../../lib/policy-review-gate.mjs';
+
+const events = await runGate({
+  readGql,
+  statePath: process.env.GATE_STATE,
+  pendingPath: process.env.GATE_PENDING,
+  readLanes: async () => {
+    const dir = process.env.POLICY_GATE_LANES ?? join(process.env.HOME, '.dori/state/lanes');
+    const files = await readdir(dir).catch(e => { if (e.code === 'ENOENT') return []; throw e; });
+    return Promise.all(files.filter(f => f.endsWith('.json')).map(async f => JSON.parse(await readFile(join(dir, f), 'utf8'))));
+  },
+});
+if (!events.length) process.exit(10);
+console.log('이번 점검 대상 (새 종료 전환):');
+for (const e of events) console.log('- ' + e.description);

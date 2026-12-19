@@ -1,0 +1,87 @@
+import {randomUUID} from 'node:crypto';
+import {readFile, unlink} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import {api, atomic, config, json, locked, secret} from '../../runtime/slack-common.mjs';
+import {joinPoint} from '../../runtime/aspects/index.mjs';
+
+const validTs = ts => typeof ts === 'string' && /^\d+\.\d+$/.test(ts);
+const eventType = 'dori_policy_review';
+// Only explicit pre-delivery rejections permit another send. Timeouts, 5xx and generic errors do not.
+const rejected = new Set(['channel_not_found', 'not_in_channel', 'is_archived', 'missing_scope', 'invalid_auth', 'not_authed', 'no_permission', 'msg_too_long']);
+
+export async function publish({file, result, channel, call, commit, readPosted = async () => ({}), save = atomic, now = Date.now}) {
+  return locked(file, async () => {
+    let attempt = await json(file, null);
+    if (!attempt) {
+      if (!result) return;
+      if (!/^C[A-Z0-9]+$/.test(channel)) throw new Error('policy_target_unresolved');
+      const text = result.text.trim();
+      if (!text || [...text].length > 4000 || /^<<<THREAD>>>\s*$/m.test(text)) throw new Error('policy_report_requires_one_message');
+      const previous = await readPosted();
+      const itemIds = Object.keys(result.gate.posted ?? {}).filter(id => !Object.hasOwn(previous, id));
+      if (!itemIds.length) throw new Error('policy_report_has_no_new_item_ids');
+      attempt = {id: randomUUID(), channel, text, gate: result.gate, itemIds, createdAt: now(), status: 'retryable'};
+    }
+    if (attempt.status === 'retryable') {
+      attempt.status = 'uncertain';
+      await save(file, attempt); // Never send unless the ambiguous outcome can survive this process.
+      try {
+        const reply = await call('chat.postMessage', {channel: attempt.channel, text: attempt.text,
+          unfurl_links: false, unfurl_media: false, metadata: {event_type: eventType, event_payload: {id: attempt.id}}});
+        if (reply.channel === attempt.channel && validTs(reply.ts)) attempt.ts = reply.ts;
+      } catch (e) {
+        if (e.slackRejected === true && rejected.has(e.slackError)) {
+          attempt.status = 'retryable';
+          await save(file, attempt);
+          throw new Error('policy_slack_rejected');
+        }
+        throw new Error('policy_post_unconfirmed');
+      }
+    } else if (attempt.status === 'uncertain' && !attempt.ts) {
+      // Only a positive match is evidence. Absence can be caused by lag, permissions or retention.
+      const cursors = new Set();
+      let cursor;
+      for (let page = 0; page < 20; page++) {
+        const history = await call('conversations.history', {channel: attempt.channel, cursor, limit: 15,
+          oldest: String((attempt.createdAt - 300_000) / 1000), include_all_metadata: true});
+        const match = history.messages.find(m => m.metadata?.event_type === eventType &&
+          m.metadata.event_payload?.id === attempt.id && validTs(m.ts));
+        if (match) { attempt.ts = match.ts; break; }
+        cursor = history.response_metadata?.next_cursor;
+        if (!cursor || cursors.has(cursor)) break;
+        cursors.add(cursor);
+      }
+    }
+    if (!validTs(attempt.ts)) throw new Error('policy_post_unconfirmed');
+    attempt.status = 'confirmed';
+    await save(file, attempt);
+    await commit(attempt);
+    await unlink(file);
+    return attempt.ts;
+  });
+}
+
+async function main() {
+  const [file, state, last, job, log, target, report, pending] = process.argv.slice(2);
+  let token;
+  const send = joinPoint('slack.send', channel => channel);
+  const ts = await publish({
+    file, channel: send(target),
+    result: report ? {text: await readFile(report, 'utf8'), gate: JSON.parse(await readFile(pending, 'utf8'))} : null,
+    call: async (method, params) => api(token ??= await secret(await config(), 'userSecret'), method, params),
+    readPosted: async () => (await json(state, {})).posted ?? {},
+    commit: async attempt => {
+      const posted = {...attempt.gate.posted};
+      for (const id of attempt.itemIds) {
+        posted[id] = {at: new Date(attempt.createdAt).toISOString(), ts: attempt.ts};
+      }
+      await atomic(state, {...attempt.gate, posted});
+      await atomic(last, {job, at: new Date().toISOString(), status: 'ok', detail: `to ${attempt.channel}`, ts: [attempt.ts], log});
+    },
+  });
+  if (ts) console.log(ts);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(() => { console.error('JOB_FAILED: policy Slack publication not confirmed or not persisted'); process.exitCode = 1; });
+}

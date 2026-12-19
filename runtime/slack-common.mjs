@@ -31,6 +31,10 @@ async function slackApi(token,method,params={}){
   }
  }
  const r=await fetch(url,{method:read?'GET':'POST',headers,...(read?{}:{body:JSON.stringify(params)}),redirect:'error',signal:AbortSignal.timeout(20000)});
- const d=await r.json();if(!r.ok||!d.ok)throw new Error(method+':'+(d.error??r.status));return d;
+ const d=await r.json();
+ if(!r.ok||!d.ok)throw Object.assign(new Error(method+':'+(d.error??r.status)),{
+  slackRejected:r.ok&&d.ok===false,slackError:d.error,
+ });
+ return d;
 }
 export function run(argv,env={}){return new Promise((resolve,reject)=>{const p=spawn(argv[0],argv.slice(1),{env:{...process.env,...env},stdio:['ignore','pipe','pipe']});let out='',err='';p.stdout.on('data',d=>{out+=d;});p.stderr.on('data',d=>{err+=d;});p.on('error',reject);const timer=setTimeout(()=>{p.kill('SIGTERM');reject(new Error('command_timeout'));},30000);p.on('close',code=>{clearTimeout(timer);resolve({code,out,err});});});}

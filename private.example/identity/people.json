@@ -1,5 +1,8 @@
 {
   "roles": {
+    "po": {
+      "slack": "U0TESTPO"
+    },
     "skillar-channel": {
       "slack": "C0TESTSKILL"
     },
