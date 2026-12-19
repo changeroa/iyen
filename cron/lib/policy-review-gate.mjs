@@ -59,9 +59,8 @@ export async function runGate({readGql, readLanes, statePath, pendingPath, now =
         for (const h of history) {
           const status = h.toState?.name;
           if (!h.fromStateId || !h.toStateId || h.fromStateId === h.toStateId || !CLOSE.has(status)) continue;
-          const field = status === 'Done' ? 'completedAt' : 'canceledAt';
-          add(`linear:${h.id}`, Date.parse(h.createdAt), `티켓 ${issue.identifier} [${status}] ${issue.title} ${issue.url}`,
-            `ticket:${issue.identifier}:${field}`);
+          // Legacy ticket keys recorded scan time, not which history entry was handled.
+          add(`linear:${h.id}`, Date.parse(h.createdAt), `티켓 ${issue.identifier} [${status}] ${issue.title} ${issue.url}`);
         }
       }
     }

@@ -12,10 +12,10 @@ const page = (nodes, next = null) => ({nodes, pageInfo: {hasNextPage: !!next, en
 const roots = [];
 afterEach(async () => { for (const dir of roots.splice(0)) await rm(dir, {recursive: true, force: true}); });
 
-async function setup({readGql, readLanes = async () => []}) {
+async function setup({readGql, readLanes = async () => [], checkpoint = {since}}) {
   const dir = await mkdtemp(join(tmpdir(), 'policy-review-gate-')); roots.push(dir);
   const statePath = join(dir, 'state.json'), pendingPath = join(dir, 'pending.json');
-  await writeFile(statePath, JSON.stringify({since}));
+  await writeFile(statePath, JSON.stringify(checkpoint));
   return {run: (now = since) => runGate({readGql, readLanes, statePath, pendingPath, now: Date.parse(now)}),
     current: () => readFile(statePath, 'utf8').then(JSON.parse), pending: () => readFile(pendingPath, 'utf8').then(JSON.parse),
     commit: () => rename(pendingPath, statePath)};
@@ -70,6 +70,37 @@ test('includes delayed events at the inclusive time boundary and ignores non-tra
   expect((await f.run('2026-12-19T10:01:00Z')).map(e => e.key)).toEqual(['linear:exact', 'linear:offset']);
   await f.commit();
   expect(await f.run('2026-12-19T10:02:00Z')).toEqual([]);
+});
+
+test.each([['Done', 'completedAt'], ['Canceled', 'canceledAt']])(
+  'includes a late second %s transition despite a legacy ticket key', async (status, field) => {
+    let indexed = false;
+    const close = {toStateId: 'terminal', toState: {name: status}};
+    const posted = {existing: since};
+    const f = await setup({checkpoint: {since, posted, seen: {'linear:first': since, [`ticket:IYEN-a:${field}`]: since}},
+      readGql: async (_, {id}) => id ? {issue: {history: page([
+        transition('first', {...close, createdAt: '2026-12-19T09:56:00Z'}),
+        transition('reopened', {createdAt: '2026-12-19T09:57:00Z', fromStateId: 'terminal', toStateId: 'working', toState: {name: 'In Progress'}}),
+        ...(indexed ? [transition('second', {...close, createdAt: '2026-12-19T09:58:00Z'})] : []),
+      ])}} : {issues: page([issue('a')])},
+    });
+    expect(await f.run()).toEqual([]);
+    await f.commit();
+    indexed = true;
+    expect((await f.run('2026-12-19T10:01:00Z')).map(e => e.key)).toEqual(['linear:second']);
+    expect((await f.pending()).posted).toEqual(posted);
+    await f.commit();
+    expect(await f.run('2026-12-19T10:02:00Z')).toEqual([]);
+  },
+);
+
+test('replays a legacy-only ticket transition in the overlap once', async () => {
+  const f = await setup({checkpoint: {since, seen: {'ticket:IYEN-a:completedAt': since}},
+    readGql: async (_, {id}) => id ? {issue: {history: page([transition('old-without-id')])}} : {issues: page([issue('a')])},
+  });
+  expect((await f.run()).map(e => e.key)).toEqual(['linear:old-without-id']);
+  await f.commit();
+  expect(await f.run()).toEqual([]);
 });
 
 test('recognizes exact lane transitions, including multiple entries at the same time', async () => {
