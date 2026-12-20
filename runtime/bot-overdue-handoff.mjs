@@ -1,5 +1,5 @@
 import {isWaiting, readGql} from './linear-decisions.mjs';
-import {holdDeadline, threadOf} from './stall-sweep.mjs';
+import {holdDeadline, threadOf} from './ticket-thread.mjs';
 
 const ACTIVE = new Set(['To Do', 'In Progress', 'In Review']);
 // An open ticket alone does not make an informational reply a handoff. Require explicit next work.
