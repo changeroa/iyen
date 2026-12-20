@@ -105,14 +105,16 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
    await stuck(e,e.status,now);
   }
   if(!pending.length)return;
-  const first=pending[0],flowing=current.filter(e=>e.status!=='blocked');
+  // Notices normally wait for an empty queue; one older than noticeMaxWaitMs goes right after owner work so a busy lead cannot starve it.
+  const overdue=pending.find(e=>e.class==='notice'&&now-Date.parse(e.at)>=(cfg.noticeMaxWaitMs??600000));
+  const first=pending[0].class!=='owner'&&overdue?overdue:pending[0],flowing=current.filter(e=>e.status!=='blocked');
   if(flowing.length&&(flowing.length!==1||flowing[0].class==='owner'||first.class!=='owner'))return;
   if(first.class!=='owner'&&!monitor){
    const state=await leadState(paneId);
    if(state!=='idle')return stuck(first,'lead_'+state,now);
   }
   const next=first.class==='notice'?
-   pending.find(e=>e.source==='digest')??digest(dir,pending.slice(0,cfg.digestSize??10),now):first;
+   pending.find(e=>e.source==='digest')??digest(dir,pending.filter(e=>e.class==='notice').slice(0,cfg.digestSize??10),now):first;
   await submit(next,flowing,now,current.filter(e=>e.status==='blocked'));
  }
  return async function tick(){

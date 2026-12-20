@@ -1,6 +1,10 @@
 import {joinPoint} from './aspects/index.mjs';
 import {readFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
+import {setDefaultAutoSelectFamily} from 'node:net';
+import {setDefaultResultOrder} from 'node:dns';
+// The Mac's IPv6 route to api.telegram.org is dead and Node's 250 ms family fallback times out first; use IPv4 as telegram-common does.
+setDefaultAutoSelectFamily(false);setDefaultResultOrder('ipv4first');
 // Detects Slack events stuck between the inbox and the lead pane, and decides when to alert or redeliver.
 export const ALERT_MS=10*60*1000;
 export const PROCESSING_ALERT_MS=20*60*1000;
