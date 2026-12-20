@@ -11,7 +11,7 @@ const ts=minAgo=>String((NOW-minAgo*60000)/1000);
 const BOT='U0XXXXXXX08',PO='U0XXXXXXX04',LEAD='U0XXXXXXX09',HUMAN='U0XXXXXXX10';
 const botIds=new Set([BOT,PO]),owners=new Set([BOT,PO,LEAD,HUMAN]);
 const issue={identifier:'IYEN-1',state:{name:'In Progress'},assignee:{name:'dev'}};
-const run=(messages,i=issue)=>classify({issue:i,messages,now:NOW,botIds,owners});
+const run=(messages,i=issue)=>classify({issue:i,messages,now:NOW,botIds,owners,lead:LEAD});
 
 test('a bot message that mentions no next owner is a stall',()=>{
  assert.equal(run([{user:BOT,ts:ts(2),text:'테스트 통과했습니다.'}]),'bot ended its turn without a next owner');
@@ -42,7 +42,7 @@ test('quiet tickets outside active states or without an assignee are left alone'
 const HOLD='stall-hold-until: 2026-12-23T10:00:00+09:00';
 const DEADLINE=Date.parse('2026-12-23T01:00:00Z');
 
-async function sweepFixture(t){
+async function sweepFixture(t,scriptedReplies=new Map()){
  const dir=await mkdtemp(join(tmpdir(),'stall-sweep-'));
  const config=join(dir,'config.json'),token=join(dir,'token');
  const previousConfig=process.env.DORI_SLACK_CONFIG;
@@ -52,13 +52,14 @@ async function sweepFixture(t){
   await rm(dir,{recursive:true,force:true});
  });
  await writeFile(token,'fake-token');
- await writeFile(config,JSON.stringify({stateDir:dir,tokenFiles:{CHANNELS_SLACK_USER_TOKEN_464A71ABD30087B4:token}}));
+ await writeFile(config,JSON.stringify({stateDir:dir,selfUserId:LEAD,trustedBotUserIds:[BOT,PO],tokenFiles:{CHANNELS_SLACK_USER_TOKEN_464A71ABD30087B4:token}}));
  process.env.DORI_SLACK_CONFIG=config;
  const lookedUp=[];
  t.mock.method(globalThis,'fetch',async url=>{
   assert.equal(url.origin+url.pathname,'https://slack.com/api/conversations.replies');
-  lookedUp.push(url.searchParams.get('ts'));
-  return Response.json({ok:true,messages:[{user:HUMAN,ts:String((DEADLINE-120*60000)/1000),text:HOLD}]});
+  const threadTs=url.searchParams.get('ts');
+  lookedUp.push(threadTs);
+  return Response.json({ok:true,messages:scriptedReplies.get(threadTs)??[{user:HUMAN,ts:String((DEADLINE-120*60000)/1000),text:HOLD}]});
  });
  const ticket=(number,description,labels=[])=>({...issue,identifier:`IYEN-${number}`,description,
   labels:{nodes:labels},attachments:{nodes:[{url:`https://iyen.slack.com/archives/C0XXXXXXX11/p1797391018${String(number).padStart(6,'0')}`}]}});
@@ -68,7 +69,7 @@ async function sweepFixture(t){
 test('sweep skips a held ticket until the deadline, preserves normal alerts and leaves owner waits alone',async t=>{
  const {dir,ticket,lookedUp}=await sweepFixture(t);
  const issues=[ticket(118,`Context\r\n${HOLD}\r\n`),ticket(88,HOLD,[{id:WAIT_LABEL_ID}]),ticket(1)];
- const runAt=now=>sweep({now,loadIssues:async()=>issues});
+ const runAt=now=>sweep({now,loadIssues:async()=>issues,loadFailures:async()=>[]});
  for(const now of [DEADLINE-3600001,DEADLINE-1800001,DEADLINE-1]){
   const result=await runAt(now);
   assert.deepEqual(result.flags.map(f=>f.id),['IYEN-1']);
@@ -95,7 +96,7 @@ test('missing, invalid and duplicate hold fields keep existing stall alerts',asy
   'stall-hold-until: 2026-12-23T10:00:00+09:60',`${HOLD}\n${HOLD}`,`${HOLD}\n  stall-hold-until:`,
   `Example: ${HOLD}`];
  const issues=descriptions.map((description,i)=>ticket(i+1,description));
- const {flags,delivered}=await sweep({now:DEADLINE-1,loadIssues:async()=>issues});
+ const {flags,delivered}=await sweep({now:DEADLINE-1,loadIssues:async()=>issues,loadFailures:async()=>[]});
  assert.deepEqual(flags.map(f=>f.id),issues.map(i=>i.identifier));
  assert.ok(delivered.text.startsWith('[STALL] IYEN-1 '));
 });
@@ -105,4 +106,30 @@ test('the thread comes from the Slack attachment or description, and the line li
  assert.deepEqual(t,{channel:'C0XXXXXXX11',ts:'1797391018.153389',url:'https://iyen.slack.com/archives/C0XXXXXXX11/p1797391018153389'});
  assert.equal(threadOf({attachments:{nodes:[]},description:'none'}),null);
  assert.equal(stallLine([{id:'IYEN-1',url:'u1',reason:'r1'},{id:'IYEN-2',url:'u2',reason:'r2'}]),'[STALL] IYEN-1 u1 r1 | IYEN-2 u2 r2');
+});
+
+test('an explicit bot hold survives quiet time and lead follow-up until a human reopens the thread',()=>{
+ const parked={user:BOT,ts:ts(120),text:'정리 끝. 할 일: 없음'};
+ const lead={user:LEAD,ts:ts(90),text:'확인했습니다.'};
+ assert.equal(run([parked]),null);
+ assert.equal(run([parked,lead]),null);
+ assert.equal(run([parked,lead,{user:HUMAN,ts:ts(31),text:'다시 진행해 주세요.'}]),'no message for 31 min while In Progress');
+});
+
+test('dry-run reports the bridge failure reason only for unresolved matching mentions',async t=>{
+ const mention={user:HUMAN,ts:ts(3),text:`<@${BOT}> 확인 부탁드립니다.`};
+ const botReply={user:BOT,ts:ts(2),text:`<@${LEAD}> 확인했습니다.`};
+ const threadTs=n=>`1797391018.${String(n).padStart(6,'0')}`;
+ const {dir,ticket,lookedUp}=await sweepFixture(t,new Map([
+  [threadTs(1),[mention]],[threadTs(2),[mention,botReply]],[threadTs(3),[botReply]],[threadTs(4),[mention]],
+ ]));
+ const failure=n=>({to:'iyen',kind:'turn_failed',key:`C0XXXXXXX11/${threadTs(n)}`,mention:mention.ts,reason:'bridge could not start turn'});
+ const issues=[ticket(1),ticket(2),ticket(3),ticket(4),ticket(5,HOLD),ticket(6,undefined,[{id:WAIT_LABEL_ID}])];
+ const {flags,delivered}=await sweep({dryRun:true,now:NOW,loadIssues:async()=>issues,
+  loadFailures:async()=>[failure(1),failure(2),failure(3),{...failure(4),to:'someone-else'},failure(5),failure(6)]});
+ assert.deepEqual(flags.map(({id,reason})=>[id,reason]),[['IYEN-1','bridge could not start turn']]);
+ assert.match(stallLine(flags),/^\[STALL\] IYEN-1 .* bridge could not start turn$/);
+ assert.deepEqual(lookedUp,[1,2,3,4].map(threadTs));
+ assert.equal(delivered,null);
+ await assert.rejects(readFile(join(dir,'stall-sweep.json')),{code:'ENOENT'});
 });
