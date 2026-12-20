@@ -1,4 +1,5 @@
 {
+  "dispatch": "external",
   "teamId": "<redacted>",
   "selfUserId": "<redacted>",
   "ownerUserIds": [

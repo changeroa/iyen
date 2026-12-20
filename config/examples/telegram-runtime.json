@@ -1,4 +1,5 @@
 {
+  "dispatch": "external",
   "enabled": true,
   "selfUserId": "<redacted>",
   "ownerUserIds": [

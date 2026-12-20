@@ -1,3 +1,5 @@
+import {enqueue,slackSource} from './inbox.mjs';
+import {selectedConfigPath} from './slack-common.mjs';
 import {route,untrustedBotNotice} from './slack-policy.mjs';
 
 const stamp=value=>{
@@ -30,9 +32,15 @@ export async function pollInbox({cfg,token,api,json,atomic}){
  const intake=async(channel,message)=>{
   const raw={...message,type:'message',channel,channel_type:channel.startsWith('D')?'im':'channel'};
   const event=route(raw,cfg,watched);
+  const file=selectedConfigPath();
+  if(!event&&cfg.dispatch==='external'){const n=untrustedBotNotice(raw,cfg);if(n&&enqueue({...n,source:'bot-notice',config:file}))created++;return;}
   if(!event){const n=untrustedBotNotice(raw,cfg);if(n&&!await json(state+'/inbox/'+n.id+'.json',null)){await atomic(state+'/inbox/'+n.id+'.json',n);created++;}return;}
   if((cfg.ownerOnly&&!event.owner))return;
   const id='poll-'+cfg.teamId+'-'+channel+'-'+event.ts.replace('.','-');
+  if(cfg.dispatch==='external'){
+   if(enqueue({id,...event,source:slackSource(file),teamId:cfg.teamId,selfUserId:cfg.selfUserId,config:file}))created++;
+   return;
+  }
   const path=state+'/inbox/'+id+'.json';
   if(await json(path,null))return;
   await atomic(path,{id,...event,source:'slack-poll',teamId:cfg.teamId,status:'pending',receivedAt:new Date().toISOString()});

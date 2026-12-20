@@ -47,12 +47,12 @@ export function createLeadPane({run=command,settle=()=>delay(200)}={}){
   return screen(pane);
  };
  const leadState=async pane=>(await inspect(pane))?.state??'missing';
- const deliver=async (pane,text,{queueWhileBusy=false}={})=>{
+ const deliver=async (pane,text,{queueWhileBusy=false,submitLeftover=true}={})=>{
   try{
    let before=await inspect(pane);
    if(!before)return 'failed';
    // Submit our own stuck dispatch line once; any other draft stays untouched.
-   if(before.input&&ownLeftover(before.input)){
+   if(submitLeftover&&before.input&&ownLeftover(before.input)){
     if((await run(['pane','send-keys',pane,'enter'])).code!==0)return 'failed';
     await settle();
     before=await screen(pane);

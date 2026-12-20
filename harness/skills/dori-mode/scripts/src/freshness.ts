@@ -97,7 +97,7 @@ const lastHeard = (lane: Lane): number => lane.lastReplyAt ?? Date.parse(lane.op
 export const freshnessTick = async (deps: FlowDeps, home: string): Promise<SweepAct[]> => {
   const acts: SweepAct[] = [];
   const now = deps.clock.now();
-  const reports = new Reports(deps.config.stateDir);
+  const reports = new Reports(deps.config.stateDir, deps.config.inboxDir);
   const supervision = new Supervision({ ...deps, stateDir: deps.config.stateDir, reports }, deps.config.supervision);
   for (const listed of await deps.registry.open()) {
     // The open list is a snapshot: a lane closed since is skipped, and one closed while it is swept is closed again.

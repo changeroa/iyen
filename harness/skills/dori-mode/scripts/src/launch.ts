@@ -61,9 +61,10 @@ export const validateLaunch = async (deps: FlowDeps, input: LaunchInput): Promis
   }
 };
 
-const laneEnv = (): Record<string, string> => {
+const laneEnv = (deps: FlowDeps): Record<string, string> => {
   try {
-    return laneLaunchEnv(process.env, configPath());
+    const env = laneLaunchEnv(process.env, configPath());
+    return deps.config.inboxDir ? { ...env, DORI_INBOX_DIR: resolve(deps.config.inboxDir) } : env;
   } catch (e) {
     throw e instanceof TokenFileError ? new LaunchError(`token file refused: ${e.message}`) : e;
   }
@@ -73,14 +74,13 @@ const laneEnv = (): Record<string, string> => {
 const hostedCli = (deps: FlowDeps): string | undefined =>
   deps.config.laneRuntime !== undefined && AGENT_SESSION_KINDS.has(deps.config.laneRuntime)
     ? cliCommand(undefined, {
-        ...laneEnv(),
+        ...laneEnv(deps),
         DORI_CONFIG: resolve(configPath()),
         DORI_STATE_DIR: resolve(deps.config.stateDir),
       })
     : undefined;
 
-// The runtime the lead's session is on (`leadRuntime`, else the default); unknown when no runtime can be chosen (the
-// footer then names no command).
+// If the lead runtime is unknown, the fallback footer names no pane command.
 export const leadKind = (deps: FlowDeps): string | undefined => {
   try {
     return runtimesOf(deps).lead.kind;
@@ -121,7 +121,7 @@ export const prepareLaunch = async (
   return {
     lane: draft,
     warnings: problems.map((problem) => `LESSON_WARNING ${problem}`),
-    preamble: `${renderLessons(lessons)}${BRIEF_START}\n${await renderBrief(originalBrief(await briefFile.text()))}\n${footer(draft, deps.config.leadPane, deps.config.repoIdentities, hostedCli(deps), leadSendArgv(leadKind(deps), deps.config.leadPane))}`,
+    preamble: `${renderLessons(lessons)}${BRIEF_START}\n${await renderBrief(originalBrief(await briefFile.text()))}\n${footer(draft, deps.config.leadPane, deps.config.repoIdentities, hostedCli(deps), deps.config.inboxDir ? "inbox" : leadSendArgv(leadKind(deps), deps.config.leadPane))}`,
   };
 };
 
@@ -149,7 +149,7 @@ const startLane = async (
   try {
     hosted = AGENT_SESSION_KINDS.has(rts.lane.kind);
     // #197: the state dir may come from the config file, so the lane gets it absolute (DORI_CONFIG: laneLaunchEnv).
-    const env = hosted ? {} : { ...laneEnv(), DORI_STATE_DIR: resolve(deps.config.stateDir) };
+    const env = hosted ? {} : { ...laneEnv(deps), DORI_STATE_DIR: resolve(deps.config.stateDir) };
     const spec = { name: input.key, role: "lane", container: "tab", cwd, env, model } as const;
     ref = await rts.lane.create(group === undefined ? spec : { ...spec, group });
   } catch (e) {

@@ -1,4 +1,5 @@
 {
+  "dispatch": "external",
   "enabled": true,
   "transport": "<redacted>",
   "teamId": "<redacted>",

@@ -29,6 +29,7 @@ export type DoriConfig = {
   /** Where the lead session lives; absent = the same runtime as `runtime`. Read by lanes to name how they reach the lead. */
   readonly leadRuntime?: RuntimeKind;
   readonly stateDir: string;
+  readonly inboxDir?: string;
   readonly laneWorkspace: string;
   readonly workspaces: readonly string[];
   readonly ignorePanes: readonly string[];
@@ -186,6 +187,9 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
   checkRuntime("laneRuntime", raw.laneRuntime, LANE_RUNTIMES);
   checkRuntime("leadRuntime", raw.leadRuntime, LANE_RUNTIMES);
   checkSupervision(raw.supervision);
+  const inbox = process.env["DORI_INBOX_DIR"] || raw.inboxDir;
+  if (inbox !== undefined && (typeof inbox !== "string" || !inbox.trim()))
+    throw new ConfigError("invalid inboxDir: expected a directory");
   const merged: DoriConfig = {
     ...base,
     ...raw,
@@ -231,6 +235,7 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
   }
   return {
     ...merged,
+    ...(inbox ? { inboxDir: expandHome(inbox, home) } : {}),
     stateDir: expandHome(process.env["DORI_STATE_DIR"] ?? merged.stateDir, home),
     defaultCwd: expandHome(merged.defaultCwd, home),
     sessionsDir: expandHome(merged.sessionsDir, home),

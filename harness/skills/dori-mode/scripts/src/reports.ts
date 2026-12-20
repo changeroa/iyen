@@ -1,4 +1,6 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { LANE_KEY } from "./registry.ts";
@@ -100,7 +102,10 @@ export const parseEvent = (line: string, key: string): LaneEvent => {
 // each other's state. The last event is the persisted progress state; no
 // second mutable snapshot can race with this journal or registry done claims.
 export class Reports {
-  constructor(readonly stateDir: string) {}
+  constructor(
+    readonly stateDir: string,
+    readonly inboxDir?: string,
+  ) {}
 
   path(key: string): string {
     if (!LANE_KEY.test(key)) throw new ReportError(`invalid lane key: ${key}`);
@@ -144,6 +149,15 @@ export class Reports {
   report(key: string, kind: ReportKind, text: string, now: number): Report {
     const report: Report = { type: "report", key, kind, text: text.trim(), at: new Date(now).toISOString() };
     this.append(report);
+    if (this.inboxDir) {
+      // Standalone harness installations only need the runtime module when opted in.
+      const local = join(import.meta.dir, "../../../../../runtime/inbox.mjs");
+      const path = existsSync(local) ? local : join(homedir(), ".dori/runtime/inbox.mjs");
+      const inbox: unknown = require(path);
+      if (!inbox || typeof inbox !== "object" || !("enqueue" in inbox) || typeof inbox.enqueue !== "function")
+        throw new ReportError("missing inbox enqueue");
+      inbox.enqueue({ ...report, source: "lane", id: randomUUID() }, this.inboxDir);
+    }
     return report;
   }
 

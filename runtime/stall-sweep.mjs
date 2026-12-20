@@ -1,8 +1,9 @@
+import {enqueue} from './inbox.mjs';
 // Ticket stall sweep (launchd, every 30 min, no LLM): open Linear IYEN tickets whose Slack thread stopped without a
 // next owner become ONE "[STALL] ..." inbox event per sweep, which slack-service hands to the lead like any event.
 // A ticket carrying the Linear `결정 대기` label waits on the owner and is skipped (contract v1, linear-decisions.mjs).
 // node stall-sweep.mjs [--dry-run]
-import {config,secret,api,atomic,json} from './slack-common.mjs';
+import {selectedConfigPath,config,secret,api,atomic,json} from './slack-common.mjs';
 import {isWaiting,readGql,WAIT_LABEL_ID} from './linear-decisions.mjs';
 
 import {execFile} from 'node:child_process';
@@ -113,7 +114,8 @@ export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues
  const fresh=flags.filter(f=>!f.deduped);
  if(dryRun||!fresh.length)return {flags,delivered:null};
  const id='stall-'+now;const text=stallLine(fresh);
- await atomic(cfg.stateDir+'/inbox/'+id+'.json',{id,source:'dori-watch',owner:true,status:'pending',ts:String(now/1000),receivedAt:new Date(now).toISOString(),text});
+ const entry={id,source:'dori-watch',owner:true,status:'pending',ts:String(now/1000),receivedAt:new Date(now).toISOString(),text};
+ if(cfg.dispatch==='external')enqueue({...entry,source:'stall',config:selectedConfigPath()});else await atomic(cfg.stateDir+'/inbox/'+id+'.json',entry);
  for(const f of fresh)seen[f.id]=now;await atomic(statePath,seen);
  return {flags,delivered:{id,text}};
 }

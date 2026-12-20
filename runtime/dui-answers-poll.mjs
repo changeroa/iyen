@@ -1,3 +1,4 @@
+import {enqueue,inboxDir as unifiedDir} from './inbox.mjs';
 // DUI answer poller (launchd com.iyen.dori.cron.dui-answers, every 60 s, no LLM): every answer the owner submitted on
 // dui.iyen.dev that is not yet delivered becomes ONE "[DUI 결정] ..." inbox event, then is acked so it is not re-sent.
 // An answer to a Linear question card (decisionId <KEY>:q-<question comment id>) is first recorded in Linear (result
@@ -6,7 +7,7 @@
 // The lead records what it did with: node dui-answers-poll.mjs processed <decisionId> --note "..." [--link https://...]
 // node dui-answers-poll.mjs [--dry-run]
 import {readFile} from 'node:fs/promises';
-import {atomic,config,json} from './slack-common.mjs';
+import {selectedConfigPath,atomic,config,json} from './slack-common.mjs';
 import {recordDecision} from './linear-decisions.mjs';
 
 const BASE='https://dui.iyen.dev/api/answers';
@@ -23,14 +24,15 @@ export const decisionText=a=>`${a.label}${a.memo?` (메모: ${a.memo})`:''}`;
 
 // http(path, init) returns a fetch Response for BASE+path. An inbox file that already exists is not rewritten, so a
 // failed ack or Linear write only causes a repeat on the next run, never a second event.
-export async function deliver({http,inboxDir,dryRun=false,now=Date.now(),record=recordDecision}){
+export async function deliver({http,inboxDir,external=false,dryRun=false,now=Date.now(),record=recordDecision}){
  const res=await http('/pending',{method:'GET'});
  if(res.status!==200)throw new Error('dui_answers_pending_failed:'+res.status);
  const {answers}=await res.json();const out=[];
  for(const a of answers){
-  const id=eventId(a),path=`${inboxDir}/${id}.json`,fresh=!(await json(path,null));
+  const id=eventId(a),path=`${inboxDir}/${external?'dui-':''}${id}.json`,fresh=!(await json(path,null));
   if(dryRun){out.push({id,fresh,acked:false});continue;}
-  if(fresh)await atomic(path,{id,source:'dori-watch',owner:true,status:'pending',ts:String(now/1000),receivedAt:new Date(now).toISOString(),text:eventText(a)});
+  const entry={id,source:'dori-watch',owner:true,status:'pending',ts:String(now/1000),receivedAt:new Date(now).toISOString(),text:eventText(a)};
+  if(fresh){if(external)enqueue({...entry,source:'dui',config:selectedConfigPath()},inboxDir);else await atomic(path,entry);}
   const target=linearTarget(a.decisionId);let linear=null;
   if(target)linear=await record({...target,decision:decisionText(a),decidedAt:a.answeredAt,source:'decision-inbox'}).catch(e=>({error:e.message}));
   if(linear?.error){out.push({id,fresh,acked:false,linear});continue;}
@@ -54,7 +56,8 @@ if(import.meta.main??process.argv[1]?.endsWith('dui-answers-poll.mjs')){
   console.log(`PROCESSED ${args[1]} ${res.status}`);if(res.status!==200)process.exit(1);
  } else {
   const cfg=await config();
-  const r=await deliver({http,inboxDir:cfg.stateDir+'/inbox',dryRun:args.includes('--dry-run')});
+  const external=cfg.dispatch==='external';
+  const r=await deliver({http,external,inboxDir:external?unifiedDir():cfg.stateDir+'/inbox',dryRun:args.includes('--dry-run')});
   for(const x of r)console.log(`${x.fresh?'DELIVERED':'ALREADY'} ${x.id}${x.ackStatus?` ack ${x.ackStatus}`:''}${x.linear?' linear '+JSON.stringify(x.linear):''}`);
   if(!r.length)console.log('NO_ANSWERS');
   if(r.some(x=>(x.ackStatus&&!x.acked)||x.linear?.error))process.exit(1);

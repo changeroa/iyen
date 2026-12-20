@@ -1,4 +1,5 @@
-import {config,secret,api,atomic,json,locked} from './slack-common.mjs';
+import {config,secret,api,atomic,json,locked,selectedConfigPath} from './slack-common.mjs';
+import {activeContext,slackSource} from './inbox.mjs';
 import {isOwner} from './slack-policy.mjs';
 import {randomUUID} from 'node:crypto';
 import {readdir} from 'node:fs/promises';
@@ -14,6 +15,10 @@ try{
  }
  async function identity(){const token=await secret(cfg,cfg.userSecret),me=await api(token,'auth.test');if(me.user_id!==cfg.selfUserId||me.team_id!==cfg.teamId)throw new Error('identity_mismatch');return {token,me};}
  async function context(to,thread){
+  if(cfg.dispatch==='external'){
+   const file=selectedConfigPath();
+   return checkedContext(activeContext(slackSource(file),file,opt('event')));
+  }
   const active=await json(cfg.stateDir+'/active-event.json',{});if(active.id&&!(await json(cfg.stateDir+'/receipts/'+active.id+'.finish.json',null)))return checkedContext(active);
   const eventId=opt('event');if(eventId&&/^[\w.-]+$/.test(eventId)){const e=await json(cfg.stateDir+'/inbox/'+eventId+'.json',null);if(e?.owner===true)return checkedContext(e);}
   if(command==='reply-ref'){for(const name of await readdir(cfg.stateDir+'/lanes').catch(()=>[])){if(!name.endsWith('.json'))continue;const lane=await json(cfg.stateDir+'/lanes/'+name,null);if(lane?.thread===opt('ref'))return {owner:true,lane:lane.key};}}

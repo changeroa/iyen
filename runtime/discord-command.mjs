@@ -1,4 +1,5 @@
-import {config,token,atomic,json,locked,run} from './discord-common.mjs';
+import {activeContext} from './inbox.mjs';
+import {configPath,config,token,atomic,json,locked,run} from './discord-common.mjs';
 import {guestRoomTarget} from './discord-policy.mjs';
 import {randomUUID} from 'node:crypto';
 const [command,...args]=process.argv.slice(2);
@@ -17,8 +18,9 @@ try{
   const to=opt('to'),text=opt('text'),thread=opt('thread');
   if(!/^\d+$/.test(to??'')||!text||thread&&!/^\d+$/.test(thread))throw new Error('invalid_send_arguments');
   if(cfg.enabled!==true)throw new Error('runtime_not_active');
-  const active=await json(cfg.stateDir+'/active-event.json',{}),event=active.id?await json(cfg.stateDir+'/inbox/'+active.id+'.json',null):null;
-  if(!event||event.status==='handled'||await json(cfg.stateDir+'/receipts/'+event.id+'.finish.json',null))throw new Error('event_context_required');
+  const external=cfg.dispatch==='external',active=external?null:await json(cfg.stateDir+'/active-event.json',{});
+  const event=external?activeContext('discord',configPath(),opt('event')):active.id?await json(cfg.stateDir+'/inbox/'+active.id+'.json',null):null;
+  if(!event||event.status==='handled'||(!external&&await json(cfg.stateDir+'/receipts/'+event.id+'.finish.json',null)))throw new Error('event_context_required');
   if(!event.owner&&(to!==event.channel||thread&&thread!==event.channel))throw new Error('event_context_mismatch');
   if(guestRoomTarget({to,thread}))throw new Error('guest_room_denied');
   await locked(cfg.stateDir+'/discord-send.lock',async()=>{

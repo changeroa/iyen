@@ -2,7 +2,8 @@ import {readFile} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 export {atomic,json,locked} from './slack-common.mjs';
 export const root='/Users/iyen/.dori';
-export async function config(){return JSON.parse(await readFile(root+'/discord-runtime.json','utf8'));}
+export const configPath=()=>process.env.DORI_DISCORD_CONFIG??root+'/discord-runtime.json';
+export async function config(){return JSON.parse(await readFile(configPath(),'utf8'));}
 export async function token(){return (await readFile(root+'/discord.token','utf8')).trim();}
 export function run(argv,env={},timeout=30000){
  return new Promise((resolve,reject)=>{
