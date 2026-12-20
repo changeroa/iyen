@@ -108,6 +108,20 @@ test('idle-only bounded digest has one lease; both receipts settle all members a
  assert.deepEqual(['a','b'].map(k=>h.get('health-'+k).status),['handled','handled']);
  assert.deepEqual(h.lease().members,['health-c']);
 });
+test('a notice past noticeMaxWaitMs goes before needed work but after owner work, and the digest holds only notices',async t=>{
+ const h=fixture(t,{cfg:{leadPane:'test',noticeMaxWaitMs:1000}});
+ h.put({source:'health',id:'old'});
+ h.now+=1000;
+ h.put({source:'stall',id:'work'});
+ h.put({source:'slack',id:'boss',owner:true});
+ await h.tick();
+ assert.equal(h.lease().eventId,'slack-boss');
+ await h.run('finish','slack-boss');await h.tick();
+ const id=h.lease().eventId;
+ assert.match(id,/^digest-\d+$/);
+ assert.deepEqual(h.get(id).members,['health-old']);
+ assert.equal(h.get('stall-work').status,'pending');
+});
 test('unaccepted idle submission is retried after the threshold; processing gets a nudge, not a replay',async t=>{
  const h=fixture(t);
  h.put({source:'slack',id:'retry'});
