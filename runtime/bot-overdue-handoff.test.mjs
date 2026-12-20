@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {loadOpenIssues, reportHandoffs, unresolvedHandoff} from './bot-overdue-handoff.mjs';
+import {loadOpenIssues, recheckHeldHandoff, reportHandoffs, unresolvedHandoff} from './bot-overdue-handoff.mjs';
 import {WAIT_LABEL_ID} from './linear-decisions.mjs';
 
 const key = 'C0TEST/1797000000.000001';
@@ -13,7 +13,7 @@ const hit = options => unresolvedHandoff({key, nowMs, messages:[message], turns:
  users:{plan:'UPLAN'}, owners:new Set(['UDESIGN','ULEAD']), ...options});
 
 test('only a completed response with explicit next work and no handoff is a candidate', () => {
- assert.deepEqual(hit(), {role:'plan', ts});
+ assert.deepEqual(hit(), {role:'plan', ts, endedAt:turn.endedAt});
  for (const options of [
   {runningKeys:new Set([key])}, {nowMs:turn.endedAt-1}, {turns:[]},
   {turns:[{...turn, startedAt:turn.endedAt}]}, {turns:[{...turn, outcome:'silent'}]},
@@ -31,8 +31,8 @@ test('owner waits and closed or unrelated issues do not alert; a timed hold resu
  const issue = {identifier:'FIXTURE-1', state:{name:'To Do'},
   attachments:{nodes:[{url:'https://example.slack.com/archives/C0TEST/p1797000000000001'}]}};
  const records = [];
- const report = (issue, at) => reportHandoffs(new Map([[key, hit()]]), at,
-  (dedupeKey, line) => records.push({dedupeKey,line}), async () => [issue]);
+ const report = (issue, at) => reportHandoffs({candidates:new Map([[key, hit()]]), held:{}, nowMs:at,
+  say:(dedupeKey, line) => records.push({dedupeKey,line}), loadIssues:async () => [issue]});
  await report({...issue, state:{name:'Done'}}, nowMs);
  await report({...issue, attachments:{nodes:[]}}, nowMs);
  await report({...issue, labels:{nodes:[{id:WAIT_LABEL_ID}]}}, nowMs);
@@ -42,6 +42,36 @@ test('owner waits and closed or unrelated issues do not alert; a timed hold resu
  await report(held, nowMs);
  assert.equal(records[0].dedupeKey, `H${key}/${ts}`);
  assert.match(records[0].line, /^MENTION_MISSING_HANDOFF plan .* FIXTURE-1 /);
+});
+
+test('a saved hold is rechecked after the turn ages out and consumed on a definitive result', async () => {
+ const expires = nowMs + 8*3600e3;
+ const issue = {identifier:'FIXTURE-1', state:{name:'In Progress'},
+  description:`https://example.slack.com/archives/C0TEST/p1797000000000001\nstall-hold-until: ${new Date(expires).toISOString()}`};
+ const alerts = [];
+ let reads = 0;
+ const sweep = ({at=expires, held={}, candidates=new Map(), messages=[message], runningKeys=new Set(),
+  turns=[], partial=false, issues=[issue]}={}) => reportHandoffs({candidates, held, nowMs:at,
+  say:(dedupeKey) => alerts.push(dedupeKey), loadIssues:async () => issues,
+  recheck:(key,pending) => recheckHeldHandoff({key,pending,runningKeys,turns,nowMs:at,
+   users:{plan:'UPLAN'},owners:new Set(['UDESIGN']),readReplies:async () => {
+    reads++;return {messages,has_more:partial};
+   }})});
+ const saved = await sweep({at:nowMs,candidates:new Map([[key,hit()]])});
+ assert.deepEqual(await sweep({at:expires-1,held:saved}),saved);
+ assert.equal(reads,0);
+ assert.deepEqual(await sweep({held:saved,runningKeys:new Set([key])}),saved);
+ assert.deepEqual(await sweep({held:saved,partial:true}),saved);
+ assert.deepEqual(await sweep({held:saved,messages:[message,{ts:'1797000010.000001',text:'<@UDESIGN>'}]}),{});
+ assert.deepEqual(await sweep({held:saved,messages:[{...message,text:`${text} <@UDESIGN>`}]}),{});
+ assert.deepEqual(await sweep({held:saved,turns:[{endedAt:expires-1}]}),{});
+ assert.deepEqual(await sweep({held:saved,issues:[]}),{});
+ assert.deepEqual(await sweep({held:saved,issues:[{...issue,state:{name:'Done'}}]}),{});
+ assert.deepEqual(alerts,[]);
+ const consumed = await sweep({held:saved});
+ assert.deepEqual(consumed,{});
+ await sweep({at:expires+120000,held:consumed});
+ assert.deepEqual(alerts,[`H${key}/${ts}`]);
 });
 
 test('issue lookup follows pagination and rejects a stalled cursor', async () => {

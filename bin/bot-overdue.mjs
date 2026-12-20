@@ -1,6 +1,6 @@
 import * as S from '../runtime/slack-common.mjs';
 import {idOf} from '../runtime/aspects/personal.mjs';
-import {reportHandoffs, unresolvedHandoff} from '../runtime/bot-overdue-handoff.mjs';
+import {recheckHeldHandoff, reportHandoffs, unresolvedHandoff} from '../runtime/bot-overdue-handoff.mjs';
 const users=Object.fromEntries(["po","pm","plan","design","dev"].map(role=>[role,idOf(`bot-${role}`,"slack")]).filter(([,id])=>id));
 const p=Bun.spawn(["ssh","-o","BatchMode=yes","oracle-1","cat ~/roles/metrics/running-*.json 2>/dev/null | sed 's/}{/}\\n{/g'; echo"],{stdout:"pipe"});
 const rows=(await new Response(p.stdout).text()).split("\n").filter(Boolean).map(l=>JSON.parse(l));
@@ -37,8 +37,13 @@ const related=(m,x)=>{const k=refKeys(m.text||'');if(!k.size)return true;for(con
 const strip=t=>t.replace(/[^.\n]*(접수|늦게|받았|봤어|알겠|죄송|미안)[^.\n]*/g,'');
 const done=(x,m)=>(x.files||[]).length>0||(/https?:\/\//.test(x.text||'')&&related(m,x))||PAST.test(strip(x.text||''));
 const candidates=new Map();
+const held=seen.heldHandoffs??{};
+const heldKeys=new Set(Object.values(held).map(x=>x.key));
+const heldReplies=new Map();
+const readReplies=key=>{const [channel,ts]=key.split('/');return S.api(tok,'conversations.replies',{channel,ts,limit:200});};
 const owners=new Set([...Object.values(users),...(cfg.trustedBotUserIds??[]),IYEN,OWNER,cfg.selfUserId,...(cfg.ownerUserIds??[])]);
-for(const key of keys){const [ch,th]=key.split("/");const d=await S.api(tok,"conversations.replies",{channel:ch,ts:th,limit:200});const last={};
+for(const key of keys){const d=await readReplies(key);const last={};
+ if(heldKeys.has(key))heldReplies.set(key,d);
  if(!d.has_more&&!d.response_metadata?.next_cursor){
   const hit=unresolvedHandoff({key,messages:d.messages??[],turns:turnsByKey.get(key)??[],runningKeys,nowMs:now*1000,users,owners});
   if(hit&&!seen[`H${key}/${hit.ts}`])candidates.set(key,hit);
@@ -52,7 +57,16 @@ for(const key of keys){const [ch,th]=key.split("/");const d=await S.api(tok,"con
   if(now-ts>1800&&!after.some(x=>done(x,m)))say(`MR${key}${m.ts}`,`MENTION_NORESULT ${roleOf[m.user]||'owner'} ${key} ${m.ts} 접수 답만 있고 결과·링크 없음`);}}
 // The optional Linear lookup must not interrupt existing alerts or their dedupe state.
 if(await p.exited===0&&await tq.exited===0){
- try{await reportHandoffs(candidates,now*1000,say);}
+ const recheck=async(key,pending)=>{
+  try{return await recheckHeldHandoff({key,pending,runningKeys,turns:turnsByKey.get(key)??[],
+   readReplies:key=>heldReplies.get(key)??readReplies(key),nowMs:now*1000,users,owners});}
+  catch(e){console.error('bot-overdue held thread lookup failed:',e.message);return 'retry';}
+ };
+ try{
+  const nextHeld=await reportHandoffs({candidates,held,nowMs:now*1000,say,recheck});
+  if(Object.keys(nextHeld).length)seen.heldHandoffs=nextHeld;
+  else delete seen.heldHandoffs;
+ }
  catch(e){console.error('bot-overdue handoff lookup failed:',e.message);}
 }
 if(!dry)await Bun.write(seenF,JSON.stringify(seen));
