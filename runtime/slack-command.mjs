@@ -15,9 +15,10 @@ try{
  }
  async function identity(){const token=await secret(cfg,cfg.userSecret),me=await api(token,'auth.test');if(me.user_id!==cfg.selfUserId||me.team_id!==cfg.teamId)throw new Error('identity_mismatch');return {token,me};}
  async function context(to,thread){
+  // Unified lease first; without one, fall through to the events leased before the cutover and to lane threads (reply-ref).
   if(cfg.dispatch==='external'){
    const file=selectedConfigPath();
-   return checkedContext(activeContext(slackSource(file),file,opt('event')));
+   try{return checkedContext(activeContext(slackSource(file),file,opt('event')));}catch(e){if(e.message!=='event_context_required')throw e;}
   }
   const active=await json(cfg.stateDir+'/active-event.json',{});if(active.id&&!(await json(cfg.stateDir+'/receipts/'+active.id+'.finish.json',null)))return checkedContext(active);
   const eventId=opt('event');if(eventId&&/^[\w.-]+$/.test(eventId)){const e=await json(cfg.stateDir+'/inbox/'+eventId+'.json',null);if(e?.owner===true)return checkedContext(e);}

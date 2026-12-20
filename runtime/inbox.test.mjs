@@ -215,4 +215,12 @@ test('Slack send binds to the selected workspace and steering ID, and finish rev
  assert.match(result.stdout,/SENT 2\.3/);
  await h.run('finish','slack-owner');
  assert.match(send('slack-owner').stderr,/event_context_required/);
+ // With no lease the lead can still post a lane result to the lane's own thread.
+ await h.run('finish','slack-guest');await h.tick();
+ await atomic(join(cfg.stateDir,'lanes','lane-a.json'),{key:'lane-a',thread:'slack:C2/1.1'});
+ const reply=spawnSync(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(fake),
+  new URL('./slack-command.mjs',import.meta.url).pathname,'reply-ref','--ref','slack:C2/1.1','--text','done'],
+  {encoding:'utf8',timeout:5000,env:{...process.env,DORI_INBOX_DIR:h.dir,DORI_SLACK_CONFIG:config,IYEN_PRIVATE_DIR:new URL('../private.example',import.meta.url).pathname}});
+ assert.equal(reply.status,0,reply.stderr);
+ assert.match(reply.stdout,/SENT 2\.3/);
 });
