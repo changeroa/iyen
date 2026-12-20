@@ -13,7 +13,7 @@ const execFileP=promisify(execFile);
 export const QUIET_MIN=30,DEDUPE_MIN=60;
 const ACTIVE_STATES=new Set(['To Do','In Progress','In Review']);
 
-function holdDeadline(description){
+export function holdDeadline(description){
  const key='stall-hold-until:';
  const fields=(description??'').split(/\r?\n/).map(line=>line.trim()).filter(line=>line.startsWith(key));
  if(fields.length!==1)return null;
