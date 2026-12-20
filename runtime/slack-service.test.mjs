@@ -1,7 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
-import {readFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {createLeadPane} from './lead-pane.mjs';
 
@@ -95,6 +97,23 @@ test('untrusted bot calls are not dispatched and notify the lead once per day; t
  assert.deepEqual(h.cfg.trustedBotUserIds,['RB']);
  assert.equal(sha(),before);
  assert.deepEqual(h.files.get('/virtual/slack-health.json').trustedBotUserIds,['RB']);
+});
+
+test('external Socket Mode queues without touching the local dispatch loop or watch cursor',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'slack-external-')),old=process.env.DORI_INBOX_DIR;
+ process.env.DORI_INBOX_DIR=dir;
+ t.after(async()=>{
+  if(old===undefined)delete process.env.DORI_INBOX_DIR;else process.env.DORI_INBOX_DIR=old;
+  await rm(dir,{recursive:true,force:true});
+ });
+ const h=await service({cfg:{dispatch:'external',ownerUserIds:['owner'],allowedChannels:['C1']}});
+ h.files.set('/virtual/watch.log','LANE_CLOSED example\n');
+ await h.receive({event_id:'Ev3',event:{type:'message',channel:'C1',user:'owner',ts:'3.1',text:'test'}});
+ await h.tick();
+ assert.equal(JSON.parse(await readFile(join(dir,'slack-Ev3.json'),'utf8')).class,'owner');
+ assert.equal(h.event('Ev3'),undefined);
+ assert.equal(h.files.has('/virtual/watch-cursor.json'),false);
+ assert.equal(h.calls.length,0);
 });
 
 test('monitor delivery advances the receipt queue without a terminal',async()=>{

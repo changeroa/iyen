@@ -1,3 +1,4 @@
+import {enqueue,list,slackSource} from './inbox.mjs';
 // IYEN-91: register a new bot and verify it reaches Iyeon through the running adapter.
 // Register (the only way to add a bot): ~/.dori/bin/slack bot-add <botUserId> --by <who> [--window <seconds, default 120>]
 //  --by is the audit record: who approved (the person who runs the bot) plus the link to that confirmation.
@@ -74,7 +75,8 @@ if(import.meta.main??process.argv[1]===fileURLToPath(import.meta.url)){
  let result=alive?null:{ok:false,reason:'adapter_not_running',botUserId};
  while(!result){
   const inbox=[];
-  for(const name of await readdir(cfg.stateDir+'/inbox'))if(name.endsWith('.json'))inbox.push(await json(cfg.stateDir+'/inbox/'+name,{}));
+  if(cfg.dispatch==='external')inbox.push(...list().filter(e=>e.source===slackSource(selectedConfigPath())&&e.config===selectedConfigPath()));
+  else for(const name of await readdir(cfg.stateDir+'/inbox'))if(name.endsWith('.json'))inbox.push(await json(cfg.stateDir+'/inbox/'+name,{}));
   const r=botCheck({health,inbox,botUserId,since});
   if(r.ok||r.reason==='not_trusted'||Date.now()>=deadline)result=r;
   else await sleep(2000);
@@ -83,7 +85,8 @@ if(import.meta.main??process.argv[1]===fileURLToPath(import.meta.url)){
  if(rest.includes('--report')){
   const {line,notice}=checkNotice(result,{by:opt('by')??'unknown'});
   await appendFile(cfg.stateDir+'/slack-service.log',line+'\n');
-  await atomic(cfg.stateDir+'/inbox/'+notice.id+'.json',notice);
+  if(cfg.dispatch==='external')enqueue({...notice,source:'bot-notice',config:selectedConfigPath()});
+  else await atomic(cfg.stateDir+'/inbox/'+notice.id+'.json',notice);
  }
  console.log(JSON.stringify(result));
  process.exit(result.ok?0:1);

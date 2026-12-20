@@ -1,5 +1,6 @@
+import {activeContext} from './inbox.mjs';
 // ~/.dori/bin/kakao accept|finish --event ID | send --text TEXT | allow --user KEY [--name NAME] | deny --user KEY | users
-import {config,api,atomic,json,locked} from './kakao-common.mjs';
+import {configPath,config,api,atomic,json,locked} from './kakao-common.mjs';
 import {EVENT_RE} from './kakao-service.mjs';
 import {randomUUID} from 'node:crypto';
 const [command,...args]=process.argv.slice(2);
@@ -16,8 +17,9 @@ try{
  }else if(command==='send'){
   const text=opt('text');if(!text?.trim())throw new Error('invalid_send_arguments');
   if(cfg.enabled!==true)throw new Error('runtime_not_active');
-  const active=await json(cfg.stateDir+'/active-event.json',{}),event=active.id?await json(cfg.stateDir+'/inbox/'+active.id+'.json',null):null;
-  if(!event||event.kind!=='message'||event.status==='handled'||await json(cfg.stateDir+'/receipts/'+event.id+'.finish.json',null))throw new Error('event_context_required');
+  const external=cfg.dispatch==='external',active=external?null:await json(cfg.stateDir+'/active-event.json',{});
+  const event=external?activeContext('kakao',configPath(),opt('event')):active.id?await json(cfg.stateDir+'/inbox/'+active.id+'.json',null):null;
+  if(!event||event.kind!=='message'||event.status==='handled'||(!external&&await json(cfg.stateDir+'/receipts/'+event.id+'.finish.json',null)))throw new Error('event_context_required');
   await mkdirOutbound(cfg);
   await locked(cfg.stateDir+'/kakao-send.lock',async()=>{
    const attempt=randomUUID(),path=cfg.stateDir+'/outbound/'+attempt+'.json';

@@ -1,4 +1,5 @@
 {
+  "dispatch": "external",
   "sshHost": "<redacted>",
   "remoteClient": "<redacted>",
   "pollMs": 0,

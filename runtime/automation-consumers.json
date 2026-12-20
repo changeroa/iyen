@@ -1,0 +1,47 @@
+{
+  "_doc": "Producer job -> who reads its output. automation-health.mjs flags an orphan when the producer still runs but a cron/launchd consumer is disabled or missing. type: cron = ~/.dori/cron job name (plist com.iyen.dori.cron.<name>), launchd = plist label, external = outside this machine (not checked). Check this file before disabling or changing an automation (LEAD.md).",
+  "links": [
+    {
+      "producer": "policy-review-daily",
+      "output": "~/.dori/state/policy-review/<date>.json",
+      "consumer": {
+        "type": "cron",
+        "name": "hyeonhwangpan-daily"
+      },
+      "note": "07:00 현황판 크론이 items를 결정 항목으로 올렸음. policy-review 자체는 NO_REPLY로 Slack에 쓰지 않음."
+    },
+    {
+      "producer": "com.iyen.dori.cron.dui-now",
+      "output": "POST https://dui.iyen.dev/api/ingest/now",
+      "consumer": {
+        "type": "external",
+        "name": "dui.iyen.dev now ingest"
+      }
+    },
+    {
+      "producer": "com.iyen.dori.cron.dui-answers",
+      "output": "~/.dori/state/unified-inbox (or state/inbox when slack dispatch is not external) [DUI 결정] events",
+      "consumer": {
+        "type": "launchd",
+        "name": "com.iyen.dori.lead-dispatcher"
+      },
+      "note": "slack-service가 인박스 이벤트를 리드에게 전달"
+    },
+    {
+      "producer": "com.iyen.dori.stall-sweep",
+      "output": "~/.dori/state/unified-inbox (or state/inbox when slack dispatch is not external) [STALL] events",
+      "consumer": {
+        "type": "launchd",
+        "name": "com.iyen.dori.lead-dispatcher"
+      }
+    },
+    {
+      "producer": "com.iyen.dori.automation-health",
+      "output": "~/.dori/state/unified-inbox (or state/inbox when slack dispatch is not external) [AUTOMATION] events",
+      "consumer": {
+        "type": "launchd",
+        "name": "com.iyen.dori.lead-dispatcher"
+      }
+    }
+  ]
+}

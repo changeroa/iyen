@@ -1,4 +1,6 @@
 import {joinPoint} from './aspects/index.mjs';
+import {readFile} from 'node:fs/promises';
+import {homedir} from 'node:os';
 // Detects Slack events stuck between the inbox and the lead pane, and decides when to alert or redeliver.
 export const ALERT_MS=10*60*1000;
 export const PROCESSING_ALERT_MS=20*60*1000;
@@ -33,6 +35,32 @@ export function redispatchDue(e,accepted,now){
  return Number.isFinite(at)&&now-at>=REDISPATCH_MS;
 }
 
+// A legacy blocked submission was retryable. Unified leases require explicit operator recovery.
+export async function recover(e,cfg,{accepted,now,leadState,deliver,command}){
+ if(e.eventId&&e.status==='blocked')return null;
+ const monitor=cfg.leadTransport==='monitor',id=e.eventId??e.id;
+ if(redispatchDue(e,accepted,now)&&(monitor||await leadState(cfg.leadPane)==='idle'))
+  return {submittedAt:undefined,reason:undefined,status:'pending',redispatchCount:(e.redispatchCount??0)+1};
+ if(!nudgeDue(e,now)||monitor||await leadState(cfg.leadPane)!=='idle')return null;
+ const minutes=Math.round((now-Date.parse(e.acceptedAt??e.submittedAt??e.receivedAt))/60000);
+ const result=await deliver(cfg.leadPane,nudgeText(id,minutes,command),{submitLeftover:!e.eventId});
+ if(['delivered','queued'].includes(result))return {nudgeCount:(e.nudgeCount??0)+1,nudgedAt:new Date(now).toISOString()};
+ console.error('nudge_failed '+id+' '+result);
+ return null;
+}
+
+export async function notify(cfg,{id,reason,minutes},post){
+ if(cfg.alertsEnabled===false)return;
+ const text=alertText(id,reason,minutes,cfg.leadPane);
+ if(post)try{await post(text);console.log('ALERT '+id+' '+reason);}catch(e){console.error('alert_failed '+e.message);}
+ if(cfg.telegramAlertDryRun){console.log('TELEGRAM_ALERT_DRYRUN '+id);return;}
+ try{
+  const token=(await readFile(cfg.telegramTokenFile??homedir()+'/.dori/telegram.token','utf8')).trim();
+  await telegramAlert(text,{token,chatId:cfg.telegramAlertChat??TELEGRAM_ALERT_CHAT});
+  console.log('TELEGRAM_ALERT '+id);
+ }catch(e){console.error('telegram_alert_failed '+e.message);}
+}
+
 const labels={
  lead_busy:'이연이 창이 계속 바쁨 상태',
  lead_missing:'이연이 창을 찾을 수 없음',
@@ -48,7 +76,7 @@ export function alertText(id,reason,minutes,pane){
 // Mirrors the owner alert to Telegram so it does not depend on the lead or Slack.
 export const telegramAlert=(text,options)=>sendTelegram(text,{chatId:TELEGRAM_ALERT_CHAT,...options});
 const sendTelegram=joinPoint('telegram.send',async(text,{token,chatId,fetch:f=fetch})=>{
- const r=await f('https://api.telegram.org/bot'+token+'/sendMessage',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chat_id:chatId,text})});
+ const r=await f('https://api.telegram.org/bot'+token+'/sendMessage',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chat_id:chatId,text}),signal:AbortSignal.timeout(20000)});
  const body=await r.json().catch(()=>({}));
  if(!r.ok||body.ok!==true)throw new Error('telegram_'+(body.error_code??r.status));
 });
