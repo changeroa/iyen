@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -28,9 +29,37 @@ async function readReadme() {
   }
 }
 
+async function readSkillarToken() {
+  const supplied = process.env.IYEN_PI_SKILLAR_READ_TOKEN;
+  if (supplied !== undefined) {
+    if (!supplied.trim()) throw new Error('Empty read credential');
+    return supplied;
+  }
+  const path = join(homedir(), '.config', 'iyen', 'pi-worker-skillar.token');
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.uid !== process.geteuid() || (info.mode & 0o7777) !== 0o600) {
+      throw new Error('Unsafe credential file');
+    }
+    const buffer = Buffer.alloc(4097);
+    let length = 0;
+    while (length < buffer.length) {
+      const { bytesRead } = await file.read(buffer, length, buffer.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    if (length === buffer.length) throw new Error('Credential file too large');
+    const token = buffer.subarray(0, length).toString('utf8').trim();
+    if (!token || /[^\x21-\x7e]/.test(token)) throw new Error('Invalid credential file');
+    return token;
+  } finally {
+    await file.close();
+  }
+}
+
 async function loadSkill() {
-  const token = process.env.IYEN_PI_SKILLAR_READ_TOKEN;
-  if (!token) throw new Error('No read credential');
+  const token = await readSkillarToken();
   const response = await fetch('https://skillar.sh/mcp', {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },

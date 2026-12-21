@@ -15,10 +15,13 @@ approved Skillar `SKILL.md` URI: the README and skill are sent to the Pi model.
 Do not use messenger text as unchecked command arguments.
 
 The target needs Node.js 22+, upstream Pi with `--no-mcp` and `--session-id`
-support, a configured Pi model provider, and `IYEN_PI_SKILLAR_READ_TOKEN` in the
-worker launch environment. Provision a scoped, read-only Skillar credential
-through the host's secret management. Do not pass it to the CLI, log it, or
-use a write credential. Pi runs without editing or shell tools, extensions,
+support, a configured Pi model provider, and a scoped, read-only Skillar
+credential. The worker uses `IYEN_PI_SKILLAR_READ_TOKEN` if set. Otherwise it
+reads `~/.config/iyen/pi-worker-skillar.token` on the target host, using the
+worker account's home directory. Use a regular, non-symlink file owned by
+that account with mode `0600`. Do not add the token to a login profile, pass
+it to the CLI, or log it. The worker does not pass the token to Pi. Pi runs
+without editing or shell tools, extensions,
 MCP tools, or project context. A missing checkout is reported by the worker
 preflight without calling the model. With a valid path the worker requires a
 successful Skillar read before opening the Pi session.
