@@ -11,14 +11,20 @@ const source = await readFile(new URL('./worker.mjs', import.meta.url), 'utf8');
 const id = '146c24b0-ce57-43ff-a49a-433500ed24cc';
 const skillUri = 'skill://public/example/SKILL.md';
 
-async function fixture(t) {
+const repoReadme = await readFile(new URL('../../README.md', import.meta.url), 'utf8');
+const supportedRuntimes = [
+  { name: 'OmO', line: 7, text: '- **OmO**: Oh My OpenAgent runs the messenger lead and general-purpose work lanes in the [Dori harness](harness/README.md).' },
+  { name: 'upstream Pi', line: 8, text: '- **upstream Pi**: Pi 1.10.0 runs only as an opt-in, read-only remote worker. It does not run the messenger lead or receive Slack or Telegram messages.' },
+];
+
+async function fixture(t, { readme = '## Supported runtimes\n\n- **Pi**: Read-only worker.\n', runtimes = [{ name: 'Pi', line: 3 }] } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'iyen-pi-worker-test-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const config = join(home, '.config', 'iyen');
   const tokenPath = join(config, 'pi-worker-skillar.token');
   const preload = join(home, 'fetch.mjs');
   await mkdir(config, { recursive: true });
-  await writeFile(join(home, 'README.md'), '# Supports Pi\n');
+  await writeFile(join(home, 'README.md'), readme);
   const mockFetch = (expected, sse) => `
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -43,7 +49,7 @@ if (Object.values(process.env).concat(process.argv).some((value) => /file-fixtur
 if (process.env.IYEN_PI_SKILLAR_READ_TOKEN !== undefined) process.exit(1);
 if (process.argv[2] === '--version') { console.log('1.10.0'); process.exit(0); }
 process.stdin.resume();
-process.stdin.on('end', () => console.log(JSON.stringify({ runtimes: [{ name: 'Pi', line: 1 }] })));
+process.stdin.on('end', () => console.log(${JSON.stringify(JSON.stringify({ runtimes }))}));
 `, { mode: 0o700 });
   return {
     home, tokenPath,
@@ -70,10 +76,40 @@ for (const [name, options] of [
     const { tokenPath, invoke } = await fixture(t);
     await writeFile(tokenPath, 'file-fixture\n', { mode: 0o600 });
     assert.deepEqual(await invoke(options), {
-      id, status: 'completed', summary: 'Pi', evidence: [{ name: 'Pi', line: 1, text: '# Supports Pi' }],
+      id, status: 'completed', summary: 'Pi', evidence: [{ name: 'Pi', line: 3, text: '- **Pi**: Read-only worker.' }],
     });
   });
 }
+
+test('reports both runtimes with exact evidence from the repository README', async (t) => {
+  const runtimes = supportedRuntimes.map(({ name, line }) => ({ name, line })).reverse();
+  const { invoke } = await fixture(t, { readme: repoReadme, runtimes });
+  assert.deepEqual(await invoke({ token: 'env-fixture', expected: 'env-fixture' }), {
+    id, status: 'completed', summary: 'OmO, upstream Pi', evidence: supportedRuntimes,
+  });
+});
+
+for (const [name, runtimes] of [
+  ['an omitted runtime', [{ name: 'OmO', line: 7 }]],
+  ['a duplicate citation', [{ name: 'OmO', line: 7 }, { name: 'OmO', line: 7 }]],
+  ['a historical citation', [{ name: 'OmO', line: 7 }, { name: 'Pi', line: 12 }]],
+]) {
+  test(`blocks a result with ${name}`, async (t) => {
+    const { invoke } = await fixture(t, { readme: repoReadme, runtimes });
+    const result = await invoke({ token: 'env-fixture', expected: 'env-fixture' });
+    assert.equal(result.id, id);
+    assert.equal(result.status, 'blocked');
+    assert.match(result.reason, /verifiable README result/);
+  });
+}
+
+test('blocks a legacy README without a supported runtimes section', async (t) => {
+  const { invoke } = await fixture(t, { readme: '# Supports Pi\n', runtimes: [{ name: 'Pi', line: 1 }] });
+  const result = await invoke({ token: 'env-fixture', expected: 'env-fixture' });
+  assert.equal(result.id, id);
+  assert.equal(result.status, 'blocked');
+  assert.match(result.reason, /Supported runtimes/);
+});
 
 for (const [name, prepare] of [
   ['missing file', async () => {}],
