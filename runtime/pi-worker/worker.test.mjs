@@ -7,24 +7,21 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
-const source = await readFile(new URL('./worker.mjs', import.meta.url), 'utf8');
+const source = (await readFile(new URL('./request.mjs', import.meta.url), 'utf8')) + '\n' +
+  await readFile(new URL('./worker.mjs', import.meta.url), 'utf8');
 const id = '146c24b0-ce57-43ff-a49a-433500ed24cc';
 const skillUri = 'skill://public/example/SKILL.md';
+const task = { goal: 'Read the sample', rules: 'Stay read-only', done: 'Cite the answer', files: ['example.txt'] };
+const completion = { summary: 'A sample', evidence: [{ file: 'example.txt', line: 2, text: '  Exact source line.' }] };
 
-const repoReadme = await readFile(new URL('../../README.md', import.meta.url), 'utf8');
-const supportedRuntimes = [
-  { name: 'OmO', line: 7, text: '- **OmO**: Oh My OpenAgent runs the messenger lead and general-purpose work lanes in the [Dori harness](harness/README.md).' },
-  { name: 'upstream Pi', line: 8, text: '- **upstream Pi**: Pi 1.10.0 runs only as an opt-in, read-only remote worker. It does not run the messenger lead or receive Slack or Telegram messages.' },
-];
-
-async function fixture(t, { readme = '## Supported runtimes\n\n- **Pi**: Read-only worker.\n', runtimes = [{ name: 'Pi', line: 3 }] } = {}) {
+async function fixture(t, { files = { 'example.txt': 'Sample\r\n  Exact source line.\r\n' }, result = completion } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'iyen-pi-worker-test-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const config = join(home, '.config', 'iyen');
   const tokenPath = join(config, 'pi-worker-skillar.token');
   const preload = join(home, 'fetch.mjs');
   await mkdir(config, { recursive: true });
-  await writeFile(join(home, 'README.md'), readme);
+  for (const [file, content] of Object.entries(files)) await writeFile(join(home, file), content);
   const mockFetch = (expected, sse) => `
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -48,17 +45,19 @@ globalThis.fetch = async (url, options) => {
 if (Object.values(process.env).concat(process.argv).some((value) => /file-fixture|env-fixture/.test(value))) process.exit(1);
 if (process.env.IYEN_PI_SKILLAR_READ_TOKEN !== undefined) process.exit(1);
 if (process.argv[2] === '--version') { console.log('1.10.0'); process.exit(0); }
+if (!process.argv.includes('--no-tools') || !process.argv.includes('--no-mcp') || !process.argv.includes('--no-extensions')) process.exit(1);
+require('node:fs').writeFileSync(require('node:path').join(process.env.HOME, 'pi-prompt'), process.argv.at(-1));
 process.stdin.resume();
-process.stdin.on('end', () => console.log(${JSON.stringify(JSON.stringify({ runtimes }))}));
+process.stdin.on('end', () => console.log(${JSON.stringify(JSON.stringify(result))}));
 `, { mode: 0o700 });
   return {
     home, tokenPath,
-    async invoke({ token, expected = 'file-fixture', sse = false } = {}) {
+    async invoke({ token, expected = 'file-fixture', sse = false, checkout = home, request = task } = {}) {
       await writeFile(preload, mockFetch(expected, sse));
       const env = { HOME: home, PATH: home };
       if (token !== undefined) env.IYEN_PI_SKILLAR_READ_TOKEN = token;
       const { stdout, stderr } = await exec(process.execPath, [
-        '--import', preload, '--input-type=module', '-e', source, '--', JSON.stringify({ id, checkout: home, skillUri }),
+        '--import', preload, '--input-type=module', '-e', source, '--', JSON.stringify({ id, checkout, skillUri, task: request }),
       ], { env, timeout: 5000 });
       assert.doesNotMatch(stdout + stderr, /file-fixture|env-fixture/);
       const line = stdout.split('\n').find((entry) => entry.startsWith('IYEN_PI_RESULT '));
@@ -76,40 +75,61 @@ for (const [name, options] of [
     const { tokenPath, invoke } = await fixture(t);
     await writeFile(tokenPath, 'file-fixture\n', { mode: 0o600 });
     assert.deepEqual(await invoke(options), {
-      id, status: 'completed', summary: 'Pi', evidence: [{ name: 'Pi', line: 3, text: '- **Pi**: Read-only worker.' }],
+      id, status: 'completed', ...completion,
     });
   });
 }
 
-test('reports both runtimes with exact evidence from the repository README', async (t) => {
-  const runtimes = supportedRuntimes.map(({ name, line }) => ({ name, line })).reverse();
-  const { invoke } = await fixture(t, { readme: repoReadme, runtimes });
-  assert.deepEqual(await invoke({ token: 'env-fixture', expected: 'env-fixture' }), {
-    id, status: 'completed', summary: 'OmO, upstream Pi', evidence: supportedRuntimes,
-  });
+test('hands off the requested goal, rules and completion criteria with multiple code sources', async (t) => {
+  const files = { 'inbox.mjs': 'export function receive() {}\n', 'lead.mjs': 'export function deliver() {}\n' };
+  const result = {
+    summary: 'The inbox receives the event, then the lead delivers it.',
+    evidence: Object.entries(files).map(([file, text]) => ({ file, line: 1, text: text.trimEnd() })),
+  };
+  const request = { goal: 'Trace delivery', rules: 'Only use the code', done: 'Explain the order', files: Object.keys(files) };
+  const { invoke, home } = await fixture(t, { files, result });
+  assert.deepEqual(await invoke({ token: 'env-fixture', expected: 'env-fixture', request }), { id, status: 'completed', ...result });
+  const prompt = JSON.parse(await readFile(join(home, 'pi-prompt'), 'utf8'));
+  assert.deepEqual(prompt, { taskId: id, goal: request.goal, rules: request.rules, done: request.done, skill: 'Read only.',
+    sources: Object.entries(files).map(([file, text]) => ({ file, lines: `1: ${text}2: ` })) });
 });
 
-for (const [name, runtimes] of [
-  ['an omitted runtime', [{ name: 'OmO', line: 7 }]],
-  ['a duplicate citation', [{ name: 'OmO', line: 7 }, { name: 'OmO', line: 7 }]],
-  ['a historical citation', [{ name: 'OmO', line: 7 }, { name: 'Pi', line: 12 }]],
+for (const [name, evidence] of [
+  ['an altered quote', [{ ...completion.evidence[0], text: 'Exact source line.' }]],
+  ['the wrong line', [{ ...completion.evidence[0], line: 1 }]],
+  ['a duplicate citation', [completion.evidence[0], completion.evidence[0]]],
+  ['an unrequested file', [{ ...completion.evidence[0], file: 'other.txt' }]],
 ]) {
   test(`blocks a result with ${name}`, async (t) => {
-    const { invoke } = await fixture(t, { readme: repoReadme, runtimes });
+    const { invoke } = await fixture(t, { result: { ...completion, evidence } });
     const result = await invoke({ token: 'env-fixture', expected: 'env-fixture' });
     assert.equal(result.id, id);
     assert.equal(result.status, 'blocked');
-    assert.match(result.reason, /verifiable README result/);
+    assert.match(result.reason, /verifiable source result/);
   });
 }
 
-test('blocks a legacy README without a supported runtimes section', async (t) => {
-  const { invoke } = await fixture(t, { readme: '# Supports Pi\n', runtimes: [{ name: 'Pi', line: 1 }] });
-  const result = await invoke({ token: 'env-fixture', expected: 'env-fixture' });
-  assert.equal(result.id, id);
-  assert.equal(result.status, 'blocked');
-  assert.match(result.reason, /Supported runtimes/);
+test('missing checkout blocks before reading Skillar or running Pi', async (t) => {
+  const { invoke, home } = await fixture(t);
+  assert.deepEqual(await invoke({ checkout: join(home, 'missing') }), { id, status: 'blocked',
+    reason: 'Checkout path does not exist.', resume: 'Delegate again with a valid checkout path and a new ID.' });
+  await assert.rejects(readFile(join(home, 'fetch-called')), { code: 'ENOENT' });
 });
+
+for (const [name, file, prepare] of [
+  ['a linked file', 'linked.txt', (home) => symlink('example.txt', join(home, 'linked.txt'))],
+  ['a linked directory', 'linked/example.txt', (home) => symlink('.', join(home, 'linked'))],
+  ['an oversized file', 'large.txt', (home) => writeFile(join(home, 'large.txt'), 'a'.repeat(48 * 1024 + 1))],
+]) {
+  test(`refuses to send ${name} to Pi`, async (t) => {
+    const { invoke, home } = await fixture(t);
+    await prepare(home);
+    const result = await invoke({ token: 'env-fixture', expected: 'env-fixture', request: { ...task, files: [file] } });
+    assert.equal(result.status, 'blocked');
+    assert.match(result.reason, /Requested source files/);
+    await assert.rejects(readFile(join(home, 'pi-prompt')), { code: 'ENOENT' });
+  });
+}
 
 for (const [name, prepare] of [
   ['missing file', async () => {}],

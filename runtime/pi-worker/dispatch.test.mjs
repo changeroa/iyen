@@ -14,6 +14,8 @@ const dispatch = fileURLToPath(new URL('./dispatch.mjs', import.meta.url));
 const id = '146c24b0-ce57-43ff-a49a-433500ed24cc';
 const uri = 'skill://public/example/SKILL.md';
 
+const task = { goal: 'Read the README', rules: 'Stay read-only', done: 'Cite one line', files: ['README.md'] };
+
 async function fixture(t, response) {
   const state = await mkdtemp(join(tmpdir(), 'iyen-pi-test-'));
   t.after(() => rm(state, { recursive: true, force: true }));
@@ -26,7 +28,7 @@ setTimeout(() => console.log(${JSON.stringify(JSON.stringify(response))}), 100);
 `, { mode: 0o700 });
   return {
     state, calls,
-    invoke: (checkout = '/checkout') => exec(process.execPath, [dispatch, id, checkout, uri], {
+    invoke: (checkout = '/checkout', request = task) => exec(process.execPath, [dispatch, id, checkout, uri, JSON.stringify(request)], {
       env: { ...process.env, IYEN_HC_BIN: hc, DORI_INBOX_DIR: state, IYEN_PI_WORKER_MACHINE: 'jomarchy' },
     }).then(({ stdout }) => JSON.parse(stdout)),
   };
@@ -36,7 +38,7 @@ const exited = { address: 'jomarchy/t1', wait: { reason: 'exit', exit_code: 0 } 
 const frame = (result) => `IYEN_PI_RESULT ${JSON.stringify({ id, ...result })}`;
 
 test('concurrent duplicate launches once, and a later duplicate replays the completed receipt', async (t) => {
-  const result = { status: 'completed', summary: 'Pi', evidence: [{ name: 'Pi', line: 1, text: '# Pi' }] };
+  const result = { status: 'completed', summary: 'Pi', evidence: [{ file: 'README.md', line: 1, text: '# Pi' }] };
   const { invoke, calls, state } = await fixture(t, { ...exited, output: `IYEN_PI_SKILL_READ ${id} ${uri}\n${frame(result)}` });
   const runs = await Promise.allSettled([invoke(), invoke()]);
   const winner = runs.find(({ status }) => status === 'fulfilled').value;
@@ -52,7 +54,17 @@ test('concurrent duplicate launches once, and a later duplicate replays the comp
   assert.equal(event.status, 'pending');
   assert.deepEqual(event.result, winner);
   await assert.rejects(invoke('/different'), /already belongs to another request/);
+  await assert.rejects(invoke('/checkout', { ...task, goal: 'A different task' }), /already belongs to another request/);
   assert.equal(await readFile(calls, 'utf8'), 'start\n');
+});
+
+test('rejects invalid source paths before reserving a task or opening a terminal', async (t) => {
+  const { invoke, calls, state } = await fixture(t, {});
+  for (const file of ['../README.md', 'src/../README.md', '/README.md', '.git/config']) {
+    await assert.rejects(invoke('/checkout', { ...task, files: [file] }), /checkout-relative files/);
+  }
+  await assert.rejects(readFile(calls), { code: 'ENOENT' });
+  await assert.rejects(readFile(join(state, `lane-pi-${id}.json`)), { code: 'ENOENT' });
 });
 
 test('blocked receipt preserves the cause and resume action', async (t) => {
@@ -71,7 +83,7 @@ for (const [label, response] of [
   ['idle alone', { ...exited, wait: { reason: 'idle' } }],
   ['exit alone', exited],
   ['mismatched task ID', { ...exited, output: frame({ status: 'blocked', reason: 'a', resume: 'b', id: 'wrong' }) }],
-  ['completion without skill read', { ...exited, output: frame({ status: 'completed', summary: 'Pi', evidence: [{}] }) }],
+  ['completion without skill read', { ...exited, output: frame({ status: 'completed', summary: 'Pi', evidence: [{ file: 'README.md', line: 1, text: '# Pi' }] }) }],
 ]) {
   test(`${label} stays unconfirmed and cannot trigger a second launch`, async (t) => {
     const { invoke, calls } = await fixture(t, response);

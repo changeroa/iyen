@@ -4,6 +4,8 @@ import { isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
 import { classify, eventKey, inboxDir, readEvent, save } from '../inbox.mjs';
 
+import { readCompletion, readTask, validText } from './request.mjs';
+
 const exec = promisify(execFile);
 const worker = new URL('./worker.mjs', import.meta.url);
 const marker = 'IYEN_PI_RESULT ';
@@ -15,7 +17,7 @@ function validate(id, checkout, skillUri) {
   }
 }
 
-function receipt(response, { id, machine, skillUri }) {
+function receipt(response, { id, machine, skillUri, task }) {
   const prefix = machine + '/';
   if (response.wait?.reason !== 'exit' || response.wait.exit_code !== 0 ||
       typeof response.address !== 'string' || !response.address.startsWith(prefix) ||
@@ -24,30 +26,31 @@ function receipt(response, { id, machine, skillUri }) {
   const frames = lines.filter((line) => line.startsWith(marker));
   if (frames.length !== 1) throw new Error('No unambiguous worker result');
   const result = JSON.parse(frames[0].slice(marker.length));
-  const validText = (text) => typeof text === 'string' && text.length > 0 && text.length <= 1024;
-  if (result.id !== id || !(
-    result.status === 'blocked' && validText(result.reason) && validText(result.resume) ||
-    result.status === 'completed' && validText(result.summary) && Array.isArray(result.evidence) &&
-      result.evidence.length > 0 && result.evidence.length <= 8 && result.evidence.every((item) =>
-        item && validText(item.name) && Number.isSafeInteger(item.line) && item.line > 0 && validText(item.text)) &&
-      lines.includes(`IYEN_PI_SKILL_READ ${id} ${skillUri}`)
-  )) throw new Error('Invalid worker result');
-  return { ...result, terminal: response.address, receivedAt: new Date().toISOString() };
+  if (result?.id !== id) throw new Error('Invalid worker result ID');
+  const metadata = { id, status: result.status, terminal: response.address, receivedAt: new Date().toISOString() };
+  if (result.status === 'blocked' && validText(result.reason) && validText(result.resume)) {
+    return { ...metadata, reason: result.reason, resume: result.resume };
+  }
+  if (result.status === 'completed' && lines.includes(`IYEN_PI_SKILL_READ ${id} ${skillUri}`)) {
+    return { ...metadata, ...readCompletion(result, task.files) };
+  }
+  throw new Error('Invalid worker result');
 }
 
-async function dispatch(id, checkout, skillUri) {
+async function dispatch(id, checkout, skillUri, task) {
   validate(id, checkout, skillUri);
   const dir = inboxDir();
   const machine = process.env.IYEN_PI_WORKER_MACHINE;
   if (!machine || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(machine)) throw new Error('Set IYEN_PI_WORKER_MACHINE to the configured Herdr machine alias');
-  const request = { id, checkout, skillUri, machine };
-  const source = await readFile(worker, 'utf8');
+  const request = { id, checkout, skillUri, machine, task };
+  // Ship the shared contract with the worker; the remote host need not install Iyen.
+  const source = (await readFile(new URL('./request.mjs', import.meta.url), 'utf8')) + '\n' + await readFile(worker, 'utf8');
   const event = { source: 'lane', id: `pi-${id}`, taskId: id, request, status: 'reserved', class: 'notice', at: new Date().toISOString() };
   event.eventId = eventKey(event);
   // A reservation is invisible to the dispatcher until a terminal report is verified.
   if (!save(dir, event, true)) {
     const recorded = readEvent(dir, event.eventId);
-    if (recorded?.request?.checkout !== checkout || recorded.request.skillUri !== skillUri || recorded.request.machine !== machine) {
+    if (JSON.stringify(recorded?.request) !== JSON.stringify(request)) {
       throw new Error('Task ID already belongs to another request');
     }
     return recorded.result ?? { id, status: 'pending_or_unconfirmed', duplicate: true };
@@ -71,9 +74,11 @@ async function dispatch(id, checkout, skillUri) {
 }
 
 try {
-  const [id, checkout, skillUri, ...rest] = process.argv.slice(2);
-  if (!id || !checkout || !skillUri || rest.length) throw new Error('Usage: pi-worker TASK_ID ABSOLUTE_CHECKOUT SKILL_URI');
-  const result = await dispatch(id, checkout, skillUri);
+  const [id, checkout, skillUri, taskJson, ...rest] = process.argv.slice(2);
+  if (!id || !checkout || !skillUri || !taskJson || rest.length) {
+    throw new Error('Usage: pi-worker TASK_ID ABSOLUTE_CHECKOUT SKILL_URI TASK_JSON');
+  }
+  const result = await dispatch(id, checkout, skillUri, readTask(JSON.parse(taskJson)));
   console.log(JSON.stringify(result));
   if (result.status === 'pending_or_unconfirmed') process.exitCode = 2;
 } catch (error) {
