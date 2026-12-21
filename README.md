@@ -1,235 +1,35 @@
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-# Iyen — upstream Pi runtime
+# Iyen
 
-Iyen runs its messenger lead and worker lanes with upstream Pi, coordinated
-through Herdr Core (`hc`). The service owns durable registry/mail state and
-exact machine-qualified session bindings. Pi owns reasoning, tools and native
-turns. An idle terminal or inbox ACK is not a delivery receipt.
+## Supported runtimes
 
-## Quick start
+- **OmO**: Oh My OpenAgent runs the messenger lead and general-purpose work lanes in the [Dori harness](harness/README.md).
+- **upstream Pi**: Pi 1.10.0 runs only as an opt-in, read-only remote worker. It does not run the messenger lead or receive Slack or Telegram messages.
 
-This sets up one machine as the operator: it runs the service, the Pi lead and
-the Slack connection. Every step below was run end to end on a fresh Linux box.
+## Runtime notes
 
-### 1. Prerequisites
+Workers report to the lead through the [existing unified inbox](docs/UNIFIED-INBOX.md). The historical `iyen pi --on` command is not in the live tree; the old Pi runtime is preserved under the `codex-runtime-archive` tag.
 
-git, Python 3, Node.js with npm, and [Herdr Core](https://herdr.dev/core/)
-(`hc`, or `herdr-core`). The installer adds bun and upstream Pi itself.
+## Delegate a read-only task to Pi
 
-### 2. Install
+From the checkout on the Dori lead host, pass a new UUID, an absolute checkout path on the worker, a Skillar `skill://.../SKILL.md` resource URI, and a JSON task:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/changeroa/iyen/main/install.sh | bash
-# or, from a clone of this repository: bash install.sh
+IYEN_PI_WORKER_MACHINE=worker bin/pi-worker "$TASK_ID" "$REMOTE_CHECKOUT" "$SKILL_URI" \
+  '{"goal":"Identify supported runtimes","rules":"Read only the Supported runtimes section","done":"Name OmO and upstream Pi with an exact line for each","files":["README.md"]}'
 ```
 
-The installer clones the repository to `~/.dori/src`, links the `iyen` and
-`dori-mode` skills into `~/.agents/skills`, installs the `iyen` CLI into
-`~/.bun/bin`, puts upstream Pi 1.8.0 in `~/.local/share/iyen/upstream-pi` (it
-never uses a `pi` already on PATH, so SenPI/OMO keeps its own), and writes
-`~/.config/iyen/pi.json` when it does not exist. Open a new shell afterwards so
-`~/.bun/bin` is on PATH, then check:
+- `goal`, `rules`, and `done` are required. `files` lists 1-8 distinct checkout-relative paths, with at most 48 KiB of UTF-8 source in total. Only regular files are read; symlinks, traversal and `.git` paths are rejected. Pi receives the named sources but has no filesystem tools, shell tools, extensions or MCP servers. Delegate only sources that can be sent to the configured model provider.
+- `worker` is an already-paired Herdr Core alias. The worker needs Linux with `/proc` mounted, Node.js 22 or newer, upstream Pi 1.10.0 on its login shell path, and an authenticated Pi provider. The lead needs Node.js and `hc` (or an existing executable selected with `IYEN_HC_BIN`).
+- On the worker, provide a read-only Skillar credential via `IYEN_PI_SKILLAR_READ_TOKEN` or the worker account's private `~/.config/iyen/pi-worker-skillar.token` file (owned by that account, mode `0600`). The credential is not passed to Pi. The worker reads the requested skill before passing sources to Pi.
+- A `done` report has a summary and 1-8 citations (`file`, one-based `line`, exact full line `text`). The worker verifies the quotes against the lines supplied to Pi. The lead decides whether the answer meets the task's completion criteria. A `blocker` has the cause and an action to resume.
+- Reports use the configured unified inbox as `lane-pi-<TASK_ID>`. Repeating an identical request returns its recorded result without opening another terminal. A changed request needs a new ID. `pending_or_unconfirmed` is not a result: inspect the Herdr terminal by its `iyen-task` label before retrying. An idle notice or a process exit alone is not a task result.
 
-```sh
-iyen doctor   # expect "ok": true
-```
-
-### 3. Log in to a model provider
-
-```sh
-~/.local/share/iyen/upstream-pi/node_modules/.bin/pi
-# inside Pi: /login, choose a provider, finish the login, then /quit
-```
-
-On a machine without a browser, pick the "copy code" login and paste the code
-back. Pi notes that a Claude subscription used from a third-party harness is
-billed per token from Claude extra usage, not from the plan limits.
-
-### 4. Create a messenger bot
-
-Pick one or more messengers. For each, create the bot and collect its token(s) and
-your own user ID ([details per messenger](skills/dori-mode/references/setup.md#messengers)):
-
-- **Slack:** <https://api.slack.com/apps> → **Create New App** → **Paste a manifest** with
-  [`slack-app-manifest.json`](skills/dori-mode/references/slack-app-manifest.json) → **Install**.
-  Copy the Bot User OAuth Token (`xoxb-`). Basic Information → App-Level Tokens → generate
-  one with `connections:write` (`xapp-`). Your ID: profile → ⋯ → Copy member ID.
-- **Telegram:** message @BotFather `/newbot` and copy the token. For group conversation,
-  `/setprivacy` → Disable. Your ID: message @userinfobot. Send your new bot one message.
-- **Discord:** <https://discord.com/developers/applications> → New Application → Bot: reset
-  and copy the token, enable **Message Content Intent**. OAuth2 → URL Generator: `bot` with
-  View Channels, Send Messages, Read Message History and Add Reactions; open the URL to
-  invite it. Your ID: Developer Mode → right-click yourself → Copy User ID.
-
-### 5. Connect
-
-Store each token from stdin (it stays in `~/.config/iyen/secrets.env`, mode 600), then
-connect the messenger. `iyen setup` checks the token, writes the config and, with
-`--greeting`, sends you a first message from the bot:
-
-```sh
-printf %s 'xoxb-...' | iyen setup secret --name DORI_SLACK_TOKEN
-printf %s 'xapp-...' | iyen setup secret --name DORI_SLACK_APP_TOKEN
-iyen setup slack --owner U0123456789 --greeting "Hi, I'm Iyen. I'm connected."
-
-printf %s '123:ABC...' | iyen setup secret --name DORI_TELEGRAM_TOKEN
-iyen setup telegram --owner 123456789
-
-printf %s 'MTIz...' | iyen setup secret --name DORI_DISCORD_TOKEN
-iyen setup discord --owner 123456789012345678
-```
-
-Add `--ambient CHANNEL_ID` (repeatable) for channels whose ordinary conversation Iyen
-should follow as context, and `--guests` to let people other than the owner talk to
-it. Iyen puts an eyes reaction on every message addressed to it once received.
-
-### 6. Run and test
-
-```sh
-# Terminal 1: the service (keep it running, e.g. in an hc terminal or a process supervisor)
-iyen serve
-
-# Terminal 2: start the lead, then check it
-iyen pi --model MODEL --effort low --cwd ~/iyen-work
-iyen health   # expect target.verified true, delivery "ready", every ingress "running"
-```
-
-Send the bot a direct message. The lead answers in the same thread. To stop, stop
-the lead's hc terminal and then `iyen serve`.
-
-### Troubleshooting
-
-- `iyen health` shows an ingress `failed`: run that adapter by hand to see its error,
-  e.g. `iyen ingress telegram` (Ctrl+C to stop).
-- `env: 'bun': No such file or directory` inside an hc terminal: the hc server
-  started before bun was installed. Pass PATH explicitly
-  (`hc run -- env PATH="$PATH" iyen serve`) or restart hc.
-- `Managed Pi launch outcome unknown`: an earlier start left a host terminal.
-  Keep that terminal and retry `iyen pi` with the same arguments so the service
-  can reconcile it; do not delete it first.
-- Messages from people who are not owners are ignored unless you ran setup with `--guests`.
-- Voice messages are not transcribed.
-
-## Advanced setup
-
-The installer installs upstream Pi 1.8.0 by default (`IYEN_PI_VERSION`,
-`IYEN_PI_PREFIX`); set `IYEN_PI_BINARY` to use an existing upstream Pi CLI. The
-installer and host resolve symlinks and verify the npm package name, version,
-CLI entry and reported version; a wrapper or SenPI/OMP binary is rejected. When
-Herdr Core is installed only as `herdr-core`, the installer links
-`~/.local/bin/hc` to it. The installer creates `pi.json` only when absent and
-preserves an existing file. A full config with a remote worker machine:
+To verify a second task on the same commit, use a new UUID and substitute this JSON without changing the code:
 
 ```json
-{
-  "stateDir": "pi-state",
-  "defaultCwd": "/absolute/project",
-  "runtime": {"kind": "pi"},
-  "local": {
-    "binary": "/absolute/iyen/upstream-pi/node_modules/.bin/pi",
-    "node": "/absolute/bin/node",
-    "root": "/absolute/private/pi-hosts"
-  },
-  "machines": {
-    "worker": {
-      "binary": "/remote/iyen/upstream-pi/node_modules/.bin/pi",
-      "node": "/remote/bin/node",
-      "root": "/remote/private/pi-hosts"
-    }
-  }
-}
+{"goal":"Trace a pending inbox event to the Iyeon lead session","rules":"Use only the supplied code files. Explain the sequence in order.","done":"Trace the main path in at most 150 words: inbox write, dispatcher, then pane delivery. Name the functions and files and give two or three exact source lines from at least two files. Preserve indentation.","files":["runtime/inbox.mjs","runtime/lead-dispatcher.mjs","runtime/lead-pane.mjs"]}
 ```
 
-Herdr Core manages local sessions too. Without `--on`, Iyen uses `local`; with
-`--on worker`, it uses `machines.worker`. Install Node.js and original Pi and
-configure provider authentication on that target. Discover names with
-`hc machine ls --json`; remote paths and cwd belong to the remote filesystem.
-The service stays on the operator machine. A remote failure never selects local
-as a fallback. `agentDir` optionally selects an absolute native Pi profile on
-each target; use a separate profile if SenPI shares your default provider state.
-
-Configuration: `${XDG_CONFIG_HOME:-$HOME/.config}/iyen/pi.json` or `IYEN_PI_CONFIG`.
-`IYEN_PI_STATE_DIR` overrides the separate Pi state store. Keep historical stores
-read-only. See [Pi setup](skills/dori-mode/references/setup.md); use absolute
-executables as above when adapting the [example](skills/dori-mode/references/config.example.json).
-
-```sh
-iyen paths
-iyen doctor
-iyen serve
-# In another operator shell:
-iyen pi --model MODEL --effort LEVEL --cwd /absolute/project
-iyen status lead
-iyen health
-```
-
-Add `--on MACHINE` to select a configured Herdr Core machine. Run `iyen help`
-for installed command arguments. Inside a Pi session use the exact scoped
-bridge supplied by the service. A shipped `dori` executable invokes the same
-Pi dispatcher. `iyen codex`, `iyen omp`, old Python activation/connect scripts,
-legacy service launchers and the legacy lead-pane installer are removed.
-
-To open the current already-bound interactive native lead, run `iyen open` in an
-operator terminal while `iyen serve` is running. It verifies service health and
-the exact HC address, instance, session and cwd, then attaches with inherited
-stdio. Detach with HC's `Ctrl+\`; the lead and its ownership remain in place.
-This command creates no session and performs no handoff. It takes no target or
-launch options and is unavailable through a scoped Pi bridge.
-
-`iyen pi --model MODEL --effort LEVEL ...` starts or resumes a managed RPC lead;
-that mode has no interactive TUI for `iyen open`. Use `iyen status lead` and
-`iyen health` to inspect it. To select an interactive native lead, explicitly
-prepare it with `iyen prepare` and bind its exact identity with `iyen lead-attach`;
-switching an existing binding requires explicit handoff or detach. Missing or
-unverified bindings and RPC leads cause `iyen open` to fail without changing
-ownership. See [native Pi preparation](skills/dori-mode/references/pi-native-prepare.md).
-
-## Messenger policy and work
-
-Only actual owner requests authorize execution. In groups, ambient conversation
-is context; direct requests and continuations receive a contextual answer in
-the original thread. After reading a directed Slack message, add an `eyes`
-reaction with Iyen's configured identity. A reaction, local commentary, idle
-status or source storage ACK does not replace a messenger reply.
-
-All owner conversation routes to the lead. The lead delegates bounded work with
-explicit cwd/worktree, file ownership, model/effort and Done conditions, then
-checks actual artifacts and tests before integration. Reports and native input
-receipts do not prove task completion. Preserve owner holds, exact native
-interaction IDs, guest authority limits and configured ingress grants.
-
-Use stable operation IDs and reconcile unknown mail/input outcomes before any
-retry. Do not automatically resend a historical prompt or use ordinary text to
-answer a pending approval. Secret-entry dialogs are not messenger credential
-collection channels.
-
-## Historical compatibility
-
-Old Codex/OMP config, persona, registry/journal, mail, receipt and session history
-remain archival data. Shared schemas and helpers retain read compatibility;
-legacy migration only inventories historical lanes and refuses apply. These
-records never identify a live Pi target. Keep old stores separate and read-only;
-no old session startup, attach, handoff or automatic mail replay is supported.
-Repository changes do not migrate an operational installation or stop a live lead.
-
-- [Pi setup](skills/dori-mode/references/setup.md)
-- [Commands and controls](skills/dori-mode/references/scripts.md)
-- [Sessions and completion](skills/dori-mode/references/sessions.md)
-- [Historical compatibility](skills/dori-mode/references/legacy-compat.md)
-- [Iyen skill and messenger policy](skills/iyen/SKILL.md)
-- [Onboarding](skills/dori-mode/references/onboarding.md)
-
-## Validation
-
-```sh
-cd skills/dori-mode/scripts
-bun test
-bun run typecheck
-```
-
-Use isolated fixture state for checks. Operational provider, messenger and remote
-machine smoke tests require the intended isolated installation and authorization.
-Historical specifications under `docs/specs/` describe earlier designs.
-
-MIT.
+The worker does not require any change to the existing OmO configuration. For isolated checks, set `DORI_INBOX_DIR` to a private temporary directory; those reports are not delivered to the live lead by the production dispatcher.
