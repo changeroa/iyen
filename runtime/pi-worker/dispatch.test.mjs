@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const exec = promisify(execFile);
+const dispatch = fileURLToPath(new URL('./dispatch.mjs', import.meta.url));
+const id = '146c24b0-ce57-43ff-a49a-433500ed24cc';
+const uri = 'skill://public/example/SKILL.md';
+
+async function fixture(t, response) {
+  const state = await mkdtemp(join(tmpdir(), 'iyen-pi-test-'));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const hc = join(state, 'hc');
+  const calls = join(state, 'calls');
+  await writeFile(hc, `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(calls)}, 'start\\n');
+setTimeout(() => console.log(${JSON.stringify(JSON.stringify(response))}), 100);
+`, { mode: 0o700 });
+  return {
+    state, calls,
+    invoke: (checkout = '/checkout') => exec(process.execPath, [dispatch, id, checkout, uri], {
+      env: { ...process.env, IYEN_HC_BIN: hc, IYEN_PI_WORKER_STATE: state, IYEN_PI_WORKER_MACHINE: 'jomarchy' },
+    }).then(({ stdout }) => JSON.parse(stdout)),
+  };
+}
+
+const exited = { address: 'jomarchy/t1', wait: { reason: 'exit', exit_code: 0 } };
+const frame = (result) => `IYEN_PI_RESULT ${JSON.stringify({ id, ...result })}`;
+
+test('concurrent duplicate launches once, and a later duplicate replays the completed receipt', async (t) => {
+  const result = { status: 'completed', summary: 'Pi', evidence: [{ name: 'Pi', line: 1, text: '# Pi' }] };
+  const { invoke, calls, state } = await fixture(t, { ...exited, output: `IYEN_PI_SKILL_READ ${id} ${uri}\n${frame(result)}` });
+  const runs = await Promise.allSettled([invoke(), invoke()]);
+  const winner = runs.find(({ status }) => status === 'fulfilled').value;
+  const duplicate = runs.find(({ status }) => status === 'rejected').reason;
+  assert.equal(duplicate.code, 2);
+  assert.equal(JSON.parse(duplicate.stdout).duplicate, true);
+  assert.equal(winner.status, 'completed');
+  assert.deepEqual(winner.evidence, result.evidence);
+  assert.deepEqual(await invoke(), winner);
+  assert.deepEqual(JSON.parse(await readFile(join(state, `${id}.json`), 'utf8')).result, winner);
+  await assert.rejects(invoke('/different'), /already belongs to another request/);
+  assert.equal(await readFile(calls, 'utf8'), 'start\n');
+});
+
+test('blocked receipt preserves the cause and resume action', async (t) => {
+  const result = { status: 'blocked', reason: 'Checkout path does not exist.', resume: 'Delegate with a valid path.' };
+  const { invoke } = await fixture(t, { ...exited, output: frame(result) });
+  const received = await invoke();
+  assert.equal(Number.isNaN(Date.parse(received.receivedAt)), false);
+  assert.deepEqual(received, { id, ...result, terminal: 'jomarchy/t1', receivedAt: received.receivedAt });
+});
+
+for (const [label, response] of [
+  ['idle alone', { ...exited, wait: { reason: 'idle' } }],
+  ['exit alone', exited],
+  ['mismatched task ID', { ...exited, output: frame({ status: 'blocked', reason: 'a', resume: 'b', id: 'wrong' }) }],
+  ['completion without skill read', { ...exited, output: frame({ status: 'completed', summary: 'Pi', evidence: [{}] }) }],
+]) {
+  test(`${label} stays unconfirmed and cannot trigger a second launch`, async (t) => {
+    const { invoke, calls } = await fixture(t, response);
+    for (let i = 0; i < 2; i++) await assert.rejects(invoke(), (error) =>
+      error.code === 2 && JSON.parse(error.stdout).status === 'pending_or_unconfirmed');
+    assert.equal(await readFile(calls, 'utf8'), 'start\n');
+  });
+}

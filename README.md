@@ -204,6 +204,12 @@ retry. Do not automatically resend a historical prompt or use ordinary text to
 answer a pending approval. Secret-entry dialogs are not messenger credential
 collection channels.
 
+## Read-only Pi worker pilot
+
+See [Pi worker delegation](docs/PI-WORKER.md) for the opt-in Herdr Core command
+that delegates a README inventory and returns a receipt to the caller without
+changing the running messenger lead.
+
 ## Historical compatibility
 
 Old Codex/OMP config, persona, registry/journal, mail, receipt and session history
