@@ -14,7 +14,7 @@ export function readTask(value) {
 }
 
 export function readCompletion(value, files) {
-  if (!validText(value?.summary) || !Array.isArray(value.evidence) ||
+  if (!validText(value?.summary, 3000) || !Array.isArray(value.evidence) ||
       value.evidence.length < 1 || value.evidence.length > 8) throw new Error('Invalid completion');
   const seen = new Set();
   const evidence = value.evidence.map((item) => {

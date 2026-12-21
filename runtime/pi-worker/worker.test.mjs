@@ -83,7 +83,7 @@ for (const [name, options] of [
 test('hands off the requested goal, rules and completion criteria with multiple code sources', async (t) => {
   const files = { 'inbox.mjs': 'export function receive() {}\n', 'lead.mjs': 'export function deliver() {}\n' };
   const result = {
-    summary: 'The inbox receives the event, then the lead delivers it.',
+    summary: 'The inbox receives the event, then the lead delivers it. '.repeat(24).trim(),
     evidence: Object.entries(files).map(([file, text]) => ({ file, line: 1, text: text.trimEnd() })),
   };
   const request = { goal: 'Trace delivery', rules: 'Only use the code', done: 'Explain the order', files: Object.keys(files) };
