@@ -14,7 +14,7 @@ const skillUri = 'skill://public/example/SKILL.md';
 const task = { goal: 'Read the sample', rules: 'Stay read-only', done: 'Cite the answer', files: ['example.txt'] };
 const completion = { summary: 'A sample', evidence: [{ file: 'example.txt', line: 2, text: '  Exact source line.' }] };
 
-async function fixture(t, { files = { 'example.txt': 'Sample\r\n  Exact source line.\r\n' }, result = completion } = {}) {
+async function fixture(t, { files = { 'example.txt': 'Sample\r\n  Exact source line.\r\n' }, result = completion, fenced = false } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'iyen-pi-worker-test-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const config = join(home, '.config', 'iyen');
@@ -48,7 +48,7 @@ if (process.argv[2] === '--version') { console.log('1.10.0'); process.exit(0); }
 if (!process.argv.includes('--no-tools') || !process.argv.includes('--no-mcp') || !process.argv.includes('--no-extensions')) process.exit(1);
 require('node:fs').writeFileSync(require('node:path').join(process.env.HOME, 'pi-prompt'), process.argv.at(-1));
 process.stdin.resume();
-process.stdin.on('end', () => console.log(${JSON.stringify(JSON.stringify(result))}));
+process.stdin.on('end', () => console.log(${JSON.stringify(fenced ? "```json\n" + JSON.stringify(result) + "\n```" : JSON.stringify(result))}));
 `, { mode: 0o700 });
   return {
     home, tokenPath,
@@ -87,11 +87,11 @@ test('hands off the requested goal, rules and completion criteria with multiple 
     evidence: Object.entries(files).map(([file, text]) => ({ file, line: 1, text: text.trimEnd() })),
   };
   const request = { goal: 'Trace delivery', rules: 'Only use the code', done: 'Explain the order', files: Object.keys(files) };
-  const { invoke, home } = await fixture(t, { files, result });
+  const { invoke, home } = await fixture(t, { files, result, fenced: true });
   assert.deepEqual(await invoke({ token: 'env-fixture', expected: 'env-fixture', request }), { id, status: 'completed', ...result });
   const prompt = JSON.parse(await readFile(join(home, 'pi-prompt'), 'utf8'));
   assert.deepEqual(prompt, { taskId: id, goal: request.goal, rules: request.rules, done: request.done, skill: 'Read only.',
-    sources: Object.entries(files).map(([file, text]) => ({ file, lines: `1: ${text}2: ` })) });
+    sources: Object.entries(files).map(([file, text]) => ({ file, lines: [{ line: 1, text: text.trimEnd() }, { line: 2, text: '' }] })) });
 });
 
 for (const [name, evidence] of [

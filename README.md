@@ -29,7 +29,7 @@ IYEN_PI_WORKER_MACHINE=worker bin/pi-worker "$TASK_ID" "$REMOTE_CHECKOUT" "$SKIL
 To verify a second task on the same commit, use a new UUID and substitute this JSON without changing the code:
 
 ```json
-{"goal":"Trace a pending inbox event to the Iyeon lead session","rules":"Use only the supplied code files. Explain the sequence in order.","done":"Name the functions and files in order from the inbox record to the pane delivery, with exact citations from at least two files.","files":["runtime/inbox.mjs","runtime/lead-dispatcher.mjs","runtime/lead-pane.mjs"]}
+{"goal":"Trace a pending inbox event to the Iyeon lead session","rules":"Use only the supplied code files. Explain the sequence in order.","done":"Name the functions and files in order from the inbox record to the pane delivery, with two or three exact citations from at least two files. Preserve the original indentation.","files":["runtime/inbox.mjs","runtime/lead-dispatcher.mjs","runtime/lead-pane.mjs"]}
 ```
 
 The worker does not require any change to the existing OmO configuration. For isolated checks, set `DORI_INBOX_DIR` to a private temporary directory; those reports are not delivered to the live lead by the production dispatcher.
