@@ -67,6 +67,8 @@ fail() {
   local why=$1
   log "FAIL: $why (log $RUN.log)"
   record fail "$why" "${SENT:-}" "${2:-}"
+  # A pre-publication token failure must not attempt a Slack alert either.
+  [ "${2:-}" != secret_unavailable ] || exit 1
   # failure alert to the owner DM: at most hourly per job; the same reason repeats only daily
   local stamp=$STATE/$JOB.alert now last lastwhy key gap=3600
   # agent-written reasons vary in wording; key on an error code (e.g. refresh_failed_400) when present
@@ -92,6 +94,7 @@ confirmed_post() {
   SENT=$("$ROOT/bin/node" "$ROOT/lib/policy-review-post.mjs" "$OUTBOX" "$GATE_STATE" \
     "$STATE/$JOB.last.json" "$JOB" "$RUN.log" "$TARGET" "$@" 2>>"$RUN.log") || rc=$?
   [ "$rc" -ne 2 ] || fail "JOB_FAILED: delivery_unknown" delivery_unknown
+  [ "$rc" -ne 3 ] || fail "JOB_FAILED: secret_unavailable" secret_unavailable
   [ "$rc" -eq 0 ] || fail "JOB_FAILED: policy Slack post not confirmed or not persisted"
   [ -n "$SENT" ] || fail "JOB_FAILED: policy Slack message ts missing"
   log "ok: confirmed Slack publication ts=$SENT"

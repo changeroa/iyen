@@ -113,11 +113,20 @@ export async function publish({file, result, channel, call, commit, readPosted =
 async function main() {
   const [file, state, last, job, log, target, report, pending] = process.argv.slice(2);
   let token;
+  try {
+    const cfg = await config();
+    if (typeof cfg.userSecret !== 'string' || !cfg.userSecret.trim()) throw new Error('secret_unavailable');
+    token = await secret(cfg, cfg.userSecret);
+  } catch {
+    console.error('JOB_FAILED: secret_unavailable');
+    process.exitCode = 3;
+    return;
+  }
   const send = joinPoint('slack.send', channel => channel);
   const ts = await publish({
     file, channel: send(target),
     result: report ? {text: await readFile(report, 'utf8'), gate: JSON.parse(await readFile(pending, 'utf8'))} : null,
-    call: async (method, params) => api(token ??= await secret(await config(), 'userSecret'), method, params),
+    call: (method, params) => api(token, method, params),
     readPosted: async () => (await json(state, {})).posted ?? {},
     commit: async attempt => {
       const posted = {...attempt.gate.posted};

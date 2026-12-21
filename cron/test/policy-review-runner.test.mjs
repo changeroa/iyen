@@ -6,13 +6,16 @@ import {fileURLToPath} from 'node:url';
 
 const cron = fileURLToPath(new URL('../', import.meta.url));
 
-test.each(['delayed', 'rejected'])('run-job confirms exactly one Slack post after %s', async scenario => {
+test.each(['delayed', 'rejected', 'missing token'])('run-job confirms exactly one Slack post after %s', async scenario => {
   const root = await mkdtemp(join(tmpdir(), 'policy-review-runner-'));
   const job = 'policy';
   const dir = join(root, 'jobs', job);
   const state = join(root, 'state');
   const status = join(state, `${job}.last.json`);
   const message = join(root, 'message.json');
+  const outbox = join(state, `${job}.slack-outbox.json`);
+  const tokenFile = join(root, 'token');
+  const apiCalls = join(root, 'api-calls');
   const startedAt = Date.now() - 10_800_000;
   const ts = ((startedAt + 10_800_000 - 1000) / 1000).toFixed(6);
   const boundary = (Number(ts) + 0.1).toFixed(6);
@@ -23,7 +26,7 @@ test.each(['delayed', 'rejected'])('run-job confirms exactly one Slack post afte
     await Promise.all([dir, state, join(root, 'bin')].map(d => mkdir(d, {recursive: true})));
     await symlink(join(cron, 'lib'), join(root, 'lib'));
     await writeFile(join(root, 'bin/node'), `#!/bin/bash\nexec ${JSON.stringify(process.execPath)} --bun "$@"\n`, {mode: 0o755});
-    const kind = scenario === 'rejected' ? 'agent' : 'static';
+    const kind = scenario === 'delayed' ? 'static' : 'agent';
     await writeFile(join(dir, 'job.env'), `KIND=${kind}\nTARGET=C0TEST\nCONFIRM_SLACK=1\nMODEL=${model}\n`);
     await writeFile(join(dir, 'message.txt'), `${report}\n`);
     await writeFile(join(dir, 'prompt.md'), 'Generate the policy report.');
@@ -33,15 +36,19 @@ test.each(['delayed', 'rejected'])('run-job confirms exactly one Slack post afte
 [ -f "$GATE_STATE" ] && exit 10
 printf '%s\\n' '{"posted":{"item":"2026-12-19T10:00:00Z"}}' > "$GATE_PENDING"
 `, {mode: 0o755});
-    await writeFile(join(state, `${job}.alert`), '9999999999\n');
-    await writeFile(join(root, 'token'), `fake-token-${canary}`);
-    await writeFile(join(root, 'config.json'), JSON.stringify({tokenFiles: {userSecret: join(root, 'token')}}));
+    if (scenario !== 'missing token') {
+      await writeFile(join(state, `${job}.alert`), '9999999999\n');
+      await writeFile(tokenFile, `fake-token-${canary}`);
+    }
+    await writeFile(join(root, 'config.json'), JSON.stringify({userSecret: 'policy-token', tokenFiles: {'policy-token': tokenFile}}));
     await writeFile(join(root, 'slack.mjs'), `
-import {readFile,writeFile} from 'node:fs/promises';
+import {appendFile,readFile,writeFile} from 'node:fs/promises';
 if (process.env.TEST_MODE === 'lost') Date.now = () => ${startedAt};
 const message = ${JSON.stringify(message)};
 globalThis.fetch=async (url, opts)=>{
   const {pathname, searchParams} = new URL(url);
+  await appendFile(${JSON.stringify(apiCalls)}, pathname + '\\n');
+  if (opts.headers.Authorization !== ${JSON.stringify(`Bearer fake-token-${canary}`)}) throw new Error('unexpected token');
   switch(pathname){
     case '/api/chat.postMessage': {
       if (JSON.parse(opts.body).text !== ${JSON.stringify(report)}) throw new Error('unexpected report text');
@@ -83,7 +90,7 @@ globalThis.fetch=async (url, opts)=>{
         expect(log).not.toContain(report);
         await expect(readFile(join(state, `${job}.gate.json`))).rejects.toThrow();
       }
-    } else {
+    } else if (scenario === 'rejected') {
       const failed = await run('reject');
       expect(failed).toMatchObject({code: 1, last: {status: 'fail'}});
       expect(failed.last).not.toHaveProperty('reason');
@@ -92,13 +99,27 @@ globalThis.fetch=async (url, opts)=>{
       expect(log).not.toContain(canary);
       expect(log).not.toContain(report);
       await expect(readFile(message)).rejects.toThrow();
+    } else {
+      const failed = await run();
+      expect(failed).toMatchObject({code: 1, last: {status: 'fail', detail: 'JOB_FAILED: secret_unavailable', reason: 'secret_unavailable', ts: []}});
+      const log = await readFile(failed.last.log, 'utf8');
+      expect(log).toContain('JOB_FAILED: secret_unavailable');
+      expect(log).not.toContain('delivery_unknown');
+      expect(log).not.toContain(report);
+      expect(log).not.toContain(canary);
+      for (const file of [apiCalls, outbox, message, join(state, `${job}.gate.json`)]) {
+        await expect(readFile(file)).rejects.toMatchObject({code: 'ENOENT'});
+      }
+      expect(await Array.fromAsync(new Bun.Glob('*.alert').scan({cwd: join(root, 'logs', job)}))).toEqual([]);
+      await writeFile(tokenFile, `fake-token-${canary}`);
     }
-    const recovered = await run(scenario === 'rejected' ? 'retry' : 'found');
+    const recovered = await run(scenario === 'delayed' ? 'found' : 'retry');
     expect(recovered).toMatchObject({code: 0, last: {status: 'ok', ts: [ts]}});
     expect(recovered.last).not.toHaveProperty('reason');
     const gate = JSON.parse(await readFile(join(state, `${job}.gate.json`), 'utf8'));
     expect(gate.posted.item.ts).toBe(ts);
     expect(await run()).toMatchObject({code: 0, last: {status: 'skip'}});
+    if (scenario === 'missing token') expect(await readFile(apiCalls, 'utf8')).toBe('/api/chat.postMessage\n');
   } finally {
     await rm(root, {recursive: true, force: true});
   }
