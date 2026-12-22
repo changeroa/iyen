@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+# Separate entry point; the existing OmO lead configuration is unchanged.
+if [ "$#" -ne 0 ]; then
+  echo 'Usage: pi-lead (opens an interactive text-only Pi session)' >&2
+  exit 2
+fi
+if [ "$(pi --version)" != '1.10.0' ]; then
+  echo 'Install Pi 1.10.0 before starting the subscription lead.' >&2
+  exit 1
+fi
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+agent=$(mktemp -d)
+trap 'rmdir "$agent" 2>/dev/null || rm -r -- "$agent"' EXIT
+# No ambient credentials or model settings are available in this opt-in session.
+env -i HOME="$HOME" PATH="$PATH" TERM="${TERM:-xterm}" LANG=C.UTF-8 \
+  pi --agent-dir "$agent" --no-extensions --no-mcp --no-tools --no-skills --no-prompt-templates \
+  --no-context-files --no-approve --no-session \
+  --extension "$root/runtime/pi-subscription/provider.mjs" \
+  --provider anthropic-subscription --model sonnet --models 'anthropic-subscription/sonnet'

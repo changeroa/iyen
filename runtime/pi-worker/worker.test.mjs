@@ -14,7 +14,7 @@ const skillUri = 'skill://public/example/SKILL.md';
 const task = { goal: 'Read the sample', rules: 'Stay read-only', done: 'Cite the answer', files: ['example.txt'] };
 const completion = { summary: 'A sample', evidence: [{ file: 'example.txt', line: 2, text: '  Exact source line.' }] };
 
-async function fixture(t, { files = { 'example.txt': 'Sample\r\n  Exact source line.\r\n' }, result = completion, fenced = false } = {}) {
+async function fixture(t, { files = { 'example.txt': 'Sample\r\n  Exact source line.\r\n' }, result = completion, fenced = false, subscription = false } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'iyen-pi-worker-test-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const config = join(home, '.config', 'iyen');
@@ -46,6 +46,17 @@ if (Object.values(process.env).concat(process.argv).some((value) => /file-fixtur
 if (process.env.IYEN_PI_SKILLAR_READ_TOKEN !== undefined) process.exit(1);
 if (process.argv[2] === '--version') { console.log('1.10.0'); process.exit(0); }
 if (!process.argv.includes('--no-tools') || !process.argv.includes('--no-mcp') || !process.argv.includes('--no-extensions')) process.exit(1);
+const assert = require('node:assert/strict');
+const args = process.argv.slice(2);
+if (${subscription}) {
+  assert.equal(args[args.indexOf('--provider') + 1], 'anthropic-subscription');
+  assert.equal(args[args.indexOf('--model') + 1], 'sonnet');
+  assert.ok(args.includes('--extension') && args.includes('--agent-dir') && args.includes('--no-session'));
+  assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
+  console.error('IYEN_CLAUDE_SESSION 2.1.337 ${id}');
+} else {
+  assert.ok(!args.includes('--extension') && !args.includes('--model') && !args.includes('--provider'));
+}
 require('node:fs').writeFileSync(require('node:path').join(process.env.HOME, 'pi-prompt'), process.argv.at(-1));
 process.stdin.resume();
 process.stdin.on('end', () => console.log(${JSON.stringify(fenced ? "```json\n" + JSON.stringify(result) + "\n```" : JSON.stringify(result))}));
@@ -54,12 +65,13 @@ process.stdin.on('end', () => console.log(${JSON.stringify(fenced ? "```json\n" 
     home, tokenPath,
     async invoke({ token, expected = 'file-fixture', sse = false, checkout = home, request = task } = {}) {
       await writeFile(preload, mockFetch(expected, sse));
-      const env = { HOME: home, PATH: home };
+      const env = { HOME: home, PATH: home, ANTHROPIC_API_KEY: 'fake' };
       if (token !== undefined) env.IYEN_PI_SKILLAR_READ_TOKEN = token;
       const { stdout, stderr } = await exec(process.execPath, [
-        '--import', preload, '--input-type=module', '-e', source, '--', JSON.stringify({ id, checkout, skillUri, task: request }),
+        '--import', preload, '--input-type=module', '-e', source, '--', JSON.stringify({ id, checkout, skillUri, task: request, ...(subscription ? { provider: 'anthropic-subscription' } : {}) }),
       ], { env, timeout: 5000 });
       assert.doesNotMatch(stdout + stderr, /file-fixture|env-fixture/);
+      if (subscription) assert.ok(stdout.includes(`IYEN_CLAUDE_RECEIPT ${id} 2.1.337 ${id}`));
       const line = stdout.split('\n').find((entry) => entry.startsWith('IYEN_PI_RESULT '));
       return JSON.parse(line.slice('IYEN_PI_RESULT '.length));
     },
@@ -79,6 +91,11 @@ for (const [name, options] of [
     });
   });
 }
+
+test('isolates the opt-in worker and preserves citation validation and the Claude session receipt', async (t) => {
+  const { invoke } = await fixture(t, { subscription: true });
+  assert.deepEqual(await invoke({ token: 'env-fixture', expected: 'env-fixture' }), { id, status: 'completed', ...completion });
+});
 
 test('hands off the requested goal, rules and completion criteria with multiple code sources', async (t) => {
   const files = { 'inbox.mjs': 'export function receive() {}\n', 'lead.mjs': 'export function deliver() {}\n' };

@@ -16,7 +16,7 @@ const uri = 'skill://public/example/SKILL.md';
 
 const task = { goal: 'Read the README', rules: 'Stay read-only', done: 'Cite one line', files: ['README.md'] };
 
-async function fixture(t, response) {
+async function fixture(t, response, provider) {
   const state = await mkdtemp(join(tmpdir(), 'iyen-pi-test-'));
   t.after(() => rm(state, { recursive: true, force: true }));
   const hc = join(state, 'hc');
@@ -29,7 +29,9 @@ setTimeout(() => console.log(${JSON.stringify(JSON.stringify(response))}), 100);
   return {
     state, calls,
     invoke: (checkout = '/checkout', request = task) => exec(process.execPath, [dispatch, id, checkout, uri, JSON.stringify(request)], {
-      env: { ...process.env, IYEN_HC_BIN: hc, DORI_INBOX_DIR: state, IYEN_PI_WORKER_MACHINE: 'jomarchy' },
+      env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'IYEN_PI_WORKER_PROVIDER')),
+        IYEN_HC_BIN: hc, DORI_INBOX_DIR: state, IYEN_PI_WORKER_MACHINE: 'jomarchy',
+        ...(provider ? { IYEN_PI_WORKER_PROVIDER: provider } : {}) },
     }).then(({ stdout }) => JSON.parse(stdout)),
   };
 }
@@ -56,6 +58,20 @@ test('concurrent duplicate launches once, and a later duplicate replays the comp
   await assert.rejects(invoke('/different'), /already belongs to another request/);
   await assert.rejects(invoke('/checkout', { ...task, goal: 'A different task' }), /already belongs to another request/);
   assert.equal(await readFile(calls, 'utf8'), 'start\n');
+});
+
+test('subscription completion requires a matching Claude session receipt', async (t) => {
+  const provider = 'anthropic-subscription';
+  const startedAt = '2026-12-22T00:00:00.000Z';
+  const result = { status: 'completed', summary: 'Pi', evidence: [{ file: 'README.md', line: 1, text: '# Pi' }] };
+  const output = `IYEN_PI_SKILL_READ ${id} ${uri}\nIYEN_PI_PROVIDER ${id} ${provider} ${startedAt}\n${frame(result)}`;
+  const missing = await fixture(t, { ...exited, output }, provider);
+  await assert.rejects(missing.invoke(), { code: 2 });
+  const present = await fixture(t, { ...exited, output: `${output}\nIYEN_CLAUDE_RECEIPT ${id} 2.1.337 ${id}` }, provider);
+  const receipt = await present.invoke();
+  assert.equal(receipt.provider, provider);
+  assert.equal(receipt.startedAt, startedAt);
+  assert.deepEqual(receipt.claude, { version: '2.1.337', sessionId: id });
 });
 
 test('rejects invalid source paths before reserving a task or opening a terminal', async (t) => {
