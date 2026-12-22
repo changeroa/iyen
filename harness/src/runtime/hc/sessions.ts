@@ -43,7 +43,12 @@ async function liveNames(exec: Exec): Promise<Set<string>> {
 /** The `hc run` argv for a spec: labels for grouping, the env through the `env` utility (one argv element per K=V). */
 export type HcPlacement = { readonly space: string };
 
-export function createArgv(spec: CreateSpec, shell: string, name: string | undefined, placement?: HcPlacement): string[] {
+export function createArgv(
+  spec: CreateSpec,
+  shell: string,
+  name: string | undefined,
+  placement?: HcPlacement,
+): string[] {
   for (const key of Object.keys(spec.env))
     if (!ENV_KEY.test(key)) throw new Error(`env key ${JSON.stringify(key)} is not a shell variable name`);
   const labels = [
@@ -74,7 +79,12 @@ export function createArgv(spec: CreateSpec, shell: string, name: string | undef
  * path). The slug name is used only when no live terminal holds it; a name taken in between is retried without one.
  * Identity is the address plus labels, never the name.
  */
-export async function create(exec: Exec, spec: CreateSpec, shell: string, placement?: HcPlacement): Promise<SessionRef> {
+export async function create(
+  exec: Exec,
+  spec: CreateSpec,
+  shell: string,
+  placement?: HcPlacement,
+): Promise<SessionRef> {
   const slug = slugName(spec.name);
   const name = slug !== undefined && !(await liveNames(exec)).has(slug) ? slug : undefined;
   let result: Record<string, unknown>;
