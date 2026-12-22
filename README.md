@@ -5,7 +5,7 @@
 ## Supported runtimes
 
 - **OmO**: Oh My OpenAgent runs the messenger lead and general-purpose work lanes in the [Dori harness](harness/README.md).
-- **upstream Pi**: Pi 1.10.0 runs only as an opt-in, read-only remote worker. It does not run the messenger lead or receive Slack or Telegram messages.
+- **upstream Pi**: Pi 1.10.0 runs only as an opt-in remote worker. It can answer read-only tasks or propose explicitly approved document edits; it never has repository write tools. It does not run the messenger lead or receive Slack or Telegram messages.
 
 ## Runtime notes
 
@@ -33,3 +33,14 @@ To verify a second task on the same commit, use a new UUID and substitute this J
 ```
 
 The worker does not require any change to the existing OmO configuration. For isolated checks, set `DORI_INBOX_DIR` to a private temporary directory; those reports are not delivered to the live lead by the production dispatcher.
+
+## Delegate an approved document edit
+
+From the Dori lead host, run `bin/pi-worker-write TASK_ID REQUEST_JSON_FILE`. The write path is disabled unless the lead provisions a private `~/.dori/pi-write/` directory with:
+
+- `config.json` (mode `0600`): the paired Herdr `machine` alias, a repository-scoped GitHub `token`, and `repositories` (a map from `owner/repo` to default branch). Limit the credential to the approved sandbox, with Contents and Pull Requests write and permission to read Actions settings. Do not add the token to the task, approval, worker environment or logs.
+- `approvals/TASK_ID.json` (mode `0600`): an operator-created approval containing the exact request. Create it only after reviewing the instruction and confirming that the named files can be sent to the configured provider. Do not copy arbitrary inbound requests into approvals. Use only a private sandbox with Actions disabled and no deployments, billable automation, webhooks or secrets. The runtime checks repository identity, privacy, default branch and Actions; the operator must verify the other conditions.
+
+The request and approval have `id` (UUID), `operation` (`edit-documents`), `repo`, `base`, `baseCommit` (full SHA), `branch` (`iyen-pi/<id>`), `files` (existing Markdown documents at the root or under `docs/`), and `instruction`. Only the approved source text and instruction go to Pi. The lead validates the proposal and uses GitHub's Git database API to publish one new branch and open a draft PR; it never updates the default branch, merges a PR or deploys.
+
+A blocker records the stage and available artifacts. After fixing it, resend the identical approved request with the same ID. A later outcome uses a fresh inbox delivery key but keeps the original `taskId`, even if the earlier blocker was already acknowledged. A completed task returns its recorded links without another write. If a process is killed while holding the per-task lock, confirm the old process is no longer running and inspect the remote branch and PR before removing only that task's empty lock directory under the inbox `pi-write/` directory. Do not delete the checkpoint.

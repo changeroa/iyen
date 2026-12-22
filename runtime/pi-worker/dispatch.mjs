@@ -1,14 +1,11 @@
-import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import { promisify } from 'node:util';
 import { classify, eventKey, inboxDir, readEvent, save } from '../inbox.mjs';
 
+import { runHerdr, workerFrame } from './herdr.mjs';
 import { readCompletion, readTask, validText } from './request.mjs';
 
-const exec = promisify(execFile);
 const worker = new URL('./worker.mjs', import.meta.url);
-const marker = 'IYEN_PI_RESULT ';
 
 function validate(id, checkout, skillUri) {
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) || !isAbsolute(checkout) ||
@@ -18,16 +15,8 @@ function validate(id, checkout, skillUri) {
 }
 
 function receipt(response, { id, machine, skillUri, task }) {
-  const prefix = machine + '/';
-  if (response.wait?.reason !== 'exit' || response.wait.exit_code !== 0 ||
-      typeof response.address !== 'string' || !response.address.startsWith(prefix) ||
-      !/^t[0-9a-z]+$/.test(response.address.slice(prefix.length))) throw new Error('Worker execution unconfirmed');
-  const lines = response.output?.split(/\r?\n/) ?? [];
-  const frames = lines.filter((line) => line.startsWith(marker));
-  if (frames.length !== 1) throw new Error('No unambiguous worker result');
-  const result = JSON.parse(frames[0].slice(marker.length));
-  if (result?.id !== id) throw new Error('Invalid worker result ID');
-  const metadata = { id, status: result.status, terminal: response.address, receivedAt: new Date().toISOString() };
+  const { lines, result, terminal } = workerFrame(response, machine, id);
+  const metadata = { id, status: result.status, terminal, receivedAt: new Date().toISOString() };
   if (result.status === 'blocked' && validText(result.reason) && validText(result.resume)) {
     return { ...metadata, reason: result.reason, resume: result.resume };
   }
@@ -57,12 +46,7 @@ async function dispatch(id, checkout, skillUri, task) {
   }
   let result;
   try {
-    const { stdout } = await exec(process.env.IYEN_HC_BIN || 'hc', [
-      'run', '--on', machine, '--json', '--no-parent', '--no-notify', '--timeout', '130',
-      '--label', `iyen-task=${id}`, '--', '/bin/sh', '-lc', 'exec node "$@"', 'iyen-pi-worker',
-      '--input-type=module', '-e', source, '--', JSON.stringify(request),
-    ], { timeout: 140000, maxBuffer: 256 * 1024 });
-    result = receipt(JSON.parse(stdout), request);
+    result = receipt(await runHerdr(machine, id, source, JSON.stringify(request)), request);
   } catch {
     return { id, status: 'pending_or_unconfirmed', reason: 'Check the Herdr terminal with the task label before retrying.' };
   }
