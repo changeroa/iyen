@@ -87,7 +87,9 @@ test.each([['Done', 'completedAt'], ['Canceled', 'canceledAt']])(
     expect(await f.run()).toEqual([]);
     await f.commit();
     indexed = true;
-    expect((await f.run('2026-12-19T10:01:00Z')).map(e => e.key)).toEqual(['linear:second']);
+    const events = await f.run('2026-12-19T10:01:00Z');
+    expect(events.map(e => e.key)).toEqual(['linear:second']);
+    expect(events[0].doneTicket).toEqual(status === 'Done' ? {id: 'a', identifier: 'IYEN-a'} : undefined);
     expect((await f.pending()).posted).toEqual(posted);
     await f.commit();
     expect(await f.run('2026-12-19T10:02:00Z')).toEqual([]);

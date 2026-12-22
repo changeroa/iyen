@@ -45,10 +45,10 @@ export async function runGate({readGql, readLanes, statePath, pendingPath, now =
   const seen = keep(prev.seen, at => at);
   const posted = prev.posted ?? {}; // A confirmed item stays deduplicated after the event lookback expires.
   const events = [];
-  function add(key, at, description) {
+  function add(key, at, target, description, doneTicket) {
     if (!(at >= floor) || Object.hasOwn(seen, key)) return;
     seen[key] = new Date(now).toISOString();
-    events.push({key, description});
+    events.push({key, target, description, ...(doneTicket ? {doneTicket} : {})});
   }
   const issues = new Set();
   for await (const nodes of pages(async after => (await readGql(ISSUES, {after, from})).issues)) {
@@ -60,7 +60,8 @@ export async function runGate({readGql, readLanes, statePath, pendingPath, now =
           const status = h.toState?.name;
           if (!h.fromStateId || !h.toStateId || h.fromStateId === h.toStateId || !CLOSE.has(status)) continue;
           // Legacy ticket keys recorded scan time, not which history entry was handled.
-          add(`linear:${h.id}`, Date.parse(h.createdAt), `티켓 ${issue.identifier} [${status}] ${issue.title} ${issue.url}`);
+          add(`linear:${h.id}`, Date.parse(h.createdAt), issue.identifier, `티켓 ${issue.identifier} [${status}] ${issue.title} ${issue.url}`,
+            status === 'Done' ? {id: issue.id, identifier: issue.identifier} : undefined);
         }
       }
     }
@@ -72,7 +73,7 @@ export async function runGate({readGql, readLanes, statePath, pendingPath, now =
       if (LANE_CLOSE.has(h.status) && h.status !== previous) {
         // The append-only history index distinguishes same-time entries.
         // A legacy timestamp key cannot identify the handled entry; replay rather than drop one.
-        add(`lane:${lane.key}:${lane.openedAt}:${index}:${at}`, at,
+        add(`lane:${lane.key}:${lane.openedAt}:${index}:${at}`, at, lane.key,
           `레인 ${lane.key} [${h.status}] (${lane.title ?? ''}) 스레드 ${lane.thread ?? '-'} 브리프 ${lane.brief ?? '-'}`);
       }
       if (h.status) previous = h.status;

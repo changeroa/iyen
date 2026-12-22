@@ -20,7 +20,7 @@ render() { "$ROOT/bin/node" "$JOBS_JS" render "$1"; }
 
 export HOME=/Users/iyen TZ=Asia/Seoul LANG=en_US.UTF-8
 export PATH=/Users/iyen/.local/bin:/Users/iyen/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-KIND=agent TARGET= TIMEOUT=600 MODEL= WORKDIR=$ROOT/work ALLOW_EMPTY=0 THREAD= LOCK_GROUP= LOCK_WAIT=0 CONFIRM_SLACK=0
+KIND=agent TARGET= TIMEOUT=600 MODEL= WORKDIR=$ROOT/work ALLOW_EMPTY=0 THREAD= LOCK_GROUP= LOCK_WAIT=0 CONFIRM_SLACK=0 POLICY_REVIEW_PO=
 CMD=() AGENT_ARGS=()
 # eval, not . <(...): macOS bash 3.2 sources nothing from a process substitution.
 ENV_TEXT=$(render "$JD/job.env") || { echo "render failed: $JD/job.env" >&2; exit 65; }
@@ -88,6 +88,10 @@ log "start (kind=$KIND force=${FORCE:-no})"
 
 # --- gate
 CONTEXT= SENT=
+if [ "$JOB" = policy-review-daily ]; then
+  export POLICY_REVIEW_DRAFT=$LOCK/report-draft.json POLICY_REVIEW_INPUT=$LOCK/report-input.json
+  POLICY_REPORT=${POLICY_REVIEW_REPORT_DIR:-$HOME/.dori/state/policy-review}/${TS:0:4}-${TS:4:2}-${TS:6:2}T${TS:9:4}.json
+fi
 OUTBOX=$STATE/$JOB.slack-outbox.json
 confirmed_post() {
   local rc=0
@@ -136,6 +140,11 @@ case $KIND in
     fi
     log "model=$MODEL (verified subscription selection)"
     PROMPT=$(render "$JD/prompt.md")
+    if [ "$JOB" = policy-review-daily ]; then
+      PROMPT="$PROMPT
+
+POLICY_REVIEW_DRAFT: $POLICY_REVIEW_DRAFT"
+    fi
     [ -n "$CONTEXT" ] && PROMPT="$PROMPT
 
 ## 이번 실행을 깨운 조건 (게이트 출력)
@@ -164,6 +173,10 @@ $CONTEXT"
 esac
 
 if head -n 1 "$OUT" | grep -q '^JOB_FAILED'; then fail "$(head -n 1 "$OUT" | cut -c1-300)"; fi
+if [ "$JOB" = policy-review-daily ]; then
+  "$ROOT/bin/node" "$ROOT/lib/policy-review-report.mjs" "$POLICY_REVIEW_INPUT" "$POLICY_REVIEW_DRAFT" \
+    "$POLICY_REPORT" "$OUT" "$GATE_STATE" "$GATE_PENDING" "$POLICY_REVIEW_PO" 2>>"$RUN.log" || fail "JOB_FAILED: policy report finalization failed"
+fi
 # JOB_PARTIAL: deliver the rest of the output as usual, then alert like a failure.
 PARTIAL=
 if head -n 1 "$OUT" | grep -q '^JOB_PARTIAL'; then
