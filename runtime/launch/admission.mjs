@@ -49,10 +49,11 @@ function sample(payload, dimensions, now) {
 
 async function readNetdata(readChart, machine, limits, clock) {
   // macOS has no MemAvailable chart. Free pages alone stay near zero because macOS keeps RAM in use as cache, so
-  // available memory is free + inactive + speculative + purgeable (the reclaimable pages vm_stat reports).
+  // available memory is free + inactive + speculative. Netdata already subtracts speculative from free. Purgeable is
+  // left out: xnu counts purgeable pages independently of the page queues, so they can also sit in inactive.
   const memory = limits.memoryMetric === 'linux-available'
     ? ['mem.available', ['avail']]
-    : ['system.ram', ['free', 'inactive', 'speculative', 'purgeable']];
+    : ['system.ram', ['free', 'inactive', 'speculative']];
   const charts = [memory, [limits.diskChart, ['avail']], ['system.load', ['load1']]];
   const readings = await Promise.all(charts.map(async ([chart, dimension]) => {
     try {
