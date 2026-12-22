@@ -29,10 +29,15 @@ export const launchScreen = async (
  * The runtime's own status word for the lane's session. Unlike agentStatus it keeps `shell` (no agent in the session)
  * apart from no status yet: herdr lists an agent that has not reported as `unknown` and a pane with no agent as `shell`.
  * hc lists both with no status, so a session listed with none is probed, which names a shell in front. A session missing
- * from the list is `gone`.
+ * from the list is `gone`. hc lists only this core's own terminals, so another machine's (`machine/t7`, placed through
+ * the hub) is looked up by address instead: `hc get` resolves it through the hub, and an unknown or finished one is `gone`.
  */
 export const launchStatus = async (rts: Runtimes, ref: SessionRef): Promise<{ status?: string; error?: string }> => {
   try {
+    if (ref.runtime === "hc" && ref.id.includes("/")) {
+      const probed = (await rts.for(ref).probe(ref)).status;
+      return probed === "unknown" ? {} : { status: probed };
+    }
     const found = (await rts.for(ref).list()).find((s) => s.ref.id === ref.id);
     if (!found) return { status: "gone" };
     if (found.status !== undefined) return { status: found.status };
