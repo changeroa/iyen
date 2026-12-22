@@ -3,7 +3,10 @@ import {readFile, readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {readGql} from '../../../runtime/linear-decisions.mjs';
 import {runGate} from '../../lib/policy-review-gate.mjs';
+import {collectDonePrEvidence, createPolicyPrLookup, formatPolicyPrEvidence, githubEvidenceReader} from '../../lib/policy-review-pr-evidence.mjs';
 
+// Leave time for the gate to emit partial evidence before run-job's 180s cutoff.
+const deadline = Date.now() + 140_000;
 const events = await runGate({
   readGql,
   statePath: process.env.GATE_STATE,
@@ -17,3 +20,10 @@ const events = await runGate({
 if (!events.length) process.exit(10);
 console.log('이번 점검 대상 (새 종료 전환):');
 for (const e of events) console.log('- ' + e.description);
+const lookup = createPolicyPrLookup({readLinear: readGql, readGithub: githubEvidenceReader({deadline}), deadline});
+const evidence = await collectDonePrEvidence(events, lookup);
+if (evidence.length) {
+  console.log('\n완료 티켓 병합 PR 근거:');
+  for (const result of evidence) console.log(formatPolicyPrEvidence(result));
+  if (evidence.some(result => !result.complete)) console.log('점검 상태: 조회 불완전 · 개선 후보 수 미확정');
+}

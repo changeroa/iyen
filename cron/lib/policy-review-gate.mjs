@@ -45,10 +45,10 @@ export async function runGate({readGql, readLanes, statePath, pendingPath, now =
   const seen = keep(prev.seen, at => at);
   const posted = prev.posted ?? {}; // A confirmed item stays deduplicated after the event lookback expires.
   const events = [];
-  function add(key, at, description) {
+  function add(key, at, description, doneTicket) {
     if (!(at >= floor) || Object.hasOwn(seen, key)) return;
     seen[key] = new Date(now).toISOString();
-    events.push({key, description});
+    events.push({key, description, ...(doneTicket ? {doneTicket} : {})});
   }
   const issues = new Set();
   for await (const nodes of pages(async after => (await readGql(ISSUES, {after, from})).issues)) {
@@ -60,7 +60,8 @@ export async function runGate({readGql, readLanes, statePath, pendingPath, now =
           const status = h.toState?.name;
           if (!h.fromStateId || !h.toStateId || h.fromStateId === h.toStateId || !CLOSE.has(status)) continue;
           // Legacy ticket keys recorded scan time, not which history entry was handled.
-          add(`linear:${h.id}`, Date.parse(h.createdAt), `티켓 ${issue.identifier} [${status}] ${issue.title} ${issue.url}`);
+          add(`linear:${h.id}`, Date.parse(h.createdAt), `티켓 ${issue.identifier} [${status}] ${issue.title} ${issue.url}`,
+            status === 'Done' ? {id: issue.id, identifier: issue.identifier} : undefined);
         }
       }
     }
