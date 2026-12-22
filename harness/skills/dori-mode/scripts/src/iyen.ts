@@ -138,15 +138,14 @@ async function main(args: string[]) {
         "Configured worker command does not match the admitted agent",
         evidence,
       );
-    // The agent reads the brief by path, so a remote lane gets a copy under its machine's home: the lead's path may not
-    // exist there (another OS, another user). The footer's dori commands still run only on the lead.
-    let agentBrief: string | undefined;
-    if (remote) {
-      const home = await run([hc, "exec", "--on", remote, "--", "printenv", "HOME"]);
-      if (home.code !== 0 || !home.out.trim().startsWith("/"))
-        throw new AdmissionError("PLACEMENT_UNAVAILABLE", `Cannot read the home folder on ${machine}`, evidence);
-      agentBrief = `${home.out.trim()}/.dori/briefs/${key}.md`;
-    }
+    // Every lane runs on the hub's core or one it routes to (`--on`), never on the lead's machine: the agent reads the
+    // brief by path, so it gets a copy under its machine's home, since the lead's path may not exist there (another OS,
+    // another user). The footer's dori commands still run only on the lead.
+    const on = remote ? ["--on", remote] : [];
+    const home = await run([hc, "exec", ...on, "--", "printenv", "HOME"]);
+    if (home.code !== 0 || !home.out.trim().startsWith("/"))
+      throw new AdmissionError("PLACEMENT_UNAVAILABLE", `Cannot read the home folder on ${machine}`, evidence);
+    const agentBrief = `${home.out.trim()}/.dori/briefs/${key}.md`;
     let space: string;
     try {
       space = (await ensureIyenSpace(hc, remote)).id;
@@ -162,24 +161,22 @@ async function main(args: string[]) {
         const result = await run([hc, ...argv]);
         return { code: result.code, stdout: result.out, stderr: result.err };
       },
-      // The lead's $SHELL may not exist on the target, and agents installed per user (mise, bun) are on PATH only in a
-      // login shell there.
-      remote ? { placement: { space, machine: remote }, shell: ["bash", "-l"] } : { placement: { space } },
+      // The lead's $SHELL may not exist on the target (oracle-1 has no zsh), and agents installed per user (mise, bun)
+      // are on PATH only in a login shell there.
+      { placement: { space, ...(remote ? { machine: remote } : {}) }, shell: ["bash", "-l"] },
     );
-    if (remote && agentBrief) {
-      // The final brief is written by launchLane just before start.
-      const startAgent = runtime.start.bind(runtime);
-      runtime.start = async (ref, command) => {
-        const copy = Bun.spawn([hc, "file", "write", "--on", remote, agentBrief], {
-          stdin: Bun.file(brief),
-          stdout: "ignore",
-          stderr: "pipe",
-        });
-        if ((await copy.exited) !== 0)
-          throw new Error(`brief copy to ${remote} failed: ${(await new Response(copy.stderr).text()).trim()}`);
-        return startAgent(ref, command);
-      };
-    }
+    // The final brief is written by launchLane just before start.
+    const startAgent = runtime.start.bind(runtime);
+    runtime.start = async (ref, command) => {
+      const copy = Bun.spawn([hc, "file", "write", ...on, agentBrief], {
+        stdin: Bun.file(brief),
+        stdout: "ignore",
+        stderr: "pipe",
+      });
+      if ((await copy.exited) !== 0)
+        throw new Error(`brief copy to ${machine} failed: ${(await new Response(copy.stderr).text()).trim()}`);
+      return startAgent(ref, command);
+    };
     const rts = new ChosenRuntimes(
       () => ({ kind: "hc", source: "config" }),
       () => runtime,
@@ -190,7 +187,7 @@ async function main(args: string[]) {
         key,
         title,
         brief,
-        ...(agentBrief !== undefined ? { agentBrief } : {}),
+        agentBrief,
         done,
         ...(thread !== undefined ? { thread } : {}),
         ...(cwd !== undefined ? { cwd } : {}),

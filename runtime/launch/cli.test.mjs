@@ -197,3 +197,26 @@ test('iyen launch places a remote lane in that machine\'s iyen space and gives i
   assert.ok(c.calls().filter(([command]) => command === 'run')[1].includes(`herdr.space=${space.id}`));
   assert.ok(existsSync(join(c.dir, 'state', 'lanes')));
 });
+
+test('iyen launch on the hub itself (oracle-1) runs a login bash there and gives it a brief under the hub home', t => {
+  const c = core(t, { value: { spaces: [] }, version: 1 });
+  const policy = join(c.dir, 'policy.json');
+  writeFileSync(policy, JSON.stringify({ version: 1, tasks: { light: { 'oracle-1': ['omo'] } }, machines: {
+    'oracle-1': { minMemoryBytes: 1, minDiskBytes: 2 ** 30, maxLoad1: 4, maxSessions: 4, memoryMetric: 'linux-available',
+      diskChart: 'disk_space./' } } }));
+  const brief = join(c.dir, 'hub-a.md');
+  writeFileSync(brief, 'brief of hub-a\n');
+  const result = spawnSync(cli, ['launch', 'hub-a', '--task', 'light', '--machine', 'oracle-1', '--agent', 'omo',
+    '--title', 'Check', '--brief', brief, '--done', 'merged o/r#1', '--cwd', '/tmp'], { encoding: 'utf8', timeout: 12000,
+    env: { ...c.env, SHELL: '/bin/zsh', IYEN_HC_BIN: join(c.dir, 'hc'), IYEN_LAUNCH_HUB: 'oracle-1', IYEN_SPAWN_POLICY: policy } });
+  assert.equal(result.status, 3, result.stderr);
+  const run = c.calls().find(([command]) => command === 'run');
+  assert.ok(!run.includes('--on'));
+  assert.deepEqual(run.slice(-2), ['bash', '-l']);
+  assert.ok(!run.includes('/bin/zsh'));
+  assert.deepEqual(c.calls().find(([command]) => command === 'file'), ['file', 'write', '/home/tester/.dori/briefs/hub-a.md']);
+  assert.ok(c.copy().includes('brief of hub-a'));
+  const send = JSON.stringify(c.calls().find(([command]) => command === 'send'));
+  assert.ok(send.includes('/home/tester/.dori/briefs/hub-a.md'));
+  assert.ok(!send.includes(brief));
+});
