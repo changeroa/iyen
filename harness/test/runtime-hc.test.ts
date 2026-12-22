@@ -9,12 +9,13 @@ import { lane, rig, SH, T1 } from "./hc-rig.ts";
 describe("create / start / createGroup", () => {
   test("a placement labels the Herdr space and a placement machine runs the terminal there with --on", () => {
     const spec = { name: "k", cwd: "/home/u", env: {}, role: "lane", container: "tab" } as const;
-    const local = createArgv(spec, "sh", undefined, { space: "sp1" });
-    const remote = createArgv(spec, "sh", undefined, { space: "sp1", machine: "jomarchy" });
+    const local = createArgv(spec, ["sh"], undefined, { space: "sp1" });
+    const remote = createArgv(spec, ["bash", "-l"], undefined, { space: "sp1", machine: "jomarchy" });
     expect(local).toContain("herdr.space=sp1");
     expect(local).not.toContain("--on");
     expect(remote.slice(0, 7)).toEqual(["run", "--bg", "--no-parent", "--no-notify", "--on", "jomarchy", "--cwd"]);
     expect(remote).toContain("herdr.space=sp1");
+    expect(remote.slice(-2)).toEqual(["bash", "-l"]);
   });
 
   test("create argv is exact: background, no parent, no notes, labels, slug name, env utility then the user's shell", async () => {

@@ -23,6 +23,8 @@ export type HcRuntimeOptions = {
   readonly sleep?: (ms: number) => Promise<void>;
   readonly log?: (line: string) => void;
   readonly placement?: HcPlacement;
+  /** The terminal's shell argv; default the user's `$SHELL` (else `sh`) on this machine. */
+  readonly shell?: readonly string[];
 };
 
 /** herdr-core (`hc`) behind the session runtime interface, one `hc --json` call per step. */
@@ -51,7 +53,7 @@ export class HcRuntime implements SessionRuntime {
   }
 
   create(spec: CreateSpec): Promise<SessionRef> {
-    return create(this.exec, spec, this.env["SHELL"] || "sh", this.options.placement);
+    return create(this.exec, spec, this.options.shell ?? [this.env["SHELL"] || "sh"], this.options.placement);
   }
 
   start(ref: SessionRef, command: string): Promise<void> {

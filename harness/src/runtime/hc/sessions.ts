@@ -46,7 +46,7 @@ export type HcPlacement = { readonly space: string; readonly machine?: string };
 
 export function createArgv(
   spec: CreateSpec,
-  shell: string,
+  shell: readonly string[],
   name: string | undefined,
   placement?: HcPlacement,
 ): string[] {
@@ -72,7 +72,7 @@ export function createArgv(
     "--",
     "env",
     ...Object.entries(spec.env).map(([k, v]) => `${k}=${v}`),
-    shell,
+    ...shell,
   ];
 }
 
@@ -84,7 +84,7 @@ export function createArgv(
 export async function create(
   exec: Exec,
   spec: CreateSpec,
-  shell: string,
+  shell: readonly string[],
   placement?: HcPlacement,
 ): Promise<SessionRef> {
   const slug = slugName(spec.name);

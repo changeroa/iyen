@@ -95,10 +95,9 @@ async function main(args: string[]) {
         const result = await run([hc, ...argv]);
         return { code: result.code, stdout: result.out, stderr: result.err };
       },
-      // The lead's login shell may not exist on the target; `sh` does everywhere.
-      remote
-        ? { placement: { space, machine: remote }, env: { ...process.env, SHELL: "sh" } }
-        : { placement: { space } },
+      // The lead's $SHELL may not exist on the target, and agents installed per user (mise, bun) are on PATH only in a
+      // login shell there.
+      remote ? { placement: { space, machine: remote }, shell: ["bash", "-l"] } : { placement: { space } },
     );
     if (remote) {
       // The agent reads the brief by path, so the final brief (written by launchLane just before start) goes to the
