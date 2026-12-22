@@ -1,12 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import { HcError } from "../src/runtime/hc/exec.ts";
 import { parseProbe } from "../src/runtime/hc/probe.ts";
-import { slugName } from "../src/runtime/hc/sessions.ts";
+import { createArgv, slugName } from "../src/runtime/hc/sessions.ts";
 import { openSession } from "../src/runtime/types.ts";
 import { terminal } from "./fake-hc.ts";
 import { lane, rig, SH, T1 } from "./hc-rig.ts";
 
 describe("create / start / createGroup", () => {
+  test("a placement labels the Herdr space and a placement machine runs the terminal there with --on", () => {
+    const spec = { name: "k", cwd: "/home/u", env: {}, role: "lane", container: "tab" } as const;
+    const local = createArgv(spec, "sh", undefined, { space: "sp1" });
+    const remote = createArgv(spec, "sh", undefined, { space: "sp1", machine: "jomarchy" });
+    expect(local).toContain("herdr.space=sp1");
+    expect(local).not.toContain("--on");
+    expect(remote.slice(0, 7)).toEqual(["run", "--bg", "--no-parent", "--no-notify", "--on", "jomarchy", "--cwd"]);
+    expect(remote).toContain("herdr.space=sp1");
+  });
+
   test("create argv is exact: background, no parent, no notes, labels, slug name, env utility then the user's shell", async () => {
     const { fake, rt } = rig({}, SH);
     const ref = await rt.create(lane);

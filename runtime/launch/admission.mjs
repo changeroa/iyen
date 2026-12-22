@@ -18,14 +18,15 @@ function checkPolicy(policy, { task, machine, agent }) {
     throw new AdmissionError('POLICY_DENIED', 'The policy does not allow this task, machine and agent combination');
   }
   const limits = own(policy.machines, machine);
-  const { minMemoryBytes, minDiskBytes, maxLoad1, maxSessions, memoryMetric, diskChart } = limits ?? {};
+  const { minMemoryBytes, minDiskBytes, maxLoad1, maxSessions, memoryMetric, diskChart, rule } = limits ?? {};
   if (![minMemoryBytes, minDiskBytes, maxLoad1].every(nonNegative) ||
       !Number.isSafeInteger(maxSessions) || maxSessions < 1 ||
       !['linux-available', 'macos-free'].includes(memoryMetric) ||
       typeof diskChart !== 'string' || !diskChart.startsWith('disk_space.')) {
     throw new AdmissionError('POLICY_UNAVAILABLE', 'Missing or invalid resource criteria for the target machine');
   }
-  return { minMemoryBytes, minDiskBytes, maxLoad1, maxSessions, memoryMetric, diskChart };
+  // `rule` is the policy table row the generated agent-team policy cites, kept in the evidence.
+  return { minMemoryBytes, minDiskBytes, maxLoad1, maxSessions, memoryMetric, diskChart, ...(rule ? { rule } : {}) };
 }
 
 function sample(payload, dimension, now) {

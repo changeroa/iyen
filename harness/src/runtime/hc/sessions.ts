@@ -41,7 +41,8 @@ async function liveNames(exec: Exec): Promise<Set<string>> {
 }
 
 /** The `hc run` argv for a spec: labels for grouping, the env through the `env` utility (one argv element per K=V). */
-export type HcPlacement = { readonly space: string };
+/** `space` is the Herdr app space that shows the terminal; `machine` is the hc machine it runs on (`--on`). */
+export type HcPlacement = { readonly space: string; readonly machine?: string };
 
 export function createArgv(
   spec: CreateSpec,
@@ -63,6 +64,7 @@ export function createArgv(
     "--bg",
     "--no-parent",
     "--no-notify",
+    ...(placement?.machine ? ["--on", placement.machine] : []),
     "--cwd",
     spec.cwd,
     ...labels.flatMap((l) => ["--label", l]),

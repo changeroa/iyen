@@ -46,7 +46,8 @@ async function main(args: string[]) {
   if (!isMachine(machine)) throw new AdmissionError("POLICY_DENIED", "Unknown worker machine");
   let policy: unknown;
   try {
-    // Set by the launcher operator to a policy file from the trusted agent-team checkout.
+    // policy-runtime/spawn-policy.json from the trusted agent-team checkout, generated from the machine limit table in
+    // policies/iyeon-operations.md (agent-team CI keeps them equal). The numbers are never copied here.
     const path = process.env["IYEN_SPAWN_POLICY"];
     if (!path) throw new Error("No policy path");
     policy = JSON.parse(await readFile(path, "utf8"));
@@ -71,10 +72,11 @@ async function main(args: string[]) {
   await mkdir(lockDir, { recursive: true, mode: 0o700 });
   await underLock(lockDir, async () => {
     const evidence = await checkAdmission();
-    // Do not pass lead-local paths or unverified agent commands to a remote machine.
     const route = routes[machine];
-    if ("hcName" in route)
-      throw new AdmissionError("PLACEMENT_UNAVAILABLE", "Remote brief and report paths are not configured", evidence);
+    const remote = "hcName" in route ? route.hcName : undefined;
+    // A remote lane starts in a directory of that machine; the lead's default cwd does not exist there.
+    if (remote && cwd === undefined)
+      throw new AdmissionError("PLACEMENT_UNAVAILABLE", "A remote launch needs --cwd on the target machine", evidence);
     if (agent !== config.agentCommand[0])
       throw new AdmissionError(
         "PLACEMENT_UNAVAILABLE",
@@ -93,8 +95,26 @@ async function main(args: string[]) {
         const result = await run([hc, ...argv]);
         return { code: result.code, stdout: result.out, stderr: result.err };
       },
-      { placement: { space } },
+      // The lead's login shell may not exist on the target; `sh` does everywhere.
+      remote
+        ? { placement: { space, machine: remote }, env: { ...process.env, SHELL: "sh" } }
+        : { placement: { space } },
     );
+    if (remote) {
+      // The agent reads the brief by path, so the final brief (written by launchLane just before start) goes to the
+      // same path on the target. The footer's dori commands still run only on the lead.
+      const startAgent = runtime.start.bind(runtime);
+      runtime.start = async (ref, command) => {
+        const copy = Bun.spawn([hc, "file", "write", "--on", remote, brief], {
+          stdin: Bun.file(brief),
+          stdout: "ignore",
+          stderr: "pipe",
+        });
+        if ((await copy.exited) !== 0)
+          throw new Error(`brief copy to ${remote} failed: ${(await new Response(copy.stderr).text()).trim()}`);
+        return startAgent(ref, command);
+      };
+    }
     const rts = new ChosenRuntimes(
       () => ({ kind: "hc", source: "config" }),
       () => runtime,
