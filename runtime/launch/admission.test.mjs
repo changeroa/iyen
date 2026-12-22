@@ -13,9 +13,9 @@ const policy = {
   } },
 };
 
-function probes({ memory = 1024, disk = 8, load = 2, sessions = 2, seconds = now } = {}) {
+function probes({ memory = 1024, disk = 8, load = 2, sessions = 2, seconds = now, ram: ramOverride } = {}) {
   // macOS system.ram in MiB like the real chart: free is tiny, active/wired are not reclaimable.
-  const ram = { active: 5000, wired: 2000, free: memory - 924, inactive: 880, speculative: 40, purgeable: 4 };
+  const ram = ramOverride ?? { active: 5000, wired: 2000, free: memory - 920, inactive: 880, speculative: 40, purgeable: 4 };
   const readings = {
     'system.ram': ram, 'mem.available': { avail: memory },
     'disk_space./': { avail: disk }, 'system.load': { load1: load },
@@ -42,9 +42,20 @@ test('accepts exact resource boundaries and reports the latest measurements in p
   });
 });
 
-test('macOS memory is free + inactive + speculative + purgeable, not free RAM alone', async () => {
+test('macOS memory is free + inactive + speculative, not free RAM alone', async () => {
   const { metrics } = await admitWorker(request, policy, probes({ memory: 5784 }));
   assert.equal(metrics.memoryBytes, 5784 * 2 ** 20);
+});
+
+test('macOS purgeable pages that overlap inactive are not counted twice', async () => {
+  const fourGiB = structuredClone(policy);
+  fourGiB.machines.macmini.minMemoryBytes = 4 * 2 ** 30;
+  // free + inactive + speculative = 4000 MiB < 4096; adding the overlapping purgeable 200 MiB would pass.
+  const ram = { active: 3000, wired: 2000, free: 100, inactive: 3860, speculative: 40, purgeable: 200 };
+  await assert.rejects(admitWorker(request, fourGiB, probes({ ram })), error =>
+    error.code === 'RESOURCE_DENIED' && error.evidence.metrics.memoryBytes === 4000 * 2 ** 20);
+  const { metrics } = await admitWorker(request, fourGiB, probes({ ram: { ...ram, inactive: 4000 } }));
+  assert.equal(metrics.memoryBytes, 4140 * 2 ** 20);
 });
 
 test('Linux uses the MemAvailable chart', async () => {
