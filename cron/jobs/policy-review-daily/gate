@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import {readFile, readdir} from 'node:fs/promises';
+import {readFile, readdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {readGql} from '../../../runtime/linear-decisions.mjs';
 import {runGate} from '../../lib/policy-review-gate.mjs';
@@ -22,6 +22,13 @@ console.log('이번 점검 대상 (새 종료 전환):');
 for (const e of events) console.log('- ' + e.description);
 const lookup = createPolicyPrLookup({readLinear: readGql, readGithub: githubEvidenceReader({deadline}), deadline});
 const evidence = await collectDonePrEvidence(events, lookup);
+if (process.env.POLICY_REVIEW_INPUT) {
+  await writeFile(process.env.POLICY_REVIEW_INPUT, JSON.stringify({
+    targets: [...new Set(events.map(e => e.target))],
+    doneTickets: [...new Set(events.flatMap(e => e.doneTicket ? [e.doneTicket.identifier] : []))],
+    prEvidence: evidence,
+  }));
+}
 if (evidence.length) {
   console.log('\n완료 티켓 병합 PR 근거:');
   for (const result of evidence) console.log(formatPolicyPrEvidence(result));
