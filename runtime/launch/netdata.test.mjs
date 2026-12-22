@@ -16,12 +16,23 @@ test('reads the target Netdata API over hc without exposing a port', async () =>
   assert.deepEqual(await probes.readChart('macmini', 'disk_space./'), fixture);
 });
 
-test('counts live terminals for the requested hc machine and fails on disconnection', async () => {
+test('counts live worker lanes for the requested hc machine and fails on disconnection', async () => {
+  const lane = { 'dori.role': 'lane' };
   const inventory = {
     machines: [{ name: 'mac-mini', state: 'connected' }],
-    terminals: ['t1', 'mac-mini/t2', 'mac-mini/t3', 'jomarchy/t5'].map(address => ({ address, state: 'live' })),
+    terminals: [
+      ['t1', lane], ['t2', {}], ['t3', {}], ['mac-mini/t2', lane], ['mac-mini/t3', lane], ['mac-mini/t4', {}],
+      ['jomarchy/t5', lane],
+    ].map(([address, labels]) => ({ address, state: 'live', labels })),
   };
-  const probes = makeResourceProbes({ hc: 'hc', routes, run: async () => ({ stdout: JSON.stringify(inventory) }) });
+  // Fake hc applies `--label K=V` like the real `hc ls`: role bots (t2, t3) and owner shells carry no lane label.
+  const probes = makeResourceProbes({ hc: 'hc', routes, run: async (_command, args) => {
+    const filter = args[args.indexOf('--label') + 1];
+    assert.equal(filter, 'dori.role=lane');
+    const [key, value] = filter.split('=');
+    const terminals = inventory.terminals.filter(t => t.labels[key] === value);
+    return { stdout: JSON.stringify({ ...inventory, terminals }) };
+  } });
   assert.equal(await probes.countSessions('macmini'), 2);
   assert.equal(await probes.countSessions('oracle-1'), 1);
   inventory.machines[0].state = 'disconnected';

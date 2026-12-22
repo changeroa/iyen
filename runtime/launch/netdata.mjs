@@ -24,7 +24,9 @@ export function makeResourceProbes({ hc, routes, run = execFileAsync }) {
     },
     async countSessions(machine) {
       const name = route(machine);
-      const { machines, terminals } = await query(['ls', '--json']);
+      // Only worker lanes count (HcRuntime labels each one dori.role=lane); role bots and the owner's own terminals on
+      // the same machine do not.
+      const { machines, terminals } = await query(['ls', '--json', '--label', 'dori.role=lane']);
       if (!Array.isArray(terminals) || !Array.isArray(machines) ||
           (name && !machines.some(item => item?.name === name && item.state === 'connected'))) {
         throw new Error('Incomplete hc session inventory');
