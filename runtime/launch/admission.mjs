@@ -29,27 +29,31 @@ function checkPolicy(policy, { task, machine, agent }) {
   return { minMemoryBytes, minDiskBytes, maxLoad1, maxSessions, memoryMetric, diskChart, ...(rule ? { rule } : {}) };
 }
 
-function sample(payload, dimension, now) {
+// The latest fresh row, as the sum of the given dimensions.
+function sample(payload, dimensions, now) {
   const { labels, data } = payload ?? {};
   const timeIndex = Array.isArray(labels) ? labels.indexOf('time') : -1;
-  const valueIndex = Array.isArray(labels) ? labels.indexOf(dimension) : -1;
+  const valueIndexes = dimensions.map(dimension => Array.isArray(labels) ? labels.indexOf(dimension) : -1);
   let latest;
-  if (timeIndex >= 0 && valueIndex >= 0 && Array.isArray(data)) {
+  if (timeIndex >= 0 && valueIndexes.every(i => i >= 0) && Array.isArray(data)) {
     for (const row of data) {
       const seconds = Array.isArray(row) ? row[timeIndex] : undefined;
       if (!Number.isSafeInteger(seconds) || seconds < now - 60 || seconds > now + 5 ||
-          !nonNegative(row[valueIndex]) || (latest && seconds <= latest.seconds)) continue;
-      latest = { seconds, value: row[valueIndex] };
+          !valueIndexes.every(i => nonNegative(row[i])) || (latest && seconds <= latest.seconds)) continue;
+      latest = { seconds, value: valueIndexes.reduce((sum, i) => sum + row[i], 0) };
     }
   }
-  if (!latest) throw new Error(`No fresh Netdata sample for ${dimension}`);
+  if (!latest) throw new Error(`No fresh Netdata sample for ${dimensions.join('+')}`);
   return latest;
 }
 
 async function readNetdata(readChart, machine, limits, clock) {
-  // macOS has no MemAvailable chart; free RAM is a conservative lower bound.
-  const memory = limits.memoryMetric === 'linux-available' ? ['mem.available', 'avail'] : ['system.ram', 'free'];
-  const charts = [memory, [limits.diskChart, 'avail'], ['system.load', 'load1']];
+  // macOS has no MemAvailable chart. Free pages alone stay near zero because macOS keeps RAM in use as cache, so
+  // available memory is free + inactive + speculative + purgeable (the reclaimable pages vm_stat reports).
+  const memory = limits.memoryMetric === 'linux-available'
+    ? ['mem.available', ['avail']]
+    : ['system.ram', ['free', 'inactive', 'speculative', 'purgeable']];
+  const charts = [memory, [limits.diskChart, ['avail']], ['system.load', ['load1']]];
   const readings = await Promise.all(charts.map(async ([chart, dimension]) => {
     try {
       return sample(await readChart(machine, chart), dimension, Math.floor(clock() / 1000));

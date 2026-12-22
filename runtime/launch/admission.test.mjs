@@ -14,15 +14,20 @@ const policy = {
 };
 
 function probes({ memory = 1024, disk = 8, load = 2, sessions = 2, seconds = now } = {}) {
+  // macOS system.ram in MiB like the real chart: free is tiny, active/wired are not reclaimable.
+  const ram = { active: 5000, wired: 2000, free: memory - 924, inactive: 880, speculative: 40, purgeable: 4 };
   const readings = {
-    'system.ram': ['free', memory], 'mem.available': ['avail', memory],
-    'disk_space./': ['avail', disk], 'system.load': ['load1', load],
+    'system.ram': ram, 'mem.available': { avail: memory },
+    'disk_space./': { avail: disk }, 'system.load': { load1: load },
   };
   return {
     readChart: async (machine, chart) => {
       assert.equal(machine, 'macmini');
-      const [dimension, value] = readings[chart];
-      return { labels: ['time', dimension], data: [[seconds - 1, 0], [seconds, value]] };
+      const dimensions = Object.keys(readings[chart]);
+      return {
+        labels: ['time', ...dimensions],
+        data: [[seconds - 1, ...dimensions.map(() => 0)], [seconds, ...Object.values(readings[chart])]],
+      };
     },
     countSessions: async () => sessions,
     clock: () => now * 1000,
@@ -35,6 +40,11 @@ test('accepts exact resource boundaries and reports the latest measurements in p
     memoryBytes: 2 ** 30, diskBytes: 8 * 2 ** 30, load1: 2, sessions: 2,
     sampledAt: Object.fromEntries(['system.ram', 'disk_space./', 'system.load'].map(chart => [chart, new Date(now * 1000).toISOString()])),
   });
+});
+
+test('macOS memory is free + inactive + speculative + purgeable, not free RAM alone', async () => {
+  const { metrics } = await admitWorker(request, policy, probes({ memory: 5784 }));
+  assert.equal(metrics.memoryBytes, 5784 * 2 ** 20);
 });
 
 test('Linux uses the MemAvailable chart', async () => {
