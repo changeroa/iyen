@@ -26,6 +26,20 @@ export const launchScreen = async (
 };
 
 /**
+ * pi has no goal mode, so it never shows a goal marker: its readiness is its own idle/working report, which hc records
+ * with the app name (`status.app`, or pi in front). Only an hc session hc names `pi` skips the launch's goal check; omo
+ * and every other agent keep it. A failed lookup is not pi, so the goal check still decides.
+ */
+export const runsPi = async (rts: Runtimes, ref: SessionRef): Promise<boolean> => {
+  if (ref.runtime !== "hc") return false;
+  try {
+    return (await rts.for(ref).probe(ref)).agent === "pi";
+  } catch {
+    return false;
+  }
+};
+
+/**
  * The runtime's own status word for the lane's session. Unlike agentStatus it keeps `shell` (no agent in the session)
  * apart from no status yet: herdr lists an agent that has not reported as `unknown` and a pane with no agent as `shell`.
  * hc lists both with no status, so a session listed with none is probed, which names a shell in front. A session missing

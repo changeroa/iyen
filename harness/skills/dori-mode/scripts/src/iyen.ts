@@ -132,7 +132,10 @@ async function main(args: string[]) {
     // A remote lane starts in a directory of that machine; the lead's default cwd does not exist there.
     if (remote && cwd === undefined)
       throw new AdmissionError("PLACEMENT_UNAVAILABLE", "A remote launch needs --cwd on the target machine", evidence);
-    if (agent !== config.agentCommand[0])
+    // The production config names the lead's own agent (omo). pi is started with its own command, so an admitted pi
+    // worker needs no config of its own; any other agent must still be the configured command.
+    const worker = agent === "pi" ? { ...config, agentCommand: ["pi", "{prompt}"] } : config;
+    if (agent !== worker.agentCommand[0])
       throw new AdmissionError(
         "PLACEMENT_UNAVAILABLE",
         "Configured worker command does not match the admitted agent",
@@ -182,7 +185,7 @@ async function main(args: string[]) {
       () => runtime,
     );
     const result = await launchLane(
-      { config, rts, run, clock: realClock, registry: new Registry(config.stateDir) },
+      { config: worker, rts, run, clock: realClock, registry: new Registry(config.stateDir) },
       {
         key,
         title,

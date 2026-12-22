@@ -14,7 +14,7 @@ import type { BudgetLimits } from "./supervision-observe.ts";
 import { Lessons, renderLessons } from "./lessons.ts";
 import { laneLaunchEnv, TokenFileError } from "./slack-token.ts";
 import { startupFailure } from "./startup-screen.ts";
-import { launchFinished, launchScreen, launchStatus } from "./launch-finished.ts";
+import { launchFinished, launchScreen, launchStatus, runsPi } from "./launch-finished.ts";
 import { closedMeanwhile } from "./sessions.ts";
 
 export type LaunchInput = {
@@ -201,12 +201,12 @@ const startupCheck = async (
   // the goal wait. A lookup error, a `shell` or any other status ends the launch below at once.
   if (ready(status) || (unreported(status) && !error)) {
     const marker = deps.config.goalMarker;
-    const hasGoal = (shown: string): boolean =>
-      goalShown(shown, marker) || laneGoalActive(deps.config.sessionsDir, cwd, key, started);
+    const hasGoal = async (shown: string): Promise<boolean> =>
+      goalShown(shown, marker) || laneGoalActive(deps.config.sessionsDir, cwd, key, started) || runsPi(rts, ref);
     const rechecks = Math.max(0, Math.ceil((deps.config.startupWaitSeconds * 1000 - FIRST_CHECK_MS) / RECHECK_MS));
     let shown = screen;
     let current = status;
-    for (let check = 0; !ready(current) || (marker && !hasGoal(shown)); check++) {
+    for (let check = 0; !ready(current) || (marker && !(await hasGoal(shown))); check++) {
       if (check >= rechecks) {
         const waited = Math.round((deps.clock.now() - started) / 1000);
         return ready(current)
@@ -230,7 +230,7 @@ const startupCheck = async (
       }
       // A late failure stops the agent. A working agent's own output may quote these phrases (a file or log it reads),
       // so only an idle agent with no goal is checked for one.
-      const failed = current !== "working" && !hasGoal(shown) ? startupFailure(shown) : null;
+      const failed = current !== "working" && !(await hasGoal(shown)) ? startupFailure(shown) : null;
       if (failed) return `STARTUP_ERROR ${key} ${pane}: ${failed}`;
     }
     return `STARTUP_OK ${key} ${pane}`;
