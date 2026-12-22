@@ -21,6 +21,7 @@ export type LaunchInput = {
   readonly key: string;
   readonly title: string;
   readonly brief: string;
+  readonly agentBrief?: string;
   readonly done: string;
   readonly thread?: string;
   readonly model?: string;
@@ -139,8 +140,7 @@ const startLane = async (
   draft: Lane,
   preamble: string,
 ): Promise<{ readonly lane: Lane; readonly startup: string }> => {
-  const model = input.model ?? deps.config.defaultModel;
-  const cwd = input.cwd ?? deps.config.defaultCwd;
+  const { model = deps.config.defaultModel, cwd = deps.config.defaultCwd } = input;
   await Bun.write(input.brief, preamble);
   const rts = runtimesOf(deps);
   const group = deps.config.laneWorkspace || undefined;
@@ -169,7 +169,7 @@ const startLane = async (
     state: "running",
     text: `lane launched in ${pane}`,
   });
-  const prompt = `${deps.config.launchKeywords}. Read and execute the lane brief at ${input.brief} in full. You are the ${input.key} lane; report as the brief's footer says.`;
+  const prompt = `${deps.config.launchKeywords}. Read and execute the lane brief at ${input.agentBrief ?? input.brief} in full. You are the ${input.key} lane; report as the brief's footer says.`;
   try {
     const command = fill(deps.config.agentCommand, { model, prompt }).map(quoteForPane).join(" ");
     await rts.for(ref).start(ref, hosted ? prompt : ref.runtime === "hc" ? "exec " + command : command);
