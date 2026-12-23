@@ -114,3 +114,17 @@ test("a report repeated after a crash before the mark is refused by the inbox", 
   );
   assert.equal(enqueue({ source: "wake", id: `${job.id}-1-end`, text: "third" }, h.dir), false);
 });
+
+test("a command runs under Node also when the program that starts it is not Node", async (t) => {
+  const node = process.execPath;
+  process.env.LEAD_NODE = node;
+  process.execPath = "/usr/bin/false";
+  t.after(() => {
+    process.execPath = node;
+    delete process.env.LEAD_NODE;
+  });
+  const h = await setup(t);
+  const job = await h.start("echo out");
+  await h.settled(job.id);
+  assert.match(h.items()[0].text, /종료 코드 0/);
+});

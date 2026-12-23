@@ -52,6 +52,7 @@ test("a subscribed lead starts without any billed credential and passes on pi's 
   const { code, stderr } = await h.run();
   assert.equal(code, 7, stderr);
   assert.doesNotMatch(await h.read("pi.env"), /ANTHROPIC_|CLAUDE_CODE_USE_/);
+  assert.ok((await h.read("pi.env")).split("\n").includes(`LEAD_NODE=${process.execPath}`));
   const args = await h.read("pi.args");
   assert.match(args, /--provider claude-sdk --model claude-opus-5-6/);
   assert.match(args, /--no-approve/);

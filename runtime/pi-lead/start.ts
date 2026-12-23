@@ -57,7 +57,7 @@ function leadArgs(): string[] {
   return [
     ...piArgs(),
     ...["--session-dir", join(BASE, "sessions"), "--continue"],
-    ...["./extension.ts", "./guardrail.ts", "./prompt.ts", "./wake.ts", "./memory.ts", "./tools.ts", "./web.ts"].flatMap(extension),
+    ...["./extension.ts", "./guardrail.ts", "./prompt.ts", "./wake.ts", "./cell.ts", "./memory.ts", "./tools.ts", "./web.ts"].flatMap(extension),
     ...(existsSync(HERDR) ? ["-e", HERDR] : []),
     ...["--provider", PROVIDER, "--model", MODEL],
   ];
@@ -90,7 +90,7 @@ async function start(): Promise<number> {
   await mkdir(join(BASE, "agent"), { recursive: true, mode: 0o700 });
   await atomic(join(BASE, "agent/settings.json"), { retry: { enabled: false } });
   await atomic(join(BASE, "agent/models.json"), { providers: { [PROVIDER]: { modelOverrides: { [MODEL]: LIMITS } } } });
-  const pi = spawn("pi", leadArgs(), { cwd: root, env, stdio: "inherit" });
+  const pi = spawn("pi", leadArgs(), { cwd: root, env: { ...env, LEAD_NODE: process.execPath }, stdio: "inherit" });
   return new Promise((resolve, reject) => pi.once("error", reject).once("exit", (code) => resolve(code ?? 1)));
 }
 

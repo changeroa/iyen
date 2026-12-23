@@ -45,9 +45,13 @@ const rule = (stage: string) =>
     ],
   });
 
-for (const tool of ["bash", "background"]) test(`an enforced rule blocks a ${tool} command, says why and logs it`, async (t) => {
+for (const [tool, input] of [
+  ["bash", { command: COMMAND }],
+  ["background", { command: COMMAND }],
+  ["js", { code: `await sh("${COMMAND}")` }],
+] as const) test(`an enforced rule blocks a ${tool} command, says why and logs it`, async (t) => {
   const h = await setup(t, rule("enforce"));
-  const verdict = (await h.call(tool, { command: COMMAND })) as { block: boolean; reason: string };
+  const verdict = (await h.call(tool, input)) as { block: boolean; reason: string };
   assert.equal(verdict.block, true);
   assert.match(verdict.reason, /do not delete/);
   assert.match(await h.log(), /"rule":"no-delete","subject":"iyeon"/);

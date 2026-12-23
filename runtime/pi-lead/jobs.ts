@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { enqueue } from "../inbox.mjs";
 import { atomic, json, locked } from "../slack-common.mjs";
+import { nodePath } from "./node-path.ts";
 
 export type Job = {
   id: string;
@@ -108,7 +109,7 @@ export class JobStore {
   }
 
   private async launch(id: string): Promise<Job> {
-    const runner = spawn(process.execPath, [RUNNER, this.dir, id], { detached: true, stdio: "ignore" });
+    const runner = spawn(nodePath(), [RUNNER, this.dir, id], { detached: true, stdio: "ignore" });
     await new Promise((resolve, reject) => runner.once("spawn", resolve).once("error", reject));
     runner.unref();
     return (await this.update(id, (job) => ({ ...job, pid: runner.pid }))) as Job;
