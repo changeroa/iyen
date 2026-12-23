@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {loadTerms, MASK, redact, redactDeep} from './dui-redact.mjs';
 
@@ -29,14 +29,12 @@ test('ordinary board text is left as it is', () => {
     'Linear 이슈 https://linear.app/iyen-team/issue/IYEN-48/sleep']) assert.equal(redact(text), text);
 });
 
-test('customer-internal terms from the local list are masked and a missing list means none', async () => {
+test('people become roles and customer-internal terms general words, in any case and Unicode form', async () => {
   const dir = await mkdtemp(`${tmpdir()}/redact-`);
-  await writeFile(`${dir}/terms.json`, JSON.stringify(['에이컴퍼니', 'Project Lotus']));
+  await writeFile(`${dir}/terms.json`, JSON.stringify({홍길: '@dev', 홍길동: '@dev', 에이컴퍼니: '고객사', 'Project Lotus': '내부 프로젝트'}));
   const terms = await loadTerms(`${dir}/terms.json`);
-  assert.equal(redact('에이컴퍼니 Project Lotus 일정', terms), `${MASK} ${MASK} 일정`);
-  assert.deepEqual(await loadTerms(`${dir}/none.json`), []);
-  await writeFile(`${dir}/bad.json`, JSON.stringify(['', 3]));
-  await assert.rejects(loadTerms(`${dir}/bad.json`), /redact_terms_invalid/);
+  assert.equal(redact('홍길동님, 에이컴퍼니 project lotus 일정', terms), '@dev님, 고객사 내부 프로젝트 일정');
+  assert.equal(redact('홍길동'.normalize('NFD'), terms), '@dev');
 });
 
 test('a whole board item is masked except the identifiers and links the board needs', () => {
@@ -47,4 +45,15 @@ test('a whole board item is masked except the identifiers and links the board ne
   assert.equal(out.explain.what, `전화 ${MASK}`);
   assert.equal(out.url, item.url);
   assert.equal(out.explain.steps[0].at, item.explain.steps[0].at);
+});
+
+test('a list that cannot be used is an error that never quotes an entry', async () => {
+  const dir = await mkdtemp(`${tmpdir()}/redact-`);
+  await mkdir(`${dir}/unreadable.json`);
+  const cases = {empty: '', blank: ' \n', none: '{}', cut: '{"홍길동": "@d', array: '["홍길동"]', nothing: '{"홍길동": ""}', number: '{"홍길동": 3}',
+    circular: '{"홍길동": "홍길동 아님"}', key: '{" ": "@dev"}'};
+  for (const [name, text] of Object.entries(cases)) await writeFile(`${dir}/${name}.json`, text);
+  for (const [name, reason] of [['missing', 'missing'], ['unreadable', 'unreadable'], ['empty', 'empty'], ['blank', 'empty'], ['none', 'empty'],
+    ...['cut', 'array', 'nothing', 'number', 'circular', 'key'].map(name => [name, 'invalid'])])
+    await assert.rejects(loadTerms(`${dir}/${name}.json`), {message: `redact_terms_${reason}`}, name);
 });

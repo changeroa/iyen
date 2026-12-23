@@ -12,7 +12,8 @@ import {readFile, readdir} from 'node:fs/promises';
 import {config, secret, api} from './slack-common.mjs';
 import {isWaiting, openQuestion, readGql, WAIT_LABEL_ID} from './linear-decisions.mjs';
 import {nowSnapshot} from './dui-contract/now.mjs';
-import {loadTerms, redact, redactDeep} from './dui-redact.mjs';
+import {createHash} from 'node:crypto';
+import {holdsTerm, loadTerms, redact, redactDeep} from './dui-redact.mjs';
 import {loadDuiConfig} from './dui-contract/config.mjs';
 
 // Team-specific values live in dui.config.json (schema: dui-contract/config.mjs).
@@ -25,9 +26,10 @@ const TOKEN = dui.paths.ingestToken;
 const INGEST = dui.ingestUrl;
 const MOVING_MS = 3 * 86400_000;
 const dryRun = process.argv.includes('--dry-run');
-const terms = await loadTerms(dui.paths.redactTerms);
+// Without a usable list nothing from a private thread is shown; tickets and public threads still are.
+const terms = await loadTerms(dui.paths.redactTerms).catch(error => { console.error(error.message); return null; });
 // Masked before it is cut: the masks do not recognise half a phone number or half a name.
-const clip = (v, n = 200) => (typeof v === 'string' && v.trim() ? redact(v.trim().replace(/\s+/g, ' '), terms).slice(0, n) : null);
+const clip = (v, n = 200) => (typeof v === 'string' && v.trim() ? redact(v.trim().replace(/\s+/g, ' '), terms ?? []).slice(0, n) : null);
 
 const cfg = await config();
 const slackToken = await secret(cfg, cfg.userSecret);
@@ -90,7 +92,13 @@ function laneState(last) {
 }
 
 const items = [];
-let privateShown = 0;
+let privateShown = 0, privateWithheld = 0;
+// A thread that cannot be placed counts as private.
+const withhold = link => {
+  if (terms || (link.url && !link.private)) return false;
+  privateWithheld++;
+  return true;
+};
 // Every owner request the lead logs: open ones are in progress or waiting on him, closed ones stay done for a day.
 const requests = new Map();
 for (const line of (await readFile(WORKLOG, 'utf8').catch(() => '')).split('\n').filter(Boolean)) {
@@ -104,6 +112,7 @@ for (const line of (await readFile(WORKLOG, 'utf8').catch(() => '')).split('\n')
 for (const [id, r] of requests) {
   if (r.closedAt && Date.now() - Date.parse(r.closedAt) > DONE_KEEP_MS) continue;
   const link = await threadLink(r.source);
+  if (withhold(link)) continue;
   if (link.private) privateShown++;
   const state = r.closedAt ? 'done' : /^회장님 답 대기/.test(r.next ?? '') ? 'waiting' : 'progress';
   items.push({kind: 'request', id: `req-${id}`, state, private: link.private, title: clip(r.title) ?? id, owner: null,
@@ -120,6 +129,7 @@ for (const file of (await readdir(LANES)).filter(f => f.endsWith('.json'))) {
   const closed = !!closedAt || lane.status === 'closed';
   if (closed ? !closedAt || Date.now() - Date.parse(closedAt) > DONE_KEEP_MS : !live.has(lane.pane)) continue;
   const link = await threadLink(lane.thread);
+  if (withhold(link)) continue;
   if (link.private) privateShown++;
   const reps = await reports(lane.key);
   const brief = await briefParts(lane.brief);
@@ -180,9 +190,16 @@ if (items.length > MAX_ITEMS) {
   items.splice(0, items.length, ...items.filter(i => keep.has(i)));
 }
 
-const body = nowSnapshot.parse({observedAt: new Date().toISOString(), items: items.map(item => redactDeep(item, terms))});
+// Ids and links are not masked as text: an id that holds a listed phrase becomes a digest, and a Linear link loses its title.
+const bare = url => url?.replace(/(linear\.app\/[^/]+\/issue\/[A-Z]+-\d+)\/[^#?]*/, '$1') ?? null;
+const safe = item => ({...redactDeep(item, terms ?? []), url: bare(item.url),
+  id: terms && holdsTerm(item.id, terms) ? `${item.kind}-${createHash('sha256').update(item.id).digest('hex').slice(0, 12)}` : item.id});
+const shownItems = items.map(safe);
+for (const d of shownItems.flatMap(item => item.explain.decisions)) if (d.link) d.link.url = bare(d.link.url);
+const body = nowSnapshot.parse({observedAt: new Date().toISOString(), items: shownItems});
+if (terms && holdsTerm(JSON.stringify(body), terms)) throw new Error('redact_incomplete: a listed phrase is still on the board, nothing was sent');
 const summary = {lanes: items.filter(i => i.kind === 'lane').length, tickets: items.filter(i => i.kind === 'ticket').length,
-  openDecisions: items.flatMap(i => i.explain.decisions).filter(d => d.status === 'open').length, privateShown, redactTerms: terms.length, bytes: JSON.stringify(body).length};
+  openDecisions: items.flatMap(i => i.explain.decisions).filter(d => d.status === 'open').length, privateShown, privateWithheld, redactTerms: terms?.length ?? null, bytes: JSON.stringify(body).length};
 if (dryRun && process.argv.includes('--dump')) await (await import('node:fs/promises')).writeFile(process.argv[process.argv.indexOf('--dump') + 1], JSON.stringify(body), {mode: 0o600});
 if (dryRun) { console.log(JSON.stringify({mode: 'dry-run', ...summary})); process.exit(0); }
 const tok = JSON.parse(await readFile(TOKEN, 'utf8'));
