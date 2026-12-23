@@ -30,8 +30,9 @@
    ```
 
 4. `~/.dori/config.json`에 `leadMemory`(지금 리드가 쓰는 기억 저장소 경로)를 넣습니다. `leadTransport`는 아직 넣지 않습니다.
-5. Herdr 상태 표시를 쓰려면 `herdr integration install pi`를 실행합니다.
-6. 사본을 만듭니다: `config.json`, 수신함 폴더, 기억 저장소의 현재 커밋 번호.
+5. pi에서 MCP 서버(skillar, excalidraw, stylegallery)에 연결되는지 확인합니다. skillar는 로그인이 따로 필요합니다. 진짜 pi로는 아직 연결해 보지 않았습니다.
+6. Herdr 상태 표시를 쓰려면 `herdr integration install pi`를 실행합니다.
+7. 사본을 만듭니다: `config.json`, 수신함 폴더, 기억 저장소의 현재 커밋 번호.
 
 ## 전환
 
