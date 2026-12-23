@@ -34,7 +34,8 @@ type Ls = { spaces: { id: string; name: string; machine: string | null; active?:
 // The launcher stops this script after three minutes (launch-record.ts). Waiting for the lock, moving the lane, undoing a
 // failed move and restoring the shown space each have their own share, so the last two always get to run.
 const LOCK_TRIES = 8; // five seconds each
-const SHARE_MS = { move: 40_000, undo: 60_000, restore: 30_000 };
+const SHARE_MS = { move: 40_000, undo: 45_000, restore: 30_000 };
+const CLOSE_MS = 10_000; // on top of a share that ran out, twice at most
 let deadline = 0;
 const begin = (step: keyof typeof SHARE_MS): number => (deadline = Date.now() + SHARE_MS[step]);
 
@@ -71,6 +72,7 @@ async function placeIn(name: string): Promise<void> {
     await app("do", "terminal.keep", "--terminal", terminal);
     await until((spaces) => spaces.some((s) => s.id === id && holds(s)), `did not appear in ${name}`);
   } finally {
+    deadline = Math.max(deadline, Date.now() + CLOSE_MS);
     if (placeholder) await app("do", "tab.close", "--id", placeholder, "--confirmed", "true");
   }
 }

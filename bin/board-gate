@@ -2,7 +2,8 @@
 // Keeps the shared board still while the code or the redaction list behind it changes (docs/LIVE-ROLLOUT.md).
 //   board-gate stop                     both board jobs off, also after a reboot, and no run left behind
 //   board-gate old-list <file>          the approved list in the form the code before #113 reads, swapped in at one stroke
-//   board-gate resume --terms <file>    on again, only if the boards built now hold nothing from the approved list
+//   board-gate resume --terms <file>    on again, only with this checkout's board code in place and nothing from the approved
+//                                       list on the boards it builds now
 // Run it from a checkout: ~/.dori/runtime is what gets replaced. Entries of the list are never printed.
 import { execFile } from "node:child_process";
 import { copyFile, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -13,6 +14,16 @@ import { promisify } from "node:util";
 const exec = promisify(execFile);
 const RUNTIME = join(homedir(), ".dori/runtime");
 const JOBS = { "com.iyen.dori.cron.dui-now": "dui-now-sync.mjs", "com.iyen.dori.cron.dui-decisions-daily": "dui-decisions-sync.mjs" };
+// The code before #113 does not mask the decision list and cuts names before it masks them. One clean board says nothing
+// about the next one, so only the code that checks every board before sending may be switched on.
+const CODE = [...Object.values(JOBS), "dui-redact.mjs"];
+const CHECKOUT = join(import.meta.dir, "../runtime");
+async function current() {
+  for (const name of CODE) {
+    const [here, live] = await Promise.all([CHECKOUT, RUNTIME].map((dir) => readFile(join(dir, name), "utf8").catch(() => null)));
+    if (here === null || here !== live) throw new Error(`old_code: ${name}, the board stays off`);
+  }
+}
 const domain = `gui/${process.getuid()}`;
 const succeeds = (file, args) => exec(file, args).then(() => true, (e) => { if (typeof e.code === "number") return false; throw e; });
 const loaded = (label) => succeeds("launchctl", ["print", `${domain}/${label}`]);
@@ -54,10 +65,10 @@ async function oldList(file) {
 }
 
 // Compared as the masking compares them, without regard to case. Image data is not text.
-const strings = (v) => (typeof v === "string" ? (v.startsWith("data:image/") ? [] : [plain(v)]) : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
-// The code before #113 cuts long text first and masks afterwards, so a name can survive as its first letters.
-const CUT_AT_LEAST = 60;
-const cutName = (text, term) => text.length >= CUT_AT_LEAST && [...term].some((_, i) => i >= 2 && text.endsWith(term.slice(0, i)));
+// Ids of open decisions are left out as the sync leaves them out: the answer has to find its question.
+const strings = (v, path = "") =>
+  typeof v === "string" ? (v.startsWith("data:image/") || /\.decisions\.\d+\.id$/.test(path) ? [] : [[path, plain(v)]])
+  : v && typeof v === "object" ? Object.entries(v).flatMap(([key, x]) => strings(x, `${path}.${key}`)) : [];
 
 async function check(terms) {
   const dir = await mkdtemp(join(tmpdir(), "board-gate-"));
@@ -67,8 +78,8 @@ async function check(terms) {
       await exec(process.execPath, [join(RUNTIME, script), "--dry-run", "--dump", dump], { timeout: 180_000, maxBuffer: 1 << 26 })
         .catch(() => { throw new Error(`board_not_built: ${script}`); });
       const texts = strings(JSON.parse(await readFile(dump, "utf8")));
-      const raw = texts.filter((text) => terms.some((term) => text.includes(term) || cutName(text, term))).length;
-      if (raw) throw new Error(`not_masked: ${script}, ${raw} texts`);
+      const raw = texts.filter(([, text]) => terms.some((term) => text.includes(term))).map(([path]) => path.slice(1));
+      if (raw.length) throw new Error(`not_masked: ${script}, ${raw.length} texts, first at ${raw[0]}`);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -78,10 +89,17 @@ async function check(terms) {
 async function resume(file) {
   const terms = (await approved(file)).map(plain);
   await stopped();
+  await current();
   await check(terms);
-  for (const label of Object.keys(JOBS)) {
-    await exec("launchctl", ["enable", `${domain}/${label}`]);
-    await exec("launchctl", ["bootstrap", domain, join(homedir(), "Library/LaunchAgents", `${label}.plist`)]);
+  try {
+    for (const label of Object.keys(JOBS)) {
+      await exec("launchctl", ["enable", `${domain}/${label}`]);
+      await exec("launchctl", ["bootstrap", domain, join(homedir(), "Library/LaunchAgents", `${label}.plist`)]);
+    }
+  } catch (error) {
+    // Never one board on and the other off.
+    await stop();
+    throw new Error(`not_started, both are off again: ${error.message}`);
   }
 }
 

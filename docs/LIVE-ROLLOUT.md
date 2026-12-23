@@ -22,7 +22,7 @@ launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖�
 공유 보드로 보내는 예약은 `com.iyen.dori.cron.dui-now`(5분마다)와 `com.iyen.dori.cron.dui-decisions-daily`(15분마다) 두 개입니다. 코드와 목록이 서로 맞지 않는 순간에 한 번만 돌아도 비공개 글이 나갈 수 있습니다. 그래서 **반영할 때도 되돌릴 때도 먼저 끄고, 가려지는 것을 확인한 뒤에만 켭니다.**
 
 - `bin/board-gate stop`: 두 예약을 끄고 재부팅해도 켜지지 않게 막습니다. 돌고 있던 실행이 끝난 뒤 `STOPPED`를 냅니다. 다른 말이 나오면 다음 단계로 가지 않습니다.
-- `bin/board-gate resume --terms <승인된 목록>`: 지금 놓인 코드로 두 보드를 보내지 않고 만들어 봅니다. 승인된 목록의 말이나 잘린 이름이 하나라도 있으면 켜지 않고 이유를 냅니다. 목록의 말은 출력하지 않습니다.
+- `bin/board-gate resume --terms <승인된 목록>`: `~/.dori/runtime`의 보드 코드가 이 저장소의 것과 같을 때만, 두 보드를 보내지 않고 만들어 봅니다. 승인된 목록의 말이 하나라도 있으면 켜지 않고 어느 자리인지 냅니다. 목록의 말은 출력하지 않습니다. 하나라도 켜지 못하면 둘 다 다시 끕니다.
 
 두 명령은 **저장소 폴더에서** 실행합니다. `~/.dori/runtime`은 바뀌는 쪽이라 쓰지 않습니다. `launchctl`로 직접 켜지 않습니다.
 
@@ -77,9 +77,8 @@ launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖�
 2. **가림 목록을 예전 코드가 읽는 형식으로 바꿉니다.** `bin/board-gate old-list ~/.dori/state/dui-now/redact-terms.json`을 실행하고 `OLD_LIST`를 확인합니다. 한 번에 바꿔치기하고, 승인된 목록은 옆에 `redact-terms.approved.json`으로 남깁니다. 손으로 지우거나 옮기지 않습니다.
 3. 사본에 있는 폴더만 제자리에 복사합니다. 예약 작업의 상태 폴더는 건드리지 않습니다.
 4. `people.json`을 백업으로 되돌립니다. `po`와 `owner-air`만 사라지고 기존 역할은 같아야 합니다.
-5. **가려지는 것을 확인한 뒤에만 켭니다.** `bin/board-gate resume --terms ~/.dori/state/dui-now/redact-terms.approved.json`
-   - `RESUMED`: 두 보드에 목록의 말이 없어 다시 켰습니다. 예전 코드는 이름을 `@역할` 대신 `[가림]`으로 보입니다.
-   - `not_masked`를 비롯한 그 밖의 말: 보드는 꺼진 채입니다. `not_masked`는 예전 코드가 가리지 못한 글이 있는 것이므로, 새 코드를 다시 반영할 때까지 꺼 둡니다. 보드가 갱신되지 않을 뿐 다른 서비스에는 영향이 없습니다.
+5. **보드는 꺼진 채로 둡니다.** 예전 코드는 결정함의 글을 전혀 가리지 않고, 현황판의 긴 글은 먼저 자른 뒤 가려서 이름 앞부분이 남을 수 있습니다. 지금 보드가 깨끗해도 다음에 올 글까지 안전하지는 않습니다. 그래서 `board-gate resume`은 예전 코드에서 `old_code`로 거절합니다. 두 보드가 갱신되지 않을 뿐 다른 서비스에는 영향이 없습니다.
+6. **새 코드를 다시 반영한 뒤에만 켭니다.** 새 코드를 옮기고, `mv ~/.dori/state/dui-now/redact-terms.approved.json ~/.dori/state/dui-now/redact-terms.json`으로 승인된 목록을 되돌린 다음 `bin/board-gate resume --terms ~/.dori/state/dui-now/redact-terms.json`을 실행합니다. `RESUMED`가 아니면 꺼진 채로 두고 원인을 고칩니다.
 
 ### 예전 코드를 손으로 돌리기 전 확인
 
@@ -93,7 +92,7 @@ if jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and test(
 then echo LIST_OK; else echo DO_NOT_RUN; fi
 ```
 
-`LIST_OK`가 아니면 돌리지 않습니다. 목록이 없음, 빔, 형식 오류, 새 형식 그대로, 승인된 목록보다 적음이 모두 `DO_NOT_RUN`입니다. 목록의 말은 출력하지 않습니다. 이 확인은 사람이 지키는 절차이지 코드로 막는 것이 아닙니다. 가능하면 손으로 돌리지 말고 `board-gate resume`을 씁니다.
+`LIST_OK`가 아니면 돌리지 않습니다. 목록이 없음, 빔, 형식 오류, 새 형식 그대로, 승인된 목록보다 적음이 모두 `DO_NOT_RUN`입니다. 목록의 말은 출력하지 않습니다. 이 확인은 사람이 지키는 절차이지 코드로 막는 것이 아닙니다. 예전 코드의 결정함 동기화(`dui-decisions-sync.mjs`)는 목록이 있어도 가리지 않으므로 **손으로 돌리지 않습니다.**
 
 `stall-sweep`과 릴스의 예약 등록은 바뀌지 않았으므로 따로 되돌릴 것이 없습니다.
 
