@@ -30,8 +30,9 @@ async function setup(t: TestContext, status: object, leadTransport = "pi", call 
   await put("memory/system/persona.md", "persona");
   await put("status.json", JSON.stringify(status));
   await put("call.jsonl", call);
+  await put("version", "1.11.0\n");
   await program("claude", 'if [ "$1" = auth ]; then cat "$HOME/status.json"; else cat "$HOME/call.jsonl"; fi');
-  await program("pi", 'env > "$HOME/pi.env"; echo "$@" > "$HOME/pi.args"; exit 7');
+  await program("pi", '[ "$1" = --version ] && exec cat "$HOME/version"; env > "$HOME/pi.env"; echo "$@" > "$HOME/pi.args"; exit 7');
   const env = {
     HOME: home,
     PATH: `${join(home, "bin")}:/usr/bin:/bin`,
@@ -111,4 +112,13 @@ test("the conversation is summarized at 200,000 tokens, not at the model's limit
   const read = async (name: string) => JSON.parse(await h.read(`.dori/pi-lead/agent/${name}.json`));
   const [limits] = Object.values((Object.values((await read("models")).providers)[0] as { modelOverrides: Record<string, { contextWindow: number }> }).modelOverrides);
   assert.equal(limits.contextWindow - (await read("settings")).compaction.reserveTokens, 200_000);
+});
+
+test("OmO's own engine, which is also called pi, is not started as the lead", async (t) => {
+  const h = await setup(t, SUBSCRIBED);
+  await h.put("version", "5.1.183\n");
+  const { code, stderr } = await h.run();
+  assert.equal(code, 1);
+  assert.match(stderr, /not upstream pi 1\.11\.0 \(it says 5\.1\.183\)/);
+  await assert.rejects(h.read("pi.args"), { code: "ENOENT" });
 });

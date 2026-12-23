@@ -18,6 +18,8 @@ const BILLED = /^(ANTHROPIC_|CLAUDE_CODE_USE_|AWS_BEARER_TOKEN_BEDROCK$)/;
 const LIMITS = { contextWindow: 1_000_000, maxTokens: 128_000 };
 /** Every reply reads the whole conversation again, so it is summarized long before the model's limit. */
 const COMPACT_AT = 200_000;
+/** Another program on this machine is called pi as well: OmO's own engine. Config `leadPi` gives the path of the right one. */
+const PI_VERSION = "1.11.0";
 const TEST_CALL = [
   ...["-p", "Reply with OK only.", "--model", MODEL, "--tools", "", "--setting-sources", "", "--strict-mcp-config"],
   ...["--no-session-persistence", "--output-format", "stream-json", "--verbose"],
@@ -44,6 +46,15 @@ export function extraUsageProblem(output: string): string | null {
   const limits = events.findLast(({ type }) => type === "rate_limit_event")?.rate_limit_info;
   if (limits?.overageStatus === "rejected" && !limits.isUsingOverage) return null;
   return `extra usage is not confirmed off (${limits?.overageStatus ?? "not reported"})`;
+}
+
+export async function upstreamPi(env: NodeJS.ProcessEnv): Promise<string> {
+  const path: string = settings().leadPi ?? "pi";
+  const version = await new Promise<string>((resolve, reject) =>
+    execFile(path, ["--version"], { env, timeout: 20_000 }, (error, stdout) => (error ? reject(error) : resolve(stdout.trim()))),
+  );
+  if (version !== PI_VERSION) throw new Error(`${path} is not upstream pi ${PI_VERSION} (it says ${version || "nothing"}); set leadPi`);
+  return path;
 }
 
 const BASE = join(root, "pi-lead");
@@ -104,6 +115,7 @@ async function forgetLostTranscripts(): Promise<void> {
 async function start(): Promise<number> {
   if (settings().leadTransport !== "pi") throw new Error("leadTransport is not pi: the pi lead is not enabled");
   const env = subscriptionEnv(process.env);
+  const path = await upstreamPi(env);
   const problem = await billingProblem(env).catch((error: Error) => error.message);
   if (problem) {
     await atomic(haltPath(inboxDir()), makeHalt(problem, await json(haltPath(inboxDir()), null), Date.now()));
@@ -118,7 +130,7 @@ async function start(): Promise<number> {
     compaction: { reserveTokens: LIMITS.contextWindow - COMPACT_AT },
   });
   await atomic(join(BASE, "agent/models.json"), { providers: { [PROVIDER]: { modelOverrides: { [MODEL]: LIMITS } } } });
-  const pi = spawn("pi", leadArgs(), { cwd: root, env: { ...env, LEAD_NODE: process.execPath }, stdio: "inherit" });
+  const pi = spawn(path, leadArgs(), { cwd: root, env: { ...env, LEAD_NODE: process.execPath }, stdio: "inherit" });
   return new Promise((resolve, reject) => pi.once("error", reject).once("exit", (code) => resolve(code ?? 1)));
 }
 

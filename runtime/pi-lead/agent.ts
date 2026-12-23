@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { billingProblem, piArgs, subscriptionEnv } from "./start.ts";
+import { billingProblem, piArgs, subscriptionEnv, upstreamPi } from "./start.ts";
 import { PROVIDER } from "./subscription.ts";
 
 const OMO_ONLY = new Set(["--no-model-fallback", "--no-recommended-models", "--no-ask-user"]);
@@ -31,9 +31,10 @@ async function runJob(args: string[]): Promise<void> {
   const guardrail = fileURLToPath(new URL("./guardrail.ts", import.meta.url));
   const all = [...piArgs(), "-e", guardrail, "-e", self, ...jobArgs(args)];
   const env: NodeJS.ProcessEnv = { GUARDRAIL_SUBJECT: "lane:cron", ...subscriptionEnv(process.env) };
+  const path = await upstreamPi(env);
   const problem = await billingProblem(env);
   if (problem) throw new Error(problem);
-  const pi = spawn("pi", all, { env, stdio: "inherit" });
+  const pi = spawn(path, all, { env, stdio: "inherit" });
   // run-job stops a job that takes too long with SIGALRM, which reaches only this process.
   for (const signal of ["SIGALRM", "SIGTERM", "SIGINT", "SIGHUP"] as const)
     process.once(signal, () => {
