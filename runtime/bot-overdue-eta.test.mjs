@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isPastDue, isResult, latestEtas, reportOverdue} from './bot-overdue-eta.mjs';
+import {isPastDue, isResult, latestEtas, reportNoResult, reportOverdue} from './bot-overdue-eta.mjs';
 
 const T0 = 1797000000;
 const post = (minute, text, user = 'UDEV') => ({user, ts: `${T0 + minute * 60}.000000`, text});
@@ -175,13 +175,22 @@ test('the classifier agrees with the hand labels on real posts, except the justi
  assert.deepEqual(wrong, []);
 });
 
-test('a real review result after its start notice raises no NORESULT, the start alone raises one', () => {
+test('a real review result raises no NORESULT, without it the first eligible check alerts once', () => {
  const {posts} = JSON.parse(readFileSync(new URL('./fixtures/bot-overdue-posts.json', import.meta.url), 'utf8'))['real-regression'];
  const [started, result] = posts.map(p => post(p.second / 60, p.text));
- const noresult = (...messages) => Object.values(latestEtas(messages)).filter(e => isPastDue(e, T0 + 8 * 60, 120)).length;
+ // 예상 5분 + 여유 2분: 7분 점검은 아직 이르고, 8분이 첫 대상 점검이다.
+ const checks = messages => {
+  const seen = {};
+  return [7, 8, 9].map(minute => {
+   let alerts = 0;
+   const say = key => { if (!seen[key]) { seen[key] = 1; alerts++; } };
+   reportNoResult({role: 'plan', user: 'UDEV', key: 'C1/1.1', eta: eta(...messages), now: T0 + minute * 60, say});
+   return alerts;
+  });
+ };
  assert.deepEqual(posts.map(p => isResult(p)), posts.map(p => p.result));
- assert.equal(noresult(started), 1);
- assert.equal(noresult(started, result), 0);
+ assert.deepEqual(checks([started, result]), [0, 0, 0]);
+ assert.deepEqual(checks([started]), [0, 1, 0]);
 });
 
 test('a stated review conclusion counts, the same words about CI or a condition do not', () => {

@@ -1,6 +1,6 @@
 import * as S from '../runtime/slack-common.mjs';
 import {idOf} from '../runtime/aspects/personal.mjs';
-import {isPastDue, latestEtas, reportOverdue, reportsPast} from '../runtime/bot-overdue-eta.mjs';
+import {latestEtas, reportNoResult, reportOverdue, reportsPast} from '../runtime/bot-overdue-eta.mjs';
 import {recheckHeldHandoff, reportHandoffs, unresolvedHandoff} from '../runtime/bot-overdue-handoff.mjs';
 import {canCheckHandoff, parseTurnStates, turnStateCommand} from '../runtime/bridge-turn-state.mjs';
 import {readOracle} from '../runtime/oracle-read.mjs';
@@ -50,7 +50,7 @@ for(const key of keys){const d=await readReplies(key);
   const hit=unresolvedHandoff({key,messages:d.messages??[],turns:turnsByKey.get(key)??[],nowMs:now*1000,users,owners});
   if(hit&&!seen[`H${key}/${hit.ts}`])candidates.set(key,hit);
  }
- for(const [u,e] of Object.entries(latestEtas(d.messages)))if(roleOf[u]&&isPastDue(e,now,120))say(`R${u}${e.ts}`,`NORESULT ${roleOf[u]} ${key} 예상 ${e.min}분 지남, 착수 뒤 그 스레드에 결과 없음`);
+ for(const [u,e] of Object.entries(latestEtas(d.messages)))if(roleOf[u])reportNoResult({role:roleOf[u],user:u,key,eta:e,now,say});
  // 이연이에게 조치를 요청한 멘션(IYEN-64, 2026-12-21 PO 기준): 10분 넘게 이연이 답이 없으면 미접수, 30분 넘게 접수 답만 있고 결과·링크가 없으면 미완료.
  for(const m of d.messages||[]){const ts=+m.ts;if(!IYEN||ts>now||!(roleOf[m.user]||m.user===OWNER)||!(m.text||'').includes(`<@${IYEN}>`)||now-ts>86400)continue;
   const after=(d.messages||[]).filter(x=>x.user===IYEN&&+x.ts>ts&&+x.ts<=now);

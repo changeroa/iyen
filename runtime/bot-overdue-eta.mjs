@@ -117,3 +117,8 @@ export function reportOverdue({role, run, eta, now, seen, say}) {
  const key = !eta.delayed && seen[turnKey] ? turnKey : `O${role}${eta.ts}`;
  say(key, `OVERDUE ${role} ${run.channel}/${run.thread} 예상 ${eta.min}분, 실제 ${Math.floor((now - run.startedAt / 1000) / 60)}분째`);
 }
+
+// 약속한 시간이 2분 넘게 지나도 그 스레드에 결과 글이 없으면 알린다. 약속 글마다 한 번만 알린다.
+export function reportNoResult({role, user, key, eta, now, say}) {
+ if (isPastDue(eta, now, 120)) say(`R${user}${eta.ts}`, `NORESULT ${role} ${key} 예상 ${eta.min}분 지남, 착수 뒤 그 스레드에 결과 없음`);
+}
