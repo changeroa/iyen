@@ -9,20 +9,33 @@ const key = t => `${t.channel}/${t.thread}`;
 const row = {version:1, role:'dev', updatedAt:now, active:b, pending:[a]};
 const parse = (...rows) => parseTurnStates(rows.map(x=>`${x.role}\t${JSON.stringify(x)}`).join('\n'),now);
 
-test('checks the finished thread while a different thread runs, independent of the queue', () => {
- const states = parse(row);
- assert.equal(canCheckHandoff(states,key(a),'dev'),true);
- assert.equal(canCheckHandoff(states,key(b),'dev'),false);
- assert.equal(canCheckHandoff(parse({...row, role:'plan'}, {...row, active:null}),key(b),'dev'),false);
- assert.equal(canCheckHandoff(parse({...row, active:null}),key(b),'dev'),true);
+const idle = role => ({...row, role, active:null, pending:[]});
+const otherRoles = ['po', 'pm', 'design'].map(idle);
+const complete = (...rows) => parse(...otherRoles, ...rows);
+
+test('a fresh candidate cannot rule out another role running the same thread', () => {
+ const plan = idle('plan');
+ for (const states of [complete(plan), complete(plan, {...row, updatedAt:now-30_000}),
+  complete(plan, {...row, active:{}}), complete(plan, row, row), complete(plan, row)]) {
+  assert.equal(canCheckHandoff(states,key(b)),false);
+ }
+ assert.equal(canCheckHandoff(complete(plan,idle('dev')),key(b)),true);
 });
 
-test('unknown does not mean idle; fresh signals restore eligibility per role', () => {
+test('checks the finished thread while a different thread runs, independent of the queue', () => {
+ const states = complete(idle('plan'), row);
+ assert.equal(canCheckHandoff(states,key(a)),true);
+ assert.equal(canCheckHandoff(states,key(b)),false);
+ assert.equal(canCheckHandoff(complete({...row, role:'plan'}, idle('dev')),key(b)),false);
+ assert.equal(canCheckHandoff(complete(idle('plan'), idle('dev')),key(b)),true);
+});
+
+test('unknown does not mean idle; a complete fresh snapshot restores eligibility', () => {
  for (const states of [parse(), parse(row,row), parse({...row, version:2}),
   parse({...row, active:undefined}), parse({...row, active:{}}), parse({...row, pending:null}),
   parse({...row, active:null, updatedAt:now-30_000}), parse({...row, updatedAt:now+1}),
   parseTurnStates('dev\t{', now), parseTurnStates(`dev\t${JSON.stringify({...row, role:'plan'})}`, now), parse({...row, role:'plan', active:null})]) {
-  assert.equal(canCheckHandoff(states,key(a),'dev'),false);
+  assert.equal(canCheckHandoff(states,key(a)),false);
  }
- assert.equal(canCheckHandoff(parse({...row, updatedAt:now-29_999}),key(a),'dev'),true);
+ assert.equal(canCheckHandoff(complete(idle('plan'), {...row, updatedAt:now-29_999}),key(a)),true);
 });

@@ -32,6 +32,7 @@ export function parseTurnStates(stdout, nowMs) {
  return states;
 }
 
-export function canCheckHandoff(states, key, role) {
- return states.has(role) && ![...states.values()].includes(key);
+export function canCheckHandoff(states, key) {
+ // An unknown role may be running this thread, even if the candidate's role is idle.
+ return ROLES.every(role => states.has(role) && states.get(role) !== key);
 }

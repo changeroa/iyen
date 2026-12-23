@@ -60,9 +60,9 @@ if(await tq.exited===0&&(candidates.size||heldKeys.size)){
  const sq=Bun.spawn(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=5','oracle-1',turnStateCommand],{stdout:'pipe'});
  const raw=await new Response(sq.stdout).text();
  const states=await sq.exited===0?parseTurnStates(raw,Date.now()):new Map();
- for(const [key,hit] of candidates)if(!canCheckHandoff(states,key,hit.role))candidates.delete(key);
+ for(const key of candidates.keys())if(!canCheckHandoff(states,key))candidates.delete(key);
  const recheck=async(key,pending)=>{
-  if(!canCheckHandoff(states,key,pending.role))return 'retry';
+  if(!canCheckHandoff(states,key))return 'retry';
   try{return await recheckHeldHandoff({key,pending,turns:turnsByKey.get(key)??[],
    readReplies:key=>heldReplies.get(key)??readReplies(key),nowMs:now*1000,users,owners});}
   catch(e){console.error('bot-overdue held thread lookup failed:',e.message);return 'retry';}
