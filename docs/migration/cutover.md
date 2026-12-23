@@ -49,7 +49,9 @@
    (cd ~/.dori/runtime/pi-lead && bun install --frozen-lockfile)
    ```
 
-4. `~/.dori/config.json`에 `leadMemory`(지금 리드가 쓰는 기억 저장소 경로)를 넣습니다. `leadTransport`는 아직 넣지 않습니다.
+4. `~/.dori/config.json`에 `leadMemory`를 넣습니다. `leadTransport`는 아직 넣지 않습니다.
+   - 값은 **지금 도는 리드 세션이 실제로 쓰는 기억 저장소**입니다. OmO는 작업 폴더마다 기억을 따로 두므로 이름이 비슷한 저장소가 많습니다. 리드의 작업 폴더는 `/Users/iyen`이고, 12-24에 확인한 저장소는 `~/.omo/memory/agents/iyen-1f479b5d/repo`입니다.
+   - 전환 직전에 다시 확인합니다. 리드 세션 파일(`~/.omo/agent/sessions/--Users-iyen--/`의 최신 파일)에 그 저장소 이름이 나오고, `git -C <저장소> log -1`이 방금 전이며, `notes/dori-lead.md`가 있어야 합니다. 하나라도 다르면 진행하지 않습니다.
 5. pi에서 MCP 서버(skillar, excalidraw, stylegallery)에 연결되는지 확인합니다. skillar는 로그인이 따로 필요합니다. 진짜 pi로는 아직 연결해 보지 않았습니다.
 6. Herdr 상태 표시를 쓰려면 `herdr integration install pi`를 실행합니다.
 7. 사본을 만듭니다: `config.json`, 수신함 폴더, 기억 저장소의 현재 커밋 번호.

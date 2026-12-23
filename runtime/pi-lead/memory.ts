@@ -12,8 +12,10 @@ export type Note = { path: string; description: string; text: string };
 export type Change = { path: string; text?: string; old?: string; reason: string };
 
 const run = promisify(execFile);
-const RECALLED = 3;
 const EXCERPT = 1_500;
+/** What one message may bring back, in passages and in characters. */
+const RECALLED = 8;
+const RECALLED_CHARS = 4_500;
 
 const field = (text: string, name: string): string | undefined =>
   /^---\n([\s\S]*?)\n---/.exec(text)?.[1].match(new RegExp(`^${name}:\\s*(.+)$`, "m"))?.[1];
@@ -81,19 +83,27 @@ function terms(text: string): Set<string> {
   return new Set(words.flatMap((w) => (/[가-힣]/.test(w) ? Array.from({ length: w.length - 1 }, (_, i) => w.slice(i, i + 2)) : [w])));
 }
 
+/** A long note is many entries, one per line: only the entries that matter are recalled, not the top of the file. */
+export function passages(note: Note): Note[] {
+  if (note.text.length <= EXCERPT) return [note];
+  return note.text.split("\n").filter((line) => line.trim()).map((line) => ({ ...note, text: line.slice(0, EXCERPT) }));
+}
+
 /** The notes that share the rarest terms with the message. One shared term is a coincidence, so at least two count. */
 export function recall(message: string, notes: Note[]): Note[] {
   const asked = terms(message);
   const held = notes.map((note) => ({ note, shared: [...terms(`${note.path} ${note.text}`)].filter((term) => asked.has(term)) }));
   const count = new Map<string, number>();
   for (const { shared } of held) for (const term of shared) count.set(term, (count.get(term) ?? 0) + 1);
+  let left = RECALLED_CHARS;
   const weight = (term: string) => Math.log((notes.length + 1) / (count.get(term) as number));
   return held
     .filter(({ shared }) => shared.length > 1)
     .map(({ note, shared }) => ({ note, score: shared.reduce((sum, term) => sum + weight(term), 0) }))
     .sort((a, b) => b.score - a.score)
     .slice(0, RECALLED)
-    .map(({ note }) => note);
+    .map(({ note }) => note)
+    .filter(({ text }) => (left -= text.length) >= 0);
 }
 
 /** An inbox prompt only names its item, so the words to look for are in the item file. */
@@ -108,11 +118,15 @@ export default function memory(pi: Pick<ExtensionAPI, "on" | "registerTool">): v
 
   pi.on("before_agent_start", (event) => {
     if (event.messageType !== "user") return;
-    const notes = readNotes(repo).filter(({ path }) => !path.startsWith("system/") && !shown.has(path));
+    const key = ({ path, text }: Note) => `${path}\n${text}`;
+    const notes = readNotes(repo)
+      .filter(({ path }) => !path.startsWith("system/"))
+      .flatMap(passages)
+      .filter((note) => !shown.has(key(note)));
     const found = recall(asked(event.prompt), notes);
     if (!found.length) return;
-    for (const { path } of found) shown.add(path);
-    const content = found.map(({ path, text }) => `# ${join(repo, path)}\n${text.slice(0, EXCERPT)}`).join("\n\n");
+    for (const note of found) shown.add(key(note));
+    const content = found.map(({ path, text }) => `# ${join(repo, path)}\n${text}`).join("\n\n");
     return { message: { customType: "recalled-memory", content: `Possibly related memory:\n\n${content}`, display: true } };
   });
 
