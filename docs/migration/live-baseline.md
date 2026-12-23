@@ -26,11 +26,11 @@
 | `runtime/decision-box.mjs` | 다름 | 다름 | 저장소는 채널을 역할 이름으로 쓴다 |
 | `runtime/dui-decisions-sync.mjs` | 다름 | 같음 | 저장소는 형식 검사 코드를 저장소 안에서 불러온다. 같은 자료의 결과는 같다 |
 | `runtime/dui-now-sync.mjs` | 다름 | 다름 | 저장소는 형식 검사 코드를 저장소 안에서 불러온다. 같은 자료의 결과는 아래 `dui-redact` 차이 말고는 같다 |
-| `runtime/dui-redact.mjs` | 다름 | 다름 | 저장소는 보드에 보일 글의 개인 값을 `@역할` 이름으로 바꾼다. 라이브는 바꾸지 않는다. 같은 자료로 돌리면 보드 100행 중 43행의 글이 다르다. **의도한 차이**: 소유자 결정(2026-12-17)에 따라 저장소처럼 가린다 |
+| `runtime/dui-redact.mjs` | 다름 | 다름 | 저장소는 보드에 보일 글의 개인 값을 `@역할` 이름으로 바꾼다. 라이브는 바꾸지 않는다. 같은 자료로 돌리면 보드 100행 중 43행의 글이 다르다. **의도한 차이**: [소유자 결정](https://iyen.slack.com/archives/C0CGG4QJL92/p1797487955711539)(2026-12-17)에 따라 저장소처럼 가린다 |
 | `runtime/inbox-prompts.mjs` | 다름 | 다름 | 저장소에만 원격 pi 일꾼 결과 안내가 있다 |
 | `runtime/linear-decisions.mjs` | 다름 | 다름 | 저장소는 설정을 직접 읽는다. 라이브는 맥미니의 다른 폴더를 불러온다. 결과는 같다 |
 | `runtime/stall-sweep.mjs` | 없음 | 없음 | **라이브에서 30분마다 도는 멈춤 감지. 저장소에 없다** |
-| `bin/chan-stall.mjs` | 다름 | 다름 | 확인 필요 |
+| `bin/chan-stall.mjs` | 다름 | 다름 | 채널 ID를 역할 이름으로 바꾼 차이뿐이다 |
 | `bin/eta-session-snapshot.sh` | 없음 | 없음 | 매일 세션 시간 기록을 모은다 |
 | `bin/handoff` | 다름 | 다름 | 저장소는 주소를 역할 이름으로 쓴다 |
 | `bin/hc-oracle` | 없음 | 없음 | 다른 기기의 터미널에 접속한다 |
@@ -42,7 +42,7 @@
 | `cron/jobs/fomodang-ig-reels/prompt.md` | 다름 | 다름 | 위와 같은 하루 세 번 안내가 라이브에만 있다 |
 | `cron/jobs/heartbeat-iyen/job.env` | 다름 | 다름 | 역할 이름 치환 차이 |
 | `cron/jobs/memory-dreaming-promotion/prompt.md` | 다름 | 다름 | 역할 이름 치환 차이 |
-| `cron/jobs/policy-review-daily/job.env` | 다름 | 다름 | 역할 이름 치환 차이 |
+| `cron/jobs/policy-review-daily/job.env` | 다름 | 다름 | 역할 이름이 다르다(라이브 `bot-po`, 저장소 `po`). 라이브 역할표에 `po`가 없어 **저장소 설정은 봇 ID를 찾지 못한다** |
 | `cron/jobs/skill-collection-review-iyen/job.env` | 다름 | 다름 | 역할 이름 치환 차이 |
 | `cron/lib/ig-post-reel.mjs` | 다름 | 다름 | **라이브는 하루 세 번(12·15·18시) 올리고, 저장소는 하루 한 건이다** |
 | `cron/lib/job-system.md` | 다름 | 다름 | 라이브에 명령 실행 방법 안내 한 줄이 더 있다 |
@@ -149,7 +149,7 @@ sha256 앞 12자리와 수정 시각(KST)입니다.
 | `runtime/ticket-thread.test.mjs` | `e37bdb5d5b2f` | 12-23 11:32 | 같음 | 같음 |
 | `runtime/voice-summary-poll.mjs` | `c39c5d0c6485` | 11-23 14:46 | 같음 | 같음 |
 | `bin/bot-overdue.mjs` | `789339b93b4b` | 12-23 12:28 | 같음 | 같음 |
-| `bin/chan-stall.mjs` | `e0235a85c18d` | 12-01 03:54 | 다름 | 다름 |
+| `bin/chan-stall.mjs` | `e0235a85c18d` | 12-01 03:54 | 채널 ID를 역할 이름으로 바꾼 차이뿐이다 | 다름 |
 | `bin/chan-stall.sh` | `2df8a38101a2` | 11-30 22:24 | 같음 | 같음 |
 | `bin/discord` | `ccd1a603f82e` | 10-14 17:17 | 같음 | 같음 |
 | `bin/eta-session-snapshot.sh` | `5f5b91202e2d` | 12-20 00:50 | 없음 | 없음 |
@@ -181,7 +181,7 @@ sha256 앞 12자리와 수정 시각(KST)입니다.
 | `cron/jobs/memory-dreaming-promotion/prompt.md` | `dbd53c03cec0` | 11-24 17:32 | 다름 | 다름 |
 | `cron/jobs/policy-review-daily/README.md` | `9d9b17527e2c` | 12-22 19:48 | 같음 | 같음 |
 | `cron/jobs/policy-review-daily/gate` | `d0fc68edf993` | 12-22 19:48 | 같음 | 같음 |
-| `cron/jobs/policy-review-daily/job.env` | `bda1eacd99ad` | 12-23 04:32 | 다름 | 다름 |
+| `cron/jobs/policy-review-daily/job.env` | `bda1eacd99ad` | 12-23 04:32 | 역할 이름이 다르다(라이브 `bot-po`, 저장소 `po`). 라이브 역할표에 `po`가 없어 **저장소 설정은 봇 ID를 찾지 못한다** | 다름 |
 | `cron/jobs/policy-review-daily/prompt.md` | `3e478425b4e7` | 12-22 19:48 | 같음 | 같음 |
 | `cron/jobs/skill-collection-review-iyen/job.env` | `99d53122e699` | 10-15 18:17 | 다름 | 다름 |
 | `cron/jobs/skill-collection-review-iyen/prompt.md` | `971c37cc3e65` | 10-15 18:19 | 같음 | 같음 |

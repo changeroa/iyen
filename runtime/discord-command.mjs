@@ -1,3 +1,4 @@
+import {assertLeadMay} from './lead-mode.mjs';
 import {activeContext} from './inbox.mjs';
 import {configPath,config,token,atomic,json,locked,run} from './discord-common.mjs';
 import {guestRoomTarget} from './discord-policy.mjs';
@@ -5,6 +6,7 @@ import {randomUUID} from 'node:crypto';
 const [command,...args]=process.argv.slice(2);
 const opt=k=>{const at=args.indexOf('--'+k);return at<0?undefined:args[at+1];};
 try{
+ assertLeadMay(command);
  const cfg=await config();
  if(command==='accept'||command==='finish'){
   const id=opt('event');if(!/^discord-\d+$/.test(id??''))throw new Error('invalid_event');

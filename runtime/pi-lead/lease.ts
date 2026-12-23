@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { assertLeadMay } from "../lead-mode.mjs";
 import { atomic, json, locked } from "../slack-common.mjs";
 
 export type Lease = { epoch: number; pid: number; sessionId: string; at: string };
@@ -21,6 +22,7 @@ export async function claimLease(
   self: { pid: number; sessionId: string },
   { alive = running, now = Date.now }: { alive?: (pid: number) => boolean; now?: () => number } = {},
 ): Promise<Lease> {
+  assertLeadMay("lease");
   return locked(leasePath(dir), async () => {
     const held = await readLease(dir);
     if (held && held.pid !== self.pid && alive(held.pid)) throw new Error(`lead_already_running:${held.pid}`);

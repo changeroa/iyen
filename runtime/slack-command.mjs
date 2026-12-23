@@ -1,3 +1,4 @@
+import {assertLeadMay} from './lead-mode.mjs';
 import {config,secret,api,atomic,json,locked,selectedConfigPath} from './slack-common.mjs';
 import {activeContext,slackSource} from './inbox.mjs';
 import {isOwner} from './slack-policy.mjs';
@@ -6,6 +7,7 @@ import {readdir} from 'node:fs/promises';
 const [command,...args]=process.argv.slice(2);
 const opt=k=>{const at=args.indexOf('--'+k);return at<0?undefined:args[at+1];};
 try{
+ assertLeadMay(command);
  const cfg=await config();
  function checkedContext(e){
   if((e.teamId&&e.teamId!==cfg.teamId)||(e.selfUserId&&e.selfUserId!==cfg.selfUserId))throw new Error('event_identity_mismatch');
