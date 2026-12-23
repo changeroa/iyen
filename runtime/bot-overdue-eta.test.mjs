@@ -175,6 +175,33 @@ test('the classifier agrees with the hand labels on real posts, except the justi
  assert.deepEqual(wrong, []);
 });
 
+test('a real review result after its start notice raises no NORESULT, the start alone raises one', () => {
+ const {posts} = JSON.parse(readFileSync(new URL('./fixtures/bot-overdue-posts.json', import.meta.url), 'utf8'))['real-regression'];
+ const [started, result] = posts.map(p => post(p.second / 60, p.text));
+ const noresult = (...messages) => Object.values(latestEtas(messages)).filter(e => isPastDue(e, T0 + 8 * 60, 120)).length;
+ assert.deepEqual(posts.map(p => isResult(p)), posts.map(p => p.result));
+ assert.equal(noresult(started), 1);
+ assert.equal(noresult(started, result), 0);
+});
+
+test('a stated review conclusion counts, the same words about CI or a condition do not', () => {
+ for (const [text, expected] of [
+  [`${PR}은 합의한 재리뷰 기준을 충족했습니다.`, {overdue: 0, noresult: false}],
+  [`${PR} 재리뷰를 통과했습니다.`, {overdue: 0, noresult: false}],
+  [`${PR} 막는 결함을 찾지 못해 병합을 권고합니다.`, {overdue: 0, noresult: false}],
+  [`${PR} 변경을 승인합니다.`, {overdue: 0, noresult: false}],
+  ['PR #107은 기준을 충족했습니다.', {overdue: 0, noresult: false}],
+  ['PR #107 CI 기준을 충족했습니다.', {overdue: 1, noresult: true}],
+  ['PR #107은 CI 필수 기준을 충족했습니다.', {overdue: 1, noresult: true}],
+  ['PR #107 테스트 통과 기준을 충족했습니다.', {overdue: 1, noresult: true}],
+  ['PR #107 CI가 통과하면 병합을 권고합니다.', {overdue: 1, noresult: true}],
+  ['PR #107 수정이 확인되면 승인합니다.', {overdue: 1, noresult: true}],
+  ['PR #107 CI 통과 후 병합을 권고합니다.', {overdue: 1, noresult: true}],
+  ['PR #107은 회장님이 승인합니다.', {overdue: 1, noresult: true}],
+  ['PR #107 기준을 충족했지만 최종 판정은 내일로 미룹니다.', {overdue: 1, noresult: true}],
+ ]) assert.deepEqual(alertsAfter(post(12, text)), expected, text);
+});
+
 test('a delivered artifact stops the alerts even when the post starts with progress', () => {
  for (const text of [
   `CI는 아직 실행 중입니다\n수정 PR을 제출했습니다: ${PR}`,
