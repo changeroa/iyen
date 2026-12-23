@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, watch } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,6 +11,8 @@ import failLoudly, { jobArgs } from "./agent.ts";
 
 const AGENT = fileURLToPath(new URL("./agent.ts", import.meta.url));
 
+/** Empty once the process is gone. On Linux it can stay a zombie (Z) when nothing collects it. */
+const stateOf = (pid: number): string => spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
 const MODEL = "anthropic-subscription/claude-opus-5-5";
 const CLAUDE = (overageStatus: string) =>
   `#!/bin/sh\nif [ "$1" = auth ]; then echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}'
@@ -88,5 +90,5 @@ test("a job stopped for taking too long takes its pi with it", async (t) => {
   job.kill("SIGALRM");
   assert.equal(await ended, 142);
   const pid = Number(await read("pid"));
-  await t.waitFor(() => assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }));
+  await t.waitFor(() => assert.match(stateOf(pid), /^(Z|$)/), { timeout: 10_000 });
 });

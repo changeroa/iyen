@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -6,6 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Cells } from "./cell.ts";
+
+/** Empty once the process is gone. On Linux it can stay a zombie (Z) when nothing collects it. */
+const stateOf = (pid: number): string => spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
 
 async function setup(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "pi-cell-"));
@@ -80,7 +84,7 @@ test("cells run under Node also when the program that starts them is not Node", 
 test("a process that ended between two cells is replaced, and the next cell says so once", async (t) => {
   const { run } = await setup(t);
   const pid = Number(await run("globalThis.kept = 1; setImmediate(() => { throw new Error('left behind'); }); process.pid"));
-  await t.waitFor(() => assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }));
+  await t.waitFor(() => assert.match(stateOf(pid), /^(Z|$)/), { timeout: 10_000 });
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(await run("typeof kept"), /ended after the last cell.*\nundefined$/);
   assert.equal(await run("1 + 1"), "2");
@@ -90,7 +94,7 @@ test("a stopped cell takes its shell commands with it", async (t) => {
   const { dir, run } = await setup(t);
   await assert.rejects(run("await sh('echo $$ > pid; sleep 60; echo late > late')", 1_500), /No result/);
   const pid = Number(await readFile(join(dir, "pid"), "utf8"));
-  await t.waitFor(() => assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }));
+  await t.waitFor(() => assert.match(stateOf(pid), /^(Z|$)/), { timeout: 10_000 });
 });
 
 test("a huge value is cut and says so", async (t) => {
