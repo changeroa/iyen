@@ -7,6 +7,7 @@
 // (fields: app_id, app_secret, access_token, ig_user_id, token_expires_at). Never printed.
 // Output: one JSON line on stdout. Exit 0 ok/skip, 1 failure.
 import { execFileSync } from 'node:child_process';
+import { kstDay } from '../../runtime/kst.mjs';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 
 const HOME = process.env.HOME;
@@ -22,7 +23,7 @@ const args = process.argv.slice(2);
 const cmd = args[0];
 const dry = args.includes('--dry-run');
 const dateArg = args.includes('--date') ? args[args.indexOf('--date') + 1] : null;
-const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
+const today = kstDay();
 
 const out = (o, code = 0) => { console.log(JSON.stringify(o)); process.exit(code); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

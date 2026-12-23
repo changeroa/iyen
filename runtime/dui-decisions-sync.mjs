@@ -7,6 +7,7 @@
 // Every real send first copies the last sent body (= what DUI stores) to SENT_DIR/backup-<time>.json, then records the new one as last-sent.json.
 import {readFile, writeFile, copyFile, mkdir} from 'node:fs/promises';
 import {decisionSnapshot} from './dui-contract/decisions.mjs';
+import {kstDay} from './kst.mjs';
 import {waits} from './linear-decisions.mjs';
 
 const arg = k => process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : null;
@@ -15,7 +16,6 @@ const QA_FIELDS = ['value', 'title', 'rec', 'statusCategory', 'url'];
 const TOKEN = '/Users/iyen/.dori/secrets/dui-ingest-service-token.json';
 const INGEST = 'https://dui.iyen.dev/api/ingest/decisions';
 const dryRun = process.argv.includes('--dry-run');
-const kstDate = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit'});
 
 const clip = v => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 2000) : null);
 
@@ -61,7 +61,7 @@ const owner = (await waits()).map(w => {
     value: w.key, title: clip(w.title), question: clip(q?.question) ?? clip('결정 대기 라벨은 있지만 질문 댓글이 없어요. 확인이 필요해요.'),
     rec: rec ? clip(`${rec.key}. ${rec.label}`) : null, reason: clip(q?.reason),
     options: q?.options.length ? q.options.map(o => clip(`${o.key}. ${o.label}`)) : null, deadline: null, impact: null,
-    registeredOn: q ? kstDate.format(new Date(q.createdAt)) : null,
+    registeredOn: q ? kstDay(new Date(q.createdAt)) : null,
     statusCategory: 'decision', statusEvidence: {basis: 'explicit', checkedAt: observedAt}, url: {state: 'open', url: q?.url ?? w.url},
   };
 });

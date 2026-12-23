@@ -2,17 +2,12 @@
 // usage: node slack-file.mjs upload --to C... [--thread TS] --file PATH [--title T] [--comment TEXT]
 //        node slack-file.mjs download --id F... --out PATH
 import {assertLeadMay} from './lead-mode.mjs';
-import {config,secret} from './slack-common.mjs';
+import {api,config,secret} from './slack-common.mjs';
 import {readFile,writeFile,stat} from 'node:fs/promises';
 import {basename} from 'node:path';
 
 const [command,...args]=process.argv.slice(2);
 const opt=k=>{const i=args.indexOf('--'+k);return i>=0?args[i+1]:undefined;};
-// These file methods take form-encoded arguments, not the JSON body the shared api() sends.
-async function api(token,method,params){
- const res=await fetch('https://slack.com/api/'+method,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(params)});
- const d=await res.json();if(!d.ok)throw new Error(method+':'+d.error);return d;
-}
 try{
  assertLeadMay(command);
  const cfg=await config();

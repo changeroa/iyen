@@ -20,7 +20,9 @@ async function slackApi(token,method,params={}){
  const url=new URL('https://slack.com/api/'+method);
  const read=['conversations.history','conversations.replies','conversations.info','conversations.list','users.info','users.list','users.lookupByEmail'].includes(method);
  if(read)url.search=new URLSearchParams(Object.entries(params).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)]));
- const headers={Authorization:'Bearer '+token,...(read?{}:{'Content-Type':'application/json; charset=utf-8'})};
+ // Slack's file methods take form fields, not JSON.
+ const form=method.startsWith('files.');
+ const headers={Authorization:'Bearer '+token,...(read||form?{}:{'Content-Type':'application/json; charset=utf-8'})};
  // Session cookies belong only to the explicitly selected workspace and xoxc auth.
  if(token.startsWith('xoxc-')){
   const cfg=await config();
@@ -30,7 +32,7 @@ async function slackApi(token,method,params={}){
    headers.Cookie='d='+cookie;
   }
  }
- const r=await fetch(url,{method:read?'GET':'POST',headers,...(read?{}:{body:JSON.stringify(params)}),redirect:'error',signal:AbortSignal.timeout(20000)});
+ const r=await fetch(url,{method:read?'GET':'POST',headers,...(read?{}:{body:form?new URLSearchParams(params):JSON.stringify(params)}),redirect:'error',signal:AbortSignal.timeout(20000)});
  let d;
  try{d=await r.json();}catch(cause){throw Object.assign(new Error(method+':invalid_response',{cause}),{httpStatus:r.status});}
  if(!r.ok||!d?.ok)throw Object.assign(new Error(method+':'+(d?.error??r.status)),{
@@ -38,12 +40,14 @@ async function slackApi(token,method,params={}){
  });
  return d;
 }
-export function run(argv,env={},timeout=30000){
+export function run(argv,env={},timeout=30000,input=null){
  return new Promise((resolve,reject)=>{
-  const p=spawn(argv[0],argv.slice(1),{env:{...process.env,...env},stdio:['ignore','pipe','pipe']});
+  const p=spawn(argv[0],argv.slice(1),{env:{...process.env,...env},stdio:[input===null?'ignore':'pipe','pipe','pipe']});
   let out='',err='';p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>err+=d);
   const timer=setTimeout(()=>{p.kill('SIGTERM');reject(new Error('command_timeout'));},timeout);
   p.on('error',e=>{clearTimeout(timer);reject(e);});
   p.on('close',code=>{clearTimeout(timer);resolve({code,out,err});});
+  // A command that exits without reading its input is judged by its exit code.
+  p.stdin?.on('error',()=>{}).end(input);
  });
 }
