@@ -136,8 +136,11 @@ async function main(args: string[]) {
     // worker needs no config of its own; any other agent must still be the configured command. The config may give that
     // command by a path that only the lead's machine has, so the worker is started by name from the target's login shell.
     const [configured = "", ...agentArgs] = config.agentCommand;
+    // The space is chosen below, on any machine; hooks.laneLaunched places only the lead machine's own lanes.
+    const { laneLaunched: _, ...hooks } = config.hooks;
     const worker = {
       ...config,
+      hooks,
       agentCommand: agent === "pi" ? ["pi", "{prompt}"] : [basename(configured), ...agentArgs],
     };
     if (agent !== worker.agentCommand[0])

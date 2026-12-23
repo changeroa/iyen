@@ -1,8 +1,9 @@
-import { mkdirSync, readdirSync, renameSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { HerdrRuntime } from "../../../../src/runtime/herdr/index.ts";
 import type { SessionRef } from "../../../../src/runtime/types.ts";
+import { LockBusyError, takeLock } from "./checkpoint-lock.ts";
 import type { BudgetLimits } from "./supervision-observe.ts";
 
 export const LANE_KEY = /^[a-z0-9][a-z0-9._-]{1,60}$/;
@@ -107,6 +108,27 @@ export const withStatus = (
   history: [...(lane.history ?? []), { at, status, note }],
 });
 
+const LOCK_WAIT_MS = 5_000;
+
+export class StaleLaneError extends Error {
+  constructor(key: string, status: LaneStatus) {
+    super(`lane ${key} changed since it was read (now ${status}); read it again and retry`);
+  }
+}
+
+export const ignoreStale = (error: unknown): void => {
+  if (!(error instanceof StaleLaneError)) throw error;
+};
+
+const follows = (stored: Lane, next: Lane): boolean => {
+  // A closed key may be launched again: that record starts its own history with a new openedAt.
+  if (statusOf(stored) === "closed") return next.openedAt !== stored.openedAt || statusOf(next) === "closed";
+  return (stored.history ?? []).every((entry, i) => {
+    const same = next.history?.[i];
+    return same?.at === entry.at && same.status === entry.status && same.note === entry.note;
+  });
+};
+
 export class Registry {
   readonly dir: string;
   constructor(stateDir: string) {
@@ -122,21 +144,60 @@ export class Registry {
     return (await f.exists()) ? upgradeLane((await f.json()) as Lane) : null;
   }
 
-  // temp file + rename so a concurrent reader never sees a half-written lane
   async update(key: string, patch: (lane: Lane) => Lane): Promise<void> {
-    const stored = await this.read(key);
-    if (stored) await this.write(patch(stored), true);
+    await this.exclusive(key, () => {
+      const stored = this.stored(key);
+      if (stored) this.replace(patch(stored));
+    });
   }
 
-  async write(lane: Lane, bind = false): Promise<void> {
-    if (!bind && lane.sessionRef?.runtime === "hc") {
-      const stored = await this.read(lane.key);
-      if (stored) lane = { ...lane, hcTerminal: stored.hcTerminal };
+  /**
+   * Refuses a record built from an old read: every status change appends to `history`, so the stored history must be
+   * the start of the new one. Without this a slow reader erases a claim or an objection made while it worked.
+   */
+  async write(lane: Lane): Promise<void> {
+    await this.exclusive(lane.key, () => {
+      const stored = this.stored(lane.key);
+      if (stored && !follows(stored, lane)) throw new StaleLaneError(lane.key, statusOf(stored));
+      this.replace(stored && lane.sessionRef?.runtime === "hc" ? { ...lane, hcTerminal: stored.hcTerminal } : lane);
+    });
+  }
+
+  private stored(key: string): Lane | null {
+    try {
+      return upgradeLane(JSON.parse(readFileSync(this.path(key), "utf8")) as Lane);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw e;
     }
-    mkdirSync(this.dir, { recursive: true });
+  }
+
+  // temp file + rename so a concurrent reader never sees a half-written lane
+  private replace(lane: Lane): void {
     const tmp = `${this.path(lane.key)}.${process.pid}.tmp`;
-    await Bun.write(tmp, JSON.stringify(lane, null, 1));
+    writeFileSync(tmp, JSON.stringify(lane, null, 1));
     renameSync(tmp, this.path(lane.key));
+  }
+
+  /** `change` is synchronous, so the lock is held for one read and one rename. */
+  private async exclusive(key: string, change: () => void): Promise<void> {
+    mkdirSync(this.dir, { recursive: true });
+    const deadline = Date.now() + LOCK_WAIT_MS;
+    for (;;) {
+      let release: () => void;
+      try {
+        release = takeLock(this.path(key), "lane record", key, Date.now());
+      } catch (error) {
+        if (!(error instanceof LockBusyError) || Date.now() >= deadline) throw error;
+        await Bun.sleep(10);
+        continue;
+      }
+      try {
+        return change();
+      } finally {
+        release();
+      }
+    }
   }
 
   // Reading never creates the lanes directory (dori boot is read-only); write() creates it.

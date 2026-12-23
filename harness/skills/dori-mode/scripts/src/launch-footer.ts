@@ -61,6 +61,7 @@ export const footer = (
     leadSend === "inbox"
       ? `- Persist each milestone, blocker, question, halt and completion with ${cli} report ${lane.key} --kind milestone|blocker|question|halted|done --text "what, with evidence links". This journals and queues it for the lead. Never send the printed line to a pane.`
       : `- Persist each milestone, blocker, question, halt and completion with ${cli} report ${lane.key} --kind milestone|blocker|question|halted|done --text "what, with evidence links". It appends reports.jsonl and prints the human [REPORT] line; ${leadSend ? `send that line to the lead as this argv array (the line as its last element), never a shell string: ${JSON.stringify([...leadSend, "[REPORT] ..."])}${leadSend[2] === "send-text" ? ` then ${JSON.stringify(["herdr", "pane", "send-keys", leadPane, "enter"])}` : ""}` : `send that line to pane ${leadPane || "(lead pane)"} as an argv array, never a shell string`}.`,
+    `- The same report also updates this lane on the DUI board (dui.iyen.dev "지금 하는 일") in the background; blocker shows as blocked, question as waiting on the owner. Nothing else to do, and a DUI failure never blocks the lane.`,
     ...(Object.keys(identities).length
       ? [
           "- Before committing, set the repository's identity below for that command only; never change the global Git identity. For a repository not listed, ask the lead for its identity before the first commit.",

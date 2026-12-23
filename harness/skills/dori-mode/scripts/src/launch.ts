@@ -8,7 +8,7 @@ import type { Runtimes } from "../../../../src/runtime/registry.ts";
 import { AGENT_SESSION_KINDS, type SessionRef } from "../../../../src/runtime/types.ts";
 import { LANE_KEY, type Lane, RESERVED_LANE_KEY, sessionFields } from "./registry.ts";
 import { iso, runtimesOf } from "./run.ts";
-import { Reports } from "./reports.ts";
+import { recordLaunch } from "./launch-record.ts";
 import { doneSyntaxErrors } from "./signals.ts";
 import type { BudgetLimits } from "./supervision-observe.ts";
 import { Lessons, renderLessons } from "./lessons.ts";
@@ -159,16 +159,7 @@ const startLane = async (
   const pane = ref.id;
   // Registered before the agent starts: dori report refuses an unknown key, so a fast lane's first report would be lost.
   const lane: Lane = { ...draft, ...sessionFields(ref), ...(ref.runtime === "hc" ? { hcTerminal: ref.id } : {}) };
-  await deps.registry.write(lane);
-  // The launch is an activity record, not a report: it starts the journal (so the screen is watched for a stall) but is
-  // never posted to the thread as if the agent had reported.
-  new Reports(deps.config.stateDir).append({
-    type: "activity",
-    key: lane.key,
-    at: iso(deps.clock),
-    state: "running",
-    text: `lane launched in ${pane}`,
-  });
+  const shown = await recordLaunch(deps, lane, pane);
   const prompt = `${deps.config.launchKeywords}. Read and execute the lane brief at ${input.agentBrief ?? input.brief} in full. You are the ${input.key} lane; report as the brief's footer says.`;
   try {
     const command = fill(deps.config.agentCommand, { model, prompt }).map(quoteForPane).join(" ");
@@ -177,7 +168,8 @@ const startLane = async (
     return { lane, startup: `STARTUP_ERROR ${input.key} ${pane}: start failed: ${lastLines(String(e))}` };
   }
   const startup = await startupCheck(deps, rts, ref, input.key, cwd);
-  return { lane, startup: (await closedMeanwhile(deps, rts, ref, input.key)) ? `STARTUP_DONE ${input.key}` : startup };
+  const outcome = (await closedMeanwhile(deps, rts, ref, input.key)) ? `STARTUP_DONE ${input.key}` : startup;
+  return { lane, startup: outcome + shown };
 };
 
 const startupCheck = async (

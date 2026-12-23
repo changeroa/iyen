@@ -5,6 +5,7 @@ import {enqueue} from './inbox.mjs';
 // node stall-sweep.mjs [--dry-run]
 import {selectedConfigPath,config,secret,api,atomic,json} from './slack-common.mjs';
 import {isWaiting,readGql,WAIT_LABEL_ID} from './linear-decisions.mjs';
+import {holdDeadline,threadOf} from './ticket-thread.mjs';
 
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -12,26 +13,6 @@ const execFileP=promisify(execFile);
 
 export const QUIET_MIN=30,DEDUPE_MIN=60;
 const ACTIVE_STATES=new Set(['To Do','In Progress','In Review']);
-
-function holdDeadline(description){
- const key='stall-hold-until:';
- const fields=(description??'').split(/\r?\n/).map(line=>line.trim()).filter(line=>line.startsWith(key));
- if(fields.length!==1)return null;
- const value=fields[0].slice(key.length).trim();
- const match=/^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value);
- if(!match)return null;
- // Date.parse can roll impossible calendar dates into the following month.
- const calendarDay=new Date(`${match[1]}T00:00:00Z`);
- if(!Number.isFinite(calendarDay.getTime())||calendarDay.toISOString().slice(0,10)!==match[1])return null;
- const deadline=Date.parse(value);
- return Number.isFinite(deadline)?deadline:null;
-}
-
-export function threadOf(issue){
- const urls=[...(issue.attachments?.nodes??[]).map(a=>a.url),issue.description??''];
- for(const u of urls){const m=/slack\.com\/archives\/([A-Z0-9]+)\/p(\d{10})(\d{6})/.exec(u??'');if(m)return {channel:m[1],ts:m[2]+'.'+m[3],url:`https://iyen.slack.com/archives/${m[1]}/p${m[2]}${m[3]}`};}
- return null;
-}
 
 // An ETA ("예상 N분") still runs while its message time plus N minutes is in the future.
 export function etaRunning(messages,now){
@@ -58,14 +39,14 @@ export function classify({issue,messages,now,botIds,owners,lead}){
  const handedOff=mentions.some(id=>owners.has(id))||/할 일\s*:\s*없음/.test(last.text??'');
  if(fromBot&&!handedOff)return 'bot ended its turn without a next owner';
  const quiet=Math.floor((now-Number(last.ts)*1000)/60000);
- if(quiet>=QUIET_MIN&&ACTIVE_STATES.has(issue.state?.name)&&issue.assignee&&!etaRunning(messages,now)&&!heldByBot(messages,botIds,lead))
+ if(quiet>=QUIET_MIN&&ACTIVE_STATES.has(issue.state?.name)&&!etaRunning(messages,now)&&!heldByBot(messages,botIds,lead))
   return `no message for ${quiet} min while ${issue.state.name}`;
  return null;
 }
 
 // A role bridge that could not start a turn logs {to:'iyen',kind:'turn_failed',key:'CH/TS',mention,reason} to
 // oracle-1 ~/roles/metrics/alerts.jsonl (IYEN-103). It counts while no bot has replied in the thread since that mention.
-function turnFailure(records,thread,messages,botIds){
+export function turnFailure(records,thread,messages,botIds){
  const key=thread.channel+'/'+thread.ts;
  const hit=records.filter(r=>r.to==='iyen'&&r.kind==='turn_failed'&&r.key===key&&messages.some(m=>m.ts===r.mention))
   .filter(r=>!messages.some(m=>Number(m.ts)>Number(r.mention)&&(botIds.has(m.user)||(m.bot_id&&!m.user))));
@@ -91,7 +72,7 @@ async function linearIssues(){
 }
 
 export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues,loadFailures=turnFailedRecords}={}){
- const cfg=await config();const token=await secret(cfg,'CHANNELS_SLACK_USER_TOKEN_464A71ABD30087B4');
+ const cfg=await config();const token=await secret(cfg,cfg.userSecret);
  const botIds=new Set(cfg.trustedBotUserIds??[]);const owners=new Set([...botIds,cfg.selfUserId,...(cfg.ownerUserIds??[])]);
  const statePath=cfg.stateDir+'/stall-sweep.json';const seen=await json(statePath,{});
  const flags=[];

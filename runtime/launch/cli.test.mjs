@@ -247,7 +247,9 @@ test('iyen launch starts an admitted omo by name when the config gives the lead\
     jomarchy: { minMemoryBytes: 1, minDiskBytes: 2 ** 30, maxLoad1: 4, maxSessions: 4, memoryMetric: 'linux-available',
       diskChart: 'disk_space./' } } }));
   const config = join(c.dir, 'config.json');
-  writeFileSync(config, JSON.stringify({ agentCommand: ['/Users/someone/.local/bin/omo', '--model', '{model}', '{prompt}'] }));
+  const placed = join(c.dir, 'placed-by-hook');
+  writeFileSync(config, JSON.stringify({ agentCommand: ['/Users/someone/.local/bin/omo', '--model', '{model}', '{prompt}'],
+    hooks: { laneLaunched: ['touch', placed] } }));
   const brief = join(c.dir, 'omo-a.md');
   writeFileSync(brief, 'brief of omo-a\n');
   const launch = agent => spawnSync(cli, ['launch', `${agent}-a`, '--task', 'coding', '--machine', 'jomarchy', '--agent', agent,
@@ -264,4 +266,6 @@ test('iyen launch starts an admitted omo by name when the config gives the lead\
   const send = c.calls().find(([command]) => command === 'send');
   assert.match(send.at(-1), /^exec omo '?--model'? /);
   assert.ok(!send.at(-1).includes('/Users/someone'));
+  // The launch already chose the iyen space; the lead's hook places only lanes of its own machine.
+  assert.ok(!existsSync(placed));
 });
