@@ -107,6 +107,17 @@ const alertsAfter = message => ({
  noresult: isPastDue(eta(start, delay, message), T0 + 31 * 60, 120),
 });
 
+test('a timely review conclusion with evidence is a result, unlike CI-only or deferred status', () => {
+ const {reviewRegression: {start, result, polls}} = JSON.parse(readFileSync(new URL('./fixtures/bot-overdue-posts.json', import.meta.url), 'utf8'));
+ assert.equal(isResult(start), false);
+ assert.equal(isResult(result), true);
+ for (const [messages, expected] of [
+  [[start, result], [false, false, false]],
+  [[start], [false, true, true]],
+  [[start, {...result, text: `${PR} 재리뷰 기준은 확인 중입니다. CI만 통과했고 최종 판정은 내일로 미룹니다.`}], [false, true, true]],
+ ]) assert.deepEqual(polls.map(now => isPastDue(latestEtas(messages).UPLAN, now, 120)), expected);
+});
+
 test('a reference link with a future plan does not stop the alerts', () => {
  for (const text of [
   `기존 테크 스펙: ${SPEC}\n이제 구현하겠습니다`,
