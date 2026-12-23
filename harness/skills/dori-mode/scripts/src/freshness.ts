@@ -5,7 +5,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { checkPausedLane } from "./pause.ts";
 import { runtimesOf } from "./run.ts";
 import { closedMeanwhile, readScreen, sendVerified } from "./sessions.ts";
-import { type Lane, sessionOf, statusOf } from "./registry.ts";
+import { type Lane, sessionOf, statusOf, ignoreStale } from "./registry.ts";
 import { type Progress, ReportError, reportLine, Reports } from "./reports.ts";
 import { Supervision, type SupervisionResult } from "./supervision.ts";
 
@@ -104,7 +104,7 @@ export const freshnessTick = async (deps: FlowDeps, home: string): Promise<Sweep
     const lane = await deps.registry.read(listed.key);
     if (lane === null || statusOf(lane) === "closed") continue;
     try {
-      await sweepLane(lane);
+      await sweepLane(lane).catch(ignoreStale);
     } finally {
       const swept = sessionOf(lane);
       if (swept) await closedMeanwhile(deps, runtimesOf(deps), swept, lane.key);
