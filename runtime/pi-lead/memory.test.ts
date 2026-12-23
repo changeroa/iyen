@@ -116,3 +116,12 @@ test("from a long log the entry that matters is recalled, however far down it is
   assert.match(found[0].text, /^- day 250/);
   assert.ok(found.reduce((sum, { text }) => sum + text.length, 0) <= 4_500);
 });
+
+test("an entry is recalled once however often it is logged, and also from the far end of a long line", async (t) => {
+  const { repo } = await setup(t);
+  const repeated = "- hook latency test failed again";
+  await writeFile(join(repo, "notes/log.md"), note("work log", [repeated, repeated, `- ${"filler ".repeat(400)}checkout payment outage`].join("\n")));
+  const found = (message: string) => recall(message, readNotes(repo).flatMap(passages)).map(({ text }) => text);
+  assert.deepEqual(found("hook latency failed"), [repeated]);
+  assert.match(found("payment outage at checkout")[0], /checkout payment outage$/);
+});

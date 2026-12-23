@@ -86,7 +86,10 @@ function terms(text: string): Set<string> {
 /** A long note is many entries, one per line: only the entries that matter are recalled, not the top of the file. */
 export function passages(note: Note): Note[] {
   if (note.text.length <= EXCERPT) return [note];
-  return note.text.split("\n").filter((line) => line.trim()).map((line) => ({ ...note, text: line.slice(0, EXCERPT) }));
+  const lines = new Set(note.text.split("\n").filter((line) => line.trim()));
+  return [...lines].flatMap((line) =>
+    Array.from({ length: Math.ceil(line.length / EXCERPT) }, (_, i) => ({ ...note, text: line.slice(i * EXCERPT, (i + 1) * EXCERPT) })),
+  );
 }
 
 /** The notes that share the rarest terms with the message. One shared term is a coincidence, so at least two count. */
