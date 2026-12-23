@@ -1,0 +1,71 @@
+#!/usr/bin/env bun
+// Give a Mac mini lane's hc terminal a tab in the owner's Herdr app (on the Air), in the space for its kind of work.
+// dori's hooks.laneLaunched runs it as: show-lanes <terminal> <thread>. The space is picked from the lane's Slack
+// channel, created on first use, and the owner's shown space is put back afterwards. A terminal already in the right
+// space is left alone; one in another space is moved. Prints "SHOWN <terminal> <space>".
+import { $ } from "bun";
+import { mkdirSync, rmSync, statSync } from "node:fs";
+import { idOf } from "../runtime/aspects/personal.mjs";
+
+const AIR = idOf("owner-air", "tailnet");
+const SPACES = Object.fromEntries(
+  Object.entries({
+    "fomodang-channel": "포모당",
+    "skillar-channel": "skillar",
+    "agent-team-channel": "에이전트팀",
+    "iyen-channel": "iyen 앱",
+    "dui-channel": "DUI",
+  }).map(([role, space]) => [idOf(role, "slack"), space]),
+);
+const OTHER = "회장님 요청";
+
+const [terminalArg, thread = ""] = process.argv.slice(2);
+if (!terminalArg) {
+  console.error("usage: show-lanes <terminal> [slack:<channel>/<ts>]");
+  process.exit(2);
+}
+if (!AIR) throw new Error("people.json has no owner-air tailnet address");
+const terminal = `macmini/${terminalArg}`;
+const channel = /^slack:([A-Z0-9]+)\//.exec(thread)?.[1] ?? "";
+const want = SPACES[channel] ?? OTHER;
+
+type Ls = { spaces: { id: string; name: string; machine: string | null; active?: boolean; tabs: { terminals: { terminal: string }[] }[] }[] };
+const app = async (...args: string[]): Promise<string> =>
+  await $`ssh -o BatchMode=yes -o ConnectTimeout=10 ${AIR} ${["$HOME/.local/bin/herdr-app", ...args.map((a) => `'${a.replaceAll("'", "'\\''")}'`)].join(" ")}`.text();
+const ls = async (): Promise<Ls> => JSON.parse(await app("ls"));
+
+// Launches can run at once; without a lock one run reads another's temporary space switch as the owner's view
+// and "restores" the wrong space. mkdir is atomic; a lock older than 2 minutes is a crashed run's.
+const LOCK = "/tmp/show-lanes.lock";
+for (let i = 0; ; i++) {
+  try {
+    mkdirSync(LOCK);
+    break;
+  } catch {
+    const st = statSync(LOCK, { throwIfNoEntry: false });
+    if (st && Date.now() - st.mtimeMs > 120_000) rmSync(LOCK, { recursive: true, force: true });
+    if (i > 120) throw new Error("show-lanes lock busy");
+    await Bun.sleep(500);
+  }
+}
+process.on("exit", () => rmSync(LOCK, { recursive: true, force: true }));
+
+const before = await ls();
+const shown = before.spaces.find((s) => s.active)?.id;
+const home = before.spaces.find((s) => s.tabs.some((t) => t.terminals.some((x) => x.terminal === terminal)));
+if (home?.name === want) process.exit(0);
+if (home) await app("do", "terminal.park", "--terminal", terminal);
+
+let space = before.spaces.find((s) => s.machine === "macmini" && s.name === want)?.id;
+let placeholder: string | undefined;
+if (!space) {
+  // A new space always starts with a shell tab; it is closed once the lane's tab is in.
+  const made = JSON.parse(await app("do", "space.new", "--name", want, "--machine", "macmini", "--focus", "false"));
+  space = made.space as string;
+  placeholder = made.tab as string;
+}
+await app("do", "space.select", "--id", space);
+await app("do", "terminal.keep", "--terminal", terminal);
+if (placeholder) await app("do", "tab.close", "--id", placeholder, "--confirmed", "true");
+if (shown && shown !== space) await app("do", "space.select", "--id", shown);
+console.log(`SHOWN ${terminal} ${want}`);

@@ -11,6 +11,8 @@ export type Hooks = {
   readonly threadReply?: ArgvTemplate;
   readonly threadDone?: ArgvTemplate;
   readonly transcribe?: ArgvTemplate;
+  /** Runs once a lane's session exists, with {key}, {terminal} and {thread}; bin/show-lanes gives it a tab in the app. */
+  readonly laneLaunched?: ArgvTemplate;
 };
 
 export type GuardThresholds = {

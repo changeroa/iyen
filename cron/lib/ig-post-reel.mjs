@@ -8,6 +8,7 @@
 // Output: one JSON line on stdout. Exit 0 ok/skip, 1 failure.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { pickReel } from './reel-queue.mjs';
 
 const HOME = process.env.HOME;
 const QUEUE = `${HOME}/.dori/state/fomodang-ig-queue.json`;
@@ -102,9 +103,10 @@ async function post() {
   const date = dateArg ?? today;
   if (!dry && date !== today) out({ ok: false, error: `refusing to publish item for ${date} on ${today}` }, 1);
   const q = loadQueue();
-  const item = q.items.find((i) => i.date === date);
-  if (!item || (!dry && item.status !== 'pending')) out({ ok: true, skip: true, reason: item ? `status=${item.status}` : 'no item today' });
-  const next = q.items.find((i) => i.date > date && i.status === 'pending');
+  const slotLimit = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false })
+    .format(new Date(Date.now() + 15 * 60000));
+  const { item, next } = pickReel(q.items, { date, slotLimit, anySlot: Boolean(dateArg), anyStatus: dry });
+  if (!item) out({ ok: true, skip: true, reason: `no pending item due by ${slotLimit} on ${date}` });
   const key = `${date}-${item.youtubeId}-${Date.now()}.mp4`;
   const fail = (e) => {
     if (!dry) { item.status = 'failed'; item.reason = String(e.message ?? e); saveQueue(q); }
@@ -133,7 +135,7 @@ async function post() {
     const pub = await fetch(m.permalink, { redirect: 'follow' }).then((r) => r.status).catch(() => 0);
     item.status = 'posted'; item.permalink = m.permalink; item.mediaId = p.id; item.postedAt = new Date().toISOString(); item.reason = null;
     saveQueue(q);
-    out({ ok: true, date, title: item.title, permalink: m.permalink, mediaId: p.id, listedOnProfile: listed, permalinkHttp: pub, next: next ? { date: next.date, title: next.title } : null, token: tok });
+    out({ ok: true, date, title: item.title, permalink: m.permalink, mediaId: p.id, listedOnProfile: listed, permalinkHttp: pub, next: next ? { date: next.date, time: next.time, title: next.title } : null, token: tok });
   } catch (e) { await r2del(key); fail(e); }
 }
 
