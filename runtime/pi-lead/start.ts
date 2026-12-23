@@ -1,0 +1,74 @@
+// Starts the pi lead in this terminal:  node runtime/pi-lead/start.ts
+import { execFile, spawn } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { inboxDir, root, settings } from "../inbox.mjs";
+import { atomic } from "../slack-common.mjs";
+import { leadSection } from "./prompt.ts";
+import type { Halt } from "./subscription.ts";
+
+const PROVIDER = "claude-sdk";
+const MODEL = "claude-opus-5-6";
+const BILLED = /^(ANTHROPIC_|CLAUDE_CODE_USE_|AWS_BEARER_TOKEN_BEDROCK$)/;
+
+type AuthStatus = { loggedIn?: boolean; authMethod?: string; subscriptionType?: string | null };
+
+/** Any of these variables would move the calls off the subscription, so the lead never sees them. */
+export const subscriptionEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(env).filter(([name]) => !BILLED.test(name)));
+
+export function subscriptionProblem(status: AuthStatus): string | null {
+  if (!status.loggedIn) return "Claude is not logged in";
+  if (status.authMethod !== "claude.ai" || !status.subscriptionType)
+    return `Claude is logged in without a subscription (${status.authMethod})`;
+  return null;
+}
+
+export function leadArgs(base: string): string[] {
+  const extension = (name: string) => ["-e", fileURLToPath(new URL(name, import.meta.url))];
+  return [
+    ...["--agent-dir", join(base, "agent"), "--session-dir", join(base, "sessions"), "--continue"],
+    ...["--no-extensions", "-e", join(base, "node_modules/pi-claude-subscription/src/index.ts")],
+    ...["./extension.ts", "./guardrail.ts", "./prompt.ts"].flatMap(extension),
+    ...["--provider", PROVIDER, "--model", MODEL],
+  ];
+}
+
+function authStatus(env: NodeJS.ProcessEnv): Promise<AuthStatus> {
+  return new Promise((resolve, reject) =>
+    execFile("claude", ["auth", "status", "--json"], { env, timeout: 30_000 }, (error, stdout) => {
+      try {
+        resolve(JSON.parse(stdout));
+      } catch {
+        reject(error ?? new Error("claude auth status returned no JSON"));
+      }
+    }),
+  );
+}
+
+async function start(): Promise<number> {
+  if (settings().leadTransport !== "pi") throw new Error("leadTransport is not pi: the pi lead is not enabled");
+  const env = subscriptionEnv(process.env);
+  const problem = await authStatus(env).then(subscriptionProblem, (error: Error) => error.message);
+  if (problem) {
+    const halt: Halt = { at: new Date().toISOString(), provider: PROVIDER, model: MODEL, reason: problem };
+    await atomic(join(inboxDir(), "lead-halt.json"), halt);
+    throw new Error(problem);
+  }
+  leadSection();
+  const base = join(root, "pi-lead");
+  await mkdir(join(base, "agent"), { recursive: true, mode: 0o700 });
+  await atomic(join(base, "agent/settings.json"), { retry: { enabled: false } });
+  const pi = spawn("pi", leadArgs(base), { cwd: root, env, stdio: "inherit" });
+  return new Promise((resolve, reject) => pi.once("error", reject).once("exit", (code) => resolve(code ?? 1)));
+}
+
+if (import.meta.main)
+  start().then(
+    (code) => (process.exitCode = code),
+    (error: Error) => {
+      console.error(`pi lead not started: ${error.message}`);
+      process.exitCode = 1;
+    },
+  );

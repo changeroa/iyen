@@ -98,6 +98,22 @@ test("an owner message steers a busy lead and counts as delivered only once the 
   assert.equal(h.count("1"), 1);
 });
 
+test("an owner message joins work for someone else, but waits behind another owner message", async (t) => {
+  const h = await setup(t);
+  await h.lead.start();
+  h.add("1", false);
+  await h.at(0);
+  await command("accept", "slack-1", h.dir);
+  h.lead.work();
+  await h.at(1);
+  h.add("2");
+  await h.at(2);
+  assert.equal(h.status("2"), "dispatching");
+  h.add("3");
+  await h.at(3);
+  assert.equal(h.status("3"), "pending");
+});
+
 test("other people's messages wait until the lead is idle", async (t) => {
   const h = await setup(t);
   await h.lead.start();

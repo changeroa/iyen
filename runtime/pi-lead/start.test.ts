@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const START = fileURLToPath(new URL("./start.ts", import.meta.url));
+const SUBSCRIBED = { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" };
+
+async function setup(t: TestContext, status: object, leadTransport = "pi") {
+  const home = await mkdtemp(join(tmpdir(), "pi-start-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const put = async (path: string, text: string) => {
+    await mkdir(dirname(join(home, path)), { recursive: true });
+    await writeFile(join(home, path), text);
+  };
+  const program = async (name: string, body: string) => {
+    await put(`bin/${name}`, `#!/bin/sh\n${body}\n`);
+    await chmod(join(home, "bin", name), 0o755);
+  };
+  await put(".dori/config.json", JSON.stringify({ leadTransport }));
+  for (const name of ["IDENTITY", "SOUL", "USER"]) await put(`.dori/memory/core/${name}.md`, name);
+  await program("claude", `echo '${JSON.stringify(status)}'`);
+  await program("pi", 'env > "$HOME/pi.env"; echo "$@" > "$HOME/pi.args"; exit 7');
+  const env = {
+    HOME: home,
+    PATH: `${join(home, "bin")}:/usr/bin:/bin`,
+    ANTHROPIC_API_KEY: "billed",
+    CLAUDE_CODE_USE_BEDROCK: "1",
+  };
+  return {
+    read: (path: string) => readFile(join(home, path), "utf8"),
+    run: () =>
+      new Promise<{ code: unknown; stderr: string }>((resolve) =>
+        execFile(process.execPath, [START], { env }, (error, _out, stderr) => resolve({ code: error?.code ?? 0, stderr })),
+      ),
+  };
+}
+
+test("a subscribed lead starts without any billed credential and passes on pi's exit code", async (t) => {
+  const h = await setup(t, SUBSCRIBED);
+  const { code, stderr } = await h.run();
+  assert.equal(code, 7, stderr);
+  assert.doesNotMatch(await h.read("pi.env"), /ANTHROPIC_|CLAUDE_CODE_USE_/);
+  assert.match(await h.read("pi.args"), /--provider claude-sdk --model claude-opus-5-6/);
+  assert.deepEqual(JSON.parse(await h.read(".dori/pi-lead/agent/settings.json")), { retry: { enabled: false } });
+});
+
+for (const [name, status, reason] of [
+  ["a missing login", { loggedIn: false }, /not logged in/],
+  ["an API key login", { loggedIn: true, authMethod: "api_key", subscriptionType: null }, /without a subscription/],
+] as const)
+  test(`${name} stops the start and records why`, async (t) => {
+    const h = await setup(t, status);
+    assert.equal((await h.run()).code, 1);
+    await assert.rejects(h.read("pi.args"), { code: "ENOENT" });
+    assert.match(JSON.parse(await h.read(".dori/state/unified-inbox/lead-halt.json")).reason, reason);
+  });
+
+test("the lead does not start until the configuration turns it on", async (t) => {
+  const h = await setup(t, SUBSCRIBED, "pane");
+  const { code, stderr } = await h.run();
+  assert.equal(code, 1);
+  assert.match(stderr, /not enabled/);
+  await assert.rejects(h.read("pi.args"), { code: "ENOENT" });
+});
