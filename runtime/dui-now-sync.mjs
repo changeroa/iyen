@@ -178,10 +178,10 @@ if (items.length > MAX_ITEMS) {
   items.splice(0, items.length, ...items.filter(i => keep.has(i)));
 }
 
-const terms = await loadTerms();
+const terms = await loadTerms(dui.paths.redactTerms);
 const body = nowSnapshot.parse({observedAt: new Date().toISOString(), items: items.map(item => redactDeep(item, terms))});
 const summary = {lanes: items.filter(i => i.kind === 'lane').length, tickets: items.filter(i => i.kind === 'ticket').length,
-  openDecisions: items.flatMap(i => i.explain.decisions).filter(d => d.status === 'open').length, privateShown, bytes: JSON.stringify(body).length};
+  openDecisions: items.flatMap(i => i.explain.decisions).filter(d => d.status === 'open').length, privateShown, redactTerms: terms.length, bytes: JSON.stringify(body).length};
 if (dryRun && process.argv.includes('--dump')) await (await import('node:fs/promises')).writeFile(process.argv[process.argv.indexOf('--dump') + 1], JSON.stringify(body), {mode: 0o600});
 if (dryRun) { console.log(JSON.stringify({mode: 'dry-run', ...summary})); process.exit(0); }
 const tok = JSON.parse(await readFile(TOKEN, 'utf8'));

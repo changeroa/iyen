@@ -1,0 +1,52 @@
+# 라이브 반영 절차 (IYEN-168)
+
+저장소의 코드를 맥미니의 `~/.dori`로 옮길 때의 순서입니다. 리드가 회장님 확인을 받은 뒤 실행합니다.
+
+## 예약 서비스가 가리키는 파일
+
+launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖입니다. 반영은 아래 파일의 내용만 바꾸므로 시각과 등록은 그대로 남고, 다음 실행부터 새 코드가 돕니다.
+
+| 서비스 | 시각 | 실행하는 파일 | 그 파일이 부르는 것 |
+|---|---|---|---|
+| `com.iyen.dori.stall-sweep` | 1800초마다 | `/opt/homebrew/opt/node@24/bin/node ~/.dori/runtime/stall-sweep.mjs` | `runtime/ticket-thread.mjs`, `linear-decisions.mjs`, `inbox.mjs` |
+| `com.iyen.dori.cron.fomodang-ig-reels` | 11:55, 14:55, 17:55 | `/bin/bash ~/.dori/cron/bin/run-job fomodang-ig-reels` | `cron/jobs/fomodang-ig-reels/prompt.md`, `cron/lib/ig-post-reel.mjs`, `cron/lib/reel-queue.mjs` |
+
+지켜야 할 것:
+
+- 두 파일의 **경로를 바꾸거나 지우지 않습니다.** `~/.dori/runtime`이나 `~/.dori/cron`을 통째로 교체할 때 `stall-sweep.mjs`가 빠지면 서비스는 등록된 채 30분마다 실패합니다. `main`에는 이 파일이 없었고 #113이 다시 넣었습니다.
+- 릴스 코드는 `ig-post-reel.mjs`와 `reel-queue.mjs`를 함께 옮깁니다. 하나만 옮기면 실행이 실패합니다.
+- plist는 고치지 않습니다. `launchctl bootout`이나 `bootstrap`도 필요 없습니다.
+
+## 반영 전
+
+1. 되돌릴 사본을 만듭니다: `~/.dori/{runtime,cron,bin,guardrail}`을 `~/.dori/backups/<날짜>`로 복사합니다.
+2. 두 서비스의 등록 상태를 저장합니다. 반영 뒤 비교에 씁니다.
+
+   ```sh
+   for l in com.iyen.dori.stall-sweep com.iyen.dori.cron.fomodang-ig-reels; do
+     launchctl print "gui/$(id -u)/$l" | grep -E 'path =|program =|run interval|"Hour"|"Minute"'
+   done > /tmp/schedule-before.txt
+   shasum ~/Library/LaunchAgents/com.iyen.dori.{stall-sweep,cron.fomodang-ig-reels}.plist >> /tmp/schedule-before.txt
+   ```
+
+3. `~/.dori/private/identity/people.json`에 `po`(slack)와 `owner-air`(tailnet)가 있는지 확인합니다. 없으면 규칙 검토 글의 `@po`가 풀리지 않고, 새 작업 창 배치는 오류로 끝납니다.
+4. 보드에서 가릴 이름과 내부 표현을 `~/.dori/state/dui-now/redact-terms.json`에 넣습니다. 형식은 `["이름", "표현"]`입니다. 역할표의 ID, 이메일, 전화번호, 토큰은 자동으로 가리지만 **사람 이름과 내부 표현은 이 목록에 있는 것만 가립니다.** 파일이 없으면 하나도 가리지 않습니다.
+5. 보드를 보내지 않고 만들어 확인합니다. `redactTerms`가 0이면 멈춥니다.
+
+   ```sh
+   bun runtime/dui-now-sync.mjs --dry-run --dump /tmp/board.json   # 요약의 redactTerms 확인
+   ```
+
+   `/tmp/board.json`에서 목록의 이름과 표현을 찾아 0건인지 보고, 파일을 지웁니다.
+
+## 반영 뒤
+
+1. 위 2번 명령을 다시 돌려 `/tmp/schedule-before.txt`와 같은지 봅니다. 다르면 되돌립니다.
+2. 옮긴 파일의 해시가 병합 커밋과 같은지 봅니다.
+3. `node ~/.dori/runtime/stall-sweep.mjs --dry-run`이 오류 없이 끝나는지 봅니다. 아무것도 보내지 않습니다.
+4. 다음 30분 실행 뒤 `launchctl print`의 `last exit code`가 0이고 `runs`가 늘었는지 봅니다.
+5. 다음 릴스 시각 뒤 `~/.dori/cron/logs/fomodang-ig-reels/run.log`에서 게시 한 건 또는 건너뜀 이유를 봅니다.
+
+## 되돌리기
+
+사본의 네 폴더를 제자리에 복사합니다. 예약 등록은 바뀌지 않았으므로 따로 되돌릴 것이 없습니다. 끝나면 "반영 뒤" 1번과 3번을 다시 합니다.

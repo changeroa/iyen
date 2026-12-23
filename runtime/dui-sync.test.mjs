@@ -21,7 +21,7 @@ const waiting = issue(1, {name: 'In Review', type: 'started'}, [LABEL], [questio
 const moving = issue(2, {name: 'In Progress', type: 'started'}, []);
 const page = nodes => ({pageInfo: {hasNextPage: false}, nodes});
 
-async function sync(t, script, linear) {
+async function sync(t, script, linear, {explain = {}, worklog = [], terms = [], blocker = '승인이 필요해요', laneTitle = '동기화 점검', brief = '보드 동기화 점검'} = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'dui-sync-')));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const file = async (name, value) => {
@@ -33,17 +33,18 @@ async function sync(t, script, linear) {
   await mkdir(join(dir, 'bin'));
   await file('bin/herdr-core', '#!/bin/sh\necho \'{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"finished"}]}\'\n');
   await chmod(join(dir, 'bin/herdr-core'), 0o755);
-  const lane = {title: '동기화 점검', thread: 'slack:C000TEST/1700000000.000100', openedAt: at, status: 'working'};
-  await file('lanes/demo.json', {...lane, key: 'demo', pane: 't1', brief: await file('brief.md', '# 보드 동기화 점검\n')});
+  const lane = {title: laneTitle, thread: 'slack:C000TEST/1700000000.000100', openedAt: at, status: 'working'};
+  await file('lanes/demo.json', {...lane, key: 'demo', pane: 't1', brief: await file('brief.md', `# ${brief}\n`)});
   await file('lanes/gone.json', {...lane, key: 'gone', pane: 't2', brief: ''});
-  await file('lanes/demo/reports.jsonl', JSON.stringify({type: 'report', kind: 'blocker', text: '승인이 필요해요', at}) + '\n');
+  await file('lanes/demo/reports.jsonl', JSON.stringify({type: 'report', kind: 'blocker', text: blocker, at}) + '\n');
   const env = {
-    PATH: [join(dir, 'bin'), process.env.PATH].join(delimiter), HOME: dir,
+    PATH: [join(dir, 'bin'), process.env.PATH].join(delimiter), HOME: dir, IYEN_PRIVATE_DIR: join(import.meta.dirname, '../private.example'),
     TEST_LINEAR_DATA: await file('linear.json', linear), TEST_CALLS: await file('calls', ''),
     LINEAR_READ_KEY_FILE: await file('linear.key', 'test-key'),
     DORI_SLACK_CONFIG: await file('slack.json', {userSecret: 'user', tokenFiles: {user: await file('slack.token', 'test-token')}}),
     DUI_CONFIG: await file('dui.json', {ingestUrl: 'https://dui.invalid/api/ingest/now', linear: {teamKey: 'IYEN', waitLabelId: LABEL},
-      paths: {lanes: join(dir, 'lanes'), explain: join(dir, 'explain.json'), worklog: join(dir, 'worklog.jsonl'), ingestToken: join(dir, 'unused')},
+      paths: {lanes: join(dir, 'lanes'), explain: await file('explain.json', explain), ingestToken: join(dir, 'unused'),
+        worklog: await file('worklog.jsonl', worklog.map(line => JSON.stringify(line)).join('\n')), redactTerms: await file('terms.json', terms)},
       asksOwnerPattern: '승인해 주세요'}),
   };
   const run = join(dir, 'runtime');
@@ -72,4 +73,30 @@ test('now sync shows the live lane and the open tickets, and leaves out the fini
   assert.equal(byId.demo.url, 'https://slack.com/archives/C000TEST/p1700000000000100');
   assert.deepEqual([byId['IYEN-1'].state, byId['IYEN-1'].explain.decisions[0].id, byId['IYEN-2'].state], ['waiting', 'IYEN-1:q-c1', 'progress']);
   assert.deepEqual(calls, ['api.linear.app/graphql', 'slack.com/api/conversations.info']);
+});
+
+test('no person, internal phrase or role ID is readable anywhere on a full board', async t => {
+  const terms = ['홍길동', 'Jane Placeholder', '에이컴퍼니 인수'];
+  const id = 'U0TESTPO';
+  const raw = `홍길동님과 Jane Placeholder가 에이컴퍼니 인수를 ${id}에게 물음`;
+  const comment = {...question, body: question.body.replace('배포를 승인할까요?', raw).replace('승인\n', `${raw}\n`).replace('영향이 없습니다.', raw)};
+  const ticket = (n, more) => ({...issue(n, {name: 'In Progress', type: 'started'}, []), title: `작업 ${n} ${raw}`, description: `문제:\n\n${raw}`,
+    assignee: {name: '홍길동', displayName: '홍길동'}, ...more});
+  const decided = {id: 'd1', question: raw, status: 'decided', rec: '1', chosen: '1', options: [{key: '1', label: raw, pros: [raw], cons: [raw]}],
+    link: {label: raw, url: question.url}, evidence: [{kind: 'quote', source: raw, text: raw}]};
+  const {summary, body} = await sync(t, 'dui-now-sync.mjs', {
+    waiting: page([ticket(1, {labels: {nodes: [{id: LABEL}]}, comments: page([comment])})]),
+    moving: page(Array.from({length: 120}, (_, n) => ticket(n + 2))), decided: page([]),
+  }, {
+    terms, blocker: raw, laneTitle: raw, brief: raw,
+    explain: {'IYEN-2': {what: raw, why: {who: '홍길동', when: at, quote: raw}, blocker: raw, decisions: [decided]}},
+    worklog: [{op: 'add', id: 'r1', title: raw, source: 'slack:C000TEST/1700000000.000100', at}, {op: 'next', id: 'r1', text: raw}],
+  });
+  assert.equal(body.items.length, 100);
+  assert.deepEqual([...new Set(body.items.map(item => item.kind))].sort(), ['lane', 'request', 'ticket']);
+  assert.equal(summary.redactTerms, terms.length);
+  const board = JSON.stringify(body);
+  for (const text of [...terms, id]) assert.equal(board.includes(text), false, text);
+  for (const item of body.items) if (item.id !== 'IYEN-1') assert.match(item.title, /\[가림\].*@po에게/);
+  assert.match(JSON.stringify(body.items.find(item => item.id === 'IYEN-1').explain.decisions), /@po에게/);
 });
