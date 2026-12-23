@@ -8,7 +8,9 @@
 import {readFile} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 
-export const WAIT_LABEL_ID='30caebed-4361-4abc-83d8-b4153eccbc79';
+import {loadDuiConfig} from '/Users/iyen/work/agent-dashboard/src/dui-config.ts';
+// The `결정 대기` label id is team-specific; it comes from dui.config.json.
+export const WAIT_LABEL_ID=(await loadDuiConfig(process.env.DUI_CONFIG??'/Users/iyen/.dori/dui.config.json')).linear.waitLabelId;
 const READ_KEY='/Users/iyen/.dori/secrets/hyeonhwangpan-linear-status.key';
 const SOURCES=['decision-inbox','dm'];
 const MARKED='comments(first:50,filter:{body:{startsWith:"[decision-"}}){pageInfo{hasNextPage} nodes{id url body createdAt}}';

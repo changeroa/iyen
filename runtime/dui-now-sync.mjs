@@ -13,11 +13,16 @@ import {config, secret, api} from './slack-common.mjs';
 import {isWaiting, openQuestion, readGql, WAIT_LABEL_ID} from './linear-decisions.mjs';
 import {nowSnapshot} from '/Users/iyen/work/agent-dashboard/src/now-contract.ts';
 import {loadTerms, redactDeep} from './dui-redact.mjs';
+import {loadDuiConfig} from '/Users/iyen/work/agent-dashboard/src/dui-config.ts';
 
-const LANES = '/Users/iyen/.dori/state/lanes';
-const EXPLAIN = '/Users/iyen/.dori/state/dui-now/explain.json';
-const TOKEN = '/Users/iyen/.dori/secrets/dui-ingest-service-token.json';
-const INGEST = 'https://dui.iyen.dev/api/ingest/now';
+// Team-specific values live in dui.config.json (schema: agent-dashboard src/dui-config.ts).
+const dui = await loadDuiConfig(process.env.DUI_CONFIG ?? '/Users/iyen/.dori/dui.config.json');
+const LANES = dui.paths.lanes;
+const EXPLAIN = dui.paths.explain;
+const WORKLOG = dui.paths.worklog;
+const DONE_KEEP_MS = 86400_000;
+const TOKEN = dui.paths.ingestToken;
+const INGEST = dui.ingestUrl;
 const MOVING_MS = 3 * 86400_000;
 const dryRun = process.argv.includes('--dry-run');
 const clip = (v, n = 200) => (typeof v === 'string' && v.trim() ? v.trim().replace(/\s+/g, ' ').slice(0, n) : null);
@@ -74,11 +79,44 @@ async function briefParts(path) {
   return {what: clip(heading, 300), quote: clip(quote, 300)};
 }
 
+// A lane's state is its last report: a blocker blocks it; a question, or a milestone/done that hands the owner a choice, waits on him.
+const ASKS_OWNER = new RegExp(dui.asksOwnerPattern, 'i');
+function laneState(last) {
+  if (last?.kind === 'blocker') return 'blocked';
+  if (last?.kind === 'question' || (['done', 'milestone'].includes(last?.kind) && ASKS_OWNER.test(last.text ?? ''))) return 'waiting';
+  return 'progress';
+}
+
 const items = [];
 let privateShown = 0;
+// Every owner request the lead logs: open ones are in progress or waiting on him, closed ones stay done for a day.
+const requests = new Map();
+for (const line of (await readFile(WORKLOG, 'utf8').catch(() => '')).split('\n').filter(Boolean)) {
+  let e; try { e = JSON.parse(line); } catch { continue; }
+  if (e.op === 'add') requests.set(e.id, {title: e.title, source: e.source, openedAt: e.at});
+  const r = requests.get(e.id);
+  if (!r) continue;
+  if (e.op === 'next') r.next = e.text;
+  if (e.op === 'close') { r.closedAt = e.at; r.result = e.result; }
+}
+for (const [id, r] of requests) {
+  if (r.closedAt && Date.now() - Date.parse(r.closedAt) > DONE_KEEP_MS) continue;
+  const link = await threadLink(r.source);
+  if (link.private) privateShown++;
+  const state = r.closedAt ? 'done' : /^회장님 답 대기/.test(r.next ?? '') ? 'waiting' : 'progress';
+  items.push({kind: 'request', id: `req-${id}`, state, private: link.private, title: clip(r.title) ?? id, owner: null,
+    at: r.closedAt ?? r.openedAt ?? null, url: link.url,
+    explain: {what: clip(r.result ?? r.next ?? r.title, 400) ?? id, why: null,
+      steps: [{label: '요청', state: 'done', at: r.openedAt ?? null},
+        ...(r.closedAt ? [{label: '완료', state: 'done', at: r.closedAt}] : [{label: clip(r.next, 60) ?? '진행 중', state: 'now'}])],
+      blocker: null, decisions: []}});
+}
+
 for (const file of (await readdir(LANES)).filter(f => f.endsWith('.json'))) {
   const lane = JSON.parse(await readFile(`${LANES}/${file}`, 'utf8'));
-  if (lane.closedAt || lane.status === 'closed' || !live.has(lane.pane)) continue;
+  const closedAt = lane.closedAt ?? lane.history?.findLast?.(h => h.status === 'closed')?.at ?? null;
+  const closed = !!closedAt || lane.status === 'closed';
+  if (closed ? !closedAt || Date.now() - Date.parse(closedAt) > DONE_KEEP_MS : !live.has(lane.pane)) continue;
   const link = await threadLink(lane.thread);
   if (link.private) privateShown++;
   const reps = await reports(lane.key);
@@ -86,21 +124,22 @@ for (const file of (await readdir(LANES)).filter(f => f.endsWith('.json'))) {
   const last = reps.at(-1);
   const steps = [{label: '시작', state: 'done', at: lane.openedAt ?? null},
     ...reps.filter(r => r.kind === 'milestone').slice(-3).map(r => ({label: clip(r.text, 60), state: 'done', at: r.at})),
-    {label: last && last.kind !== 'milestone' ? clip(last.text, 60) : '작업 중', state: 'now', at: last?.at ?? null},
-    {label: '완료 확인', state: 'todo'}];
+    ...(closed ? [{label: '완료', state: 'done', at: closedAt}] : [
+      {label: last && last.kind !== 'milestone' ? clip(last.text, 60) : '작업 중', state: 'now', at: last?.at ?? null},
+      {label: '완료 확인', state: 'todo'}])];
   const extra = curated[lane.key] ?? {};
-  items.push({kind: 'lane', id: lane.key, state: 'progress', private: link.private, title: clip(lane.title ?? lane.key) ?? lane.key, owner: lane.key,
+  items.push({kind: 'lane', id: lane.key, state: closed ? 'done' : laneState(last), private: link.private, title: clip(lane.title ?? lane.key) ?? lane.key, owner: lane.key,
     at: last?.at ?? lane.openedAt ?? null, url: link.url,
     explain: {what: extra.what ?? brief.what ?? clip(lane.title ?? lane.key),
       why: extra.why ?? (brief.quote ? {who: '회장님 요청', when: lane.openedAt ?? null, quote: brief.quote} : null),
-      steps, blocker: extra.blocker ?? (last && ['blocker', 'question'].includes(last.kind) ? clip(last.text, 400) : null),
+      steps, blocker: extra.blocker ?? (!closed && last?.kind === 'blocker' ? clip(last.text, 400) : null),
       decisions: await history(extra.decisions)}});
 }
 
 const curatedIds = Object.keys(curated).filter(k => /^IYEN-\d+$/.test(k));
 const fields = 'identifier title url updatedAt description state { name type } assignee { displayName name } delegate { displayName name }';
 const marked = 'labels { nodes { id } } comments(first: 50, filter: {body: {startsWith: "[decision-"}}) { pageInfo { hasNextPage } nodes { id url body createdAt } }';
-const page = (name, n, filter, extra = '') => `${name}: issues(first: ${n}, filter: {team: {key: {eq: "IYEN"}}, ${filter}}) { pageInfo { hasNextPage } nodes { ${fields} ${extra} } }`;
+const page = (name, n, filter, extra = '') => `${name}: issues(first: ${n}, filter: {team: {key: {eq: "${dui.linear.teamKey}"}}, ${filter}}) { pageInfo { hasNextPage } nodes { ${fields} ${extra} } }`;
 // A failed or partial lookup throws before anything is sent, so DUI keeps the last good board.
 const data = await readGql(`{ ${page('waiting', 50, `labels: {some: {id: {eq: "${WAIT_LABEL_ID}"}}}`, marked)}
   ${page('moving', 100, 'state: {name: {in: ["In Progress", "In Review"]}}')}
@@ -114,12 +153,16 @@ const seen = new Set();
 for (const i of [...waiting, ...data.decided.nodes, ...data.moving.nodes]) {
   const extra = curated[i.identifier];
   const waits = waitingIds.has(i.identifier);
-  if (seen.has(i.identifier) || (!extra && !waits && Date.now() - Date.parse(i.updatedAt) > MOVING_MS)) continue;
+  if (seen.has(i.identifier)) continue;
+  // An open ticket untouched for three days is shown as stalled rather than dropped.
+  const stale = Date.now() - Date.parse(i.updatedAt) > MOVING_MS;
   seen.add(i.identifier);
   const at = FLOW.indexOf(i.state.name === 'To Do' ? 'Todo' : i.state.name);
   const steps = FLOW.map((s, n) => ({label: LABEL[s], state: at < 0 ? 'todo' : n < at ? 'done' : n === at ? 'now' : 'todo'}));
   const problem = /문제:\s*\n+([^\n]+)/.exec(i.description ?? '')?.[1];
-  const state = ['completed', 'canceled'].includes(i.state.type) ? 'done' : i.state.name === 'In Review' ? 'review' : 'progress';
+  const finished = ['completed', 'canceled'].includes(i.state.type);
+  if (finished && Date.now() - Date.parse(i.updatedAt) > DONE_KEEP_MS) continue;
+  const state = finished ? 'done' : waits ? 'waiting' : stale ? 'stalled' : i.state.name === 'In Review' ? 'review' : 'progress';
   items.push({kind: 'ticket', id: i.identifier, state, title: clip(`${i.identifier} ${i.title}`), url: i.url, at: i.updatedAt,
     owner: clip(i.delegate?.displayName ?? i.assignee?.displayName ?? i.assignee?.name) ?? '담당 미정',
     explain: {what: extra?.what ?? clip(problem, 400) ?? clip(i.title), why: extra?.why ?? null,
@@ -127,6 +170,13 @@ for (const i of [...waiting, ...data.decided.nodes, ...data.moving.nodes]) {
       decisions: [...(await history(extra?.decisions)).slice(waits ? -5 : -6), ...(waits ? [linearDecision(i)] : [])]}});
 }
 items.sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')));
+// The ingest schema takes at most 100 items: keep every live item and drop the oldest finished ones first.
+const MAX_ITEMS = 100;
+if (items.length > MAX_ITEMS) {
+  const live = items.filter(i => i.state !== 'done');
+  const keep = new Set([...live, ...items.filter(i => i.state === 'done')].slice(0, MAX_ITEMS));
+  items.splice(0, items.length, ...items.filter(i => keep.has(i)));
+}
 
 const terms = await loadTerms();
 const body = nowSnapshot.parse({observedAt: new Date().toISOString(), items: items.map(item => redactDeep(item, terms))});
