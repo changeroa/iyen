@@ -12,7 +12,7 @@ import {readFile, readdir} from 'node:fs/promises';
 import {config, secret, api} from './slack-common.mjs';
 import {isWaiting, openQuestion, readGql, WAIT_LABEL_ID} from './linear-decisions.mjs';
 import {nowSnapshot} from './dui-contract/now.mjs';
-import {loadTerms, redactDeep} from './dui-redact.mjs';
+import {loadTerms, redact, redactDeep} from './dui-redact.mjs';
 import {loadDuiConfig} from './dui-contract/config.mjs';
 
 // Team-specific values live in dui.config.json (schema: dui-contract/config.mjs).
@@ -25,7 +25,9 @@ const TOKEN = dui.paths.ingestToken;
 const INGEST = dui.ingestUrl;
 const MOVING_MS = 3 * 86400_000;
 const dryRun = process.argv.includes('--dry-run');
-const clip = (v, n = 200) => (typeof v === 'string' && v.trim() ? v.trim().replace(/\s+/g, ' ').slice(0, n) : null);
+const terms = await loadTerms(dui.paths.redactTerms);
+// Masked before it is cut: the masks do not recognise half a phone number or half a name.
+const clip = (v, n = 200) => (typeof v === 'string' && v.trim() ? redact(v.trim().replace(/\s+/g, ' '), terms).slice(0, n) : null);
 
 const cfg = await config();
 const slackToken = await secret(cfg, cfg.userSecret);
@@ -178,7 +180,6 @@ if (items.length > MAX_ITEMS) {
   items.splice(0, items.length, ...items.filter(i => keep.has(i)));
 }
 
-const terms = await loadTerms(dui.paths.redactTerms);
 const body = nowSnapshot.parse({observedAt: new Date().toISOString(), items: items.map(item => redactDeep(item, terms))});
 const summary = {lanes: items.filter(i => i.kind === 'lane').length, tickets: items.filter(i => i.kind === 'ticket').length,
   openDecisions: items.flatMap(i => i.explain.decisions).filter(d => d.status === 'open').length, privateShown, redactTerms: terms.length, bytes: JSON.stringify(body).length};

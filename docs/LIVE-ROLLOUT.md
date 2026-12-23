@@ -19,7 +19,7 @@ launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖�
 
 ## 반영 전
 
-1. 되돌릴 사본을 만듭니다: `~/.dori/{runtime,cron,bin,guardrail}`을 `~/.dori/backups/<날짜>`로 복사합니다.
+1. 되돌릴 사본을 만듭니다: `~/.dori/{runtime,bin,guardrail}`과 `~/.dori/cron/{bin,lib,jobs}`를 `~/.dori/backups/<날짜>`로 복사합니다. `cron/state`, `logs`, `locks`, `sessions`는 넣지 않습니다. 예약 작업이 어디까지 했는지 적힌 곳이라, 되돌리면 이미 보낸 글을 다시 보냅니다.
 2. 두 서비스의 등록 상태를 저장합니다. 반영 뒤 비교에 씁니다.
 
    ```sh
@@ -41,7 +41,7 @@ launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖�
 
 ## 반영 뒤
 
-1. 위 2번 명령을 다시 돌려 `/tmp/schedule-before.txt`와 같은지 봅니다. 다르면 되돌립니다.
+1. 위 2번 명령을 `/tmp/schedule-before.txt` 대신 `/tmp/schedule-after.txt`로 다시 돌리고 `diff /tmp/schedule-before.txt /tmp/schedule-after.txt`를 봅니다. 차이가 있으면 되돌립니다.
 2. 옮긴 파일의 해시가 병합 커밋과 같은지 봅니다.
 3. `node ~/.dori/runtime/stall-sweep.mjs --dry-run`이 오류 없이 끝나는지 봅니다. 아무것도 보내지 않습니다.
 4. 다음 30분 실행 뒤 `launchctl print`의 `last exit code`가 0이고 `runs`가 늘었는지 봅니다.
@@ -49,4 +49,4 @@ launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖�
 
 ## 되돌리기
 
-사본의 네 폴더를 제자리에 복사합니다. 예약 등록은 바뀌지 않았으므로 따로 되돌릴 것이 없습니다. 끝나면 "반영 뒤" 1번과 3번을 다시 합니다.
+사본에 있는 폴더만 제자리에 복사합니다. 예약 작업의 상태 폴더는 건드리지 않습니다. 예약 등록은 바뀌지 않았으므로 따로 되돌릴 것이 없습니다. 끝나면 "반영 뒤" 1번과 3번을 다시 합니다.

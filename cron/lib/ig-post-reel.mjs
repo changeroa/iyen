@@ -106,7 +106,8 @@ async function post() {
   const slotLimit = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false })
     .format(new Date(Date.now() + 15 * 60000));
   const { item, next } = pickReel(q.items, { date, slotLimit, anySlot: Boolean(dateArg), anyStatus: dry });
-  if (!item) out({ ok: true, skip: true, reason: `no pending item due by ${slotLimit} on ${date}` });
+  const interrupted = q.items.filter((i) => i.status === 'publishing').map((i) => `${i.date} ${i.time ?? ''} ${i.title}`);
+  if (!item) out({ ok: true, skip: true, reason: `no pending item due by ${slotLimit} on ${date}`, interrupted });
   const key = `${date}-${item.youtubeId}-${Date.now()}.mp4`;
   const fail = (e) => {
     if (!dry) { item.status = 'failed'; item.reason = String(e.message ?? e); saveQueue(q); }
@@ -126,6 +127,8 @@ async function post() {
     }
     if (status !== 'FINISHED') { await r2del(key); throw new Error(`container ${c.id} status ${status}`); }
     if (dry) { await r2del(key); out({ ok: true, dryRun: true, date, title: item.title, containerId: c.id, status, quota: limit.data?.[0], token: tok }); }
+    // A run that dies from here on may have published: a later slot must not post the item again.
+    item.status = 'publishing'; item.containerId = c.id; saveQueue(q);
     const p = await api('POST', `/${s.ig_user_id}/media_publish`, { creation_id: c.id }, s.access_token);
     await r2del(key);
     const m = await api('GET', `/${p.id}`, { fields: 'permalink,media_product_type,timestamp' }, s.access_token);
@@ -135,7 +138,7 @@ async function post() {
     const pub = await fetch(m.permalink, { redirect: 'follow' }).then((r) => r.status).catch(() => 0);
     item.status = 'posted'; item.permalink = m.permalink; item.mediaId = p.id; item.postedAt = new Date().toISOString(); item.reason = null;
     saveQueue(q);
-    out({ ok: true, date, title: item.title, permalink: m.permalink, mediaId: p.id, listedOnProfile: listed, permalinkHttp: pub, next: next ? { date: next.date, time: next.time, title: next.title } : null, token: tok });
+    out({ ok: true, date, title: item.title, permalink: m.permalink, mediaId: p.id, listedOnProfile: listed, permalinkHttp: pub, next: next ? { date: next.date, time: next.time, title: next.title } : null, interrupted, token: tok });
   } catch (e) { await r2del(key); fail(e); }
 }
 

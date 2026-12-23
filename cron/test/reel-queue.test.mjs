@@ -17,6 +17,12 @@ test('each of the three runs posts its own slot and names the one after it', () 
   expect(pickReel(items, {date, slotLimit: '18:10'}).item).toBeUndefined();
 });
 
+test('an item whose publishing was cut off is not picked again', () => {
+  const items = [{...day[0], status: 'publishing'}, day[1]];
+  expect(pickReel(items, {date, slotLimit: '12:10'}).item).toBeUndefined();
+  expect(pickReel(items, {date, slotLimit: '15:10'}).item.time).toBe('15:00');
+});
+
 test('a slot that has not come yet waits, and a missed one is caught up by the next run', () => {
   expect(pickReel(day, {date, slotLimit: '11:30'}).item).toBeUndefined();
   expect(pickReel(day, {date, slotLimit: '15:10'}).item.time).toBe('12:00');

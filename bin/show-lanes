@@ -3,9 +3,10 @@
 // dori's hooks.laneLaunched runs it as: show-lanes <terminal> <thread>. The space is picked from the lane's Slack
 // channel, created on first use, and the owner's shown space is put back afterwards. A terminal already in the right
 // space is left alone; one in another space is moved. Prints "SHOWN <terminal> <space>".
-import { $ } from "bun";
-import { mkdirSync, rmSync, statSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { idOf } from "../runtime/aspects/personal.mjs";
+import { locked } from "../runtime/slack-common.mjs";
 
 const AIR = idOf("owner-air", "tailnet");
 const SPACES = Object.fromEntries(
@@ -31,24 +32,8 @@ const want = SPACES[channel] ?? OTHER;
 
 type Ls = { spaces: { id: string; name: string; machine: string | null; active?: boolean; tabs: { terminals: { terminal: string }[] }[] }[] };
 const app = async (...args: string[]): Promise<string> =>
-  await $`ssh -o BatchMode=yes -o ConnectTimeout=10 ${AIR} ${["$HOME/.local/bin/herdr-app", ...args.map((a) => `'${a.replaceAll("'", "'\\''")}'`)].join(" ")}`.text();
+  (await promisify(execFile)("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", AIR, ["$HOME/.local/bin/herdr-app", ...args.map((a) => `'${a.replaceAll("'", "'\\''")}'`)].join(" ")], { timeout: 15_000 })).stdout;
 const ls = async (): Promise<Ls> => JSON.parse(await app("ls"));
-
-// Launches can run at once; without a lock one run reads another's temporary space switch as the owner's view
-// and "restores" the wrong space. mkdir is atomic; a lock older than 2 minutes is a crashed run's.
-const LOCK = "/tmp/show-lanes.lock";
-for (let i = 0; ; i++) {
-  try {
-    mkdirSync(LOCK);
-    break;
-  } catch {
-    const st = statSync(LOCK, { throwIfNoEntry: false });
-    if (st && Date.now() - st.mtimeMs > 120_000) rmSync(LOCK, { recursive: true, force: true });
-    if (i > 120) throw new Error("show-lanes lock busy");
-    await Bun.sleep(500);
-  }
-}
-process.on("exit", () => rmSync(LOCK, { recursive: true, force: true }));
 
 const holds = (space: Ls["spaces"][number]): boolean => space.tabs.some((t) => t.terminals.some((x) => x.terminal === terminal));
 
@@ -80,21 +65,43 @@ async function placeIn(name: string): Promise<void> {
   }
 }
 
-const before = await ls();
-const shown = before.spaces.find((s) => s.active)?.id;
-const home = before.spaces.find(holds);
-if (home?.name === want) process.exit(0);
-try {
-  if (home) {
+async function show(): Promise<string> {
+  const before = await ls();
+  const shown = before.spaces.find((s) => s.active)?.id;
+  const home = before.spaces.find(holds);
+  if (home?.name === want) return "";
+  const leave = async (space: string): Promise<void> => {
     await app("do", "terminal.park", "--terminal", terminal);
-    await until((spaces) => !spaces.some(holds), `did not leave ${home.name}`);
+    await until((spaces) => !spaces.some(holds), `did not leave ${space}`);
+  };
+  try {
+    if (home) await leave(home.name);
+    await placeIn(want);
+  } catch (error) {
+    try {
+      // The tab lands in whatever space is shown at that moment, which the owner may have just changed.
+      const now = (await ls()).spaces.find(holds);
+      if (now && now.name !== home?.name) await leave(now.name);
+      if (home && now?.name !== home.name) await placeIn(home.name);
+    } catch (again) {
+      console.error(`${terminal} was not put back: ${again}`);
+    }
+    throw error;
+  } finally {
+    if ((await ls()).spaces.some((s) => s.id === shown)) await app("do", "space.select", "--id", shown as string);
   }
-  await placeIn(want);
-} catch (error) {
-  if (home && !(await ls()).spaces.some(holds))
-    await placeIn(home.name).catch((again) => console.error(`${terminal} was not put back in ${home.name}: ${again}`));
-  throw error;
-} finally {
-  if ((await ls()).spaces.some((s) => s.id === shown)) await app("do", "space.select", "--id", shown as string);
+  return `SHOWN ${terminal} ${want}`;
 }
-console.log(`SHOWN ${terminal} ${want}`);
+
+// Launches can run at once; without a lock one run reads another's temporary space switch as the owner's view
+// and "restores" the wrong space.
+for (let tries = 1; ; tries++) {
+  try {
+    const line = await locked("/tmp/show-lanes.lock", show);
+    if (line) console.log(line);
+    break;
+  } catch (error) {
+    // Each try waits five seconds.
+    if ((error as Error).message !== "sender_busy" || tries === 12) throw error;
+  }
+}

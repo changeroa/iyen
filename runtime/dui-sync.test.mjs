@@ -100,3 +100,17 @@ test('no person, internal phrase or role ID is readable anywhere on a full board
   for (const item of body.items) if (item.id !== 'IYEN-1') assert.match(item.title, /\[가림\].*@po에게/);
   assert.match(JSON.stringify(body.items.find(item => item.id === 'IYEN-1').explain.decisions), /@po에게/);
 });
+
+test('a value that crosses the cut is masked too, and masks do not push a field over its limit', async t => {
+  const values = {'홍길동': '홍길', '010-1234-5678': '010-1', 'kim.cs@customer.co.kr': 'kim.cs', U0TESTPO: 'U0TE'};
+  for (const [value, part] of Object.entries(values)) for (const room of [part.length, part.length + 1]) {
+    const next = '가'.repeat(59 - room) + ' ' + value + ' 뒤';
+    const {body} = await sync(t, 'dui-now-sync.mjs', {waiting: page([]), moving: page([]), decided: page([])}, {
+      terms: ['홍길동'], blocker: next, worklog: [{op: 'add', id: 'r1', title: '요청', source: 'slack:C000TEST/1700000000.000100', at}, {op: 'next', id: 'r1', text: next}]});
+    assert.equal(JSON.stringify(body).includes(part), false, value);
+  }
+  const long = {...question, body: question.body.replace('배포를 승인할까요?', '홍길동 '.repeat(150))};
+  const {body} = await sync(t, 'dui-now-sync.mjs', {waiting: page([{...waiting, comments: page([long])}]), moving: page([]), decided: page([])}, {terms: ['홍길동']});
+  const {question: shown} = body.items.find(item => item.id === 'IYEN-1').explain.decisions[0];
+  assert.ok(shown.length > 490 && shown.length <= 500, String(shown.length));
+});
