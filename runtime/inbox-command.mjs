@@ -5,7 +5,7 @@ import {inboxDir,lease,list,readEvent,readJson,receipt} from './inbox.mjs';
 export async function command(action,id,dir=inboxDir()){
  if(action==='list')return list(dir).filter(e=>id?e.eventId===id:e.status!=='handled')
   .map(({eventId,status,class:priority,at,steered,digestId})=>({eventId,status,priority,at,steered,digestId}));
- assertLeadMay(action);
+ assertLeadMay(action,dir);
  if(!['accept','finish','ack','resend'].includes(action)||!id)throw new Error('usage: inbox accept|finish|ack|resend --event ID | list');
  const e=readEvent(dir,id);
  if(!e||e.eventId!==id)throw new Error('unknown_event');

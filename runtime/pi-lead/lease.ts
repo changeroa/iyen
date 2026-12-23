@@ -22,7 +22,7 @@ export async function claimLease(
   self: { pid: number; sessionId: string },
   { started = startOf, now = Date.now }: { started?: (pid: number) => Promise<string | null>; now?: () => number } = {},
 ): Promise<Lease> {
-  assertLeadMay("lease");
+  assertLeadMay("lease", dir);
   return locked(leasePath(dir), async () => {
     const held = await readLease(dir);
     const holder = held && held.pid !== self.pid ? await started(held.pid) : null;
