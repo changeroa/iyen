@@ -139,3 +139,6 @@ export default function memory(pi: Pick<ExtensionAPI, "on" | "registerTool">): v
     },
   });
 }
+
+// Scheduled tidying changes memory the same way the lead does:  node runtime/pi-lead/memory.ts < change.json
+if (import.meta.main) console.log(await changeMemory(memoryRepo(), JSON.parse(readFileSync(0, "utf8"))));

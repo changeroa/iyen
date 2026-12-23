@@ -5,6 +5,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { changeMemory, memorySection, readNotes, recall } from "./memory.ts";
 
 const note = (description: string, body: string, more = "") => `---\ndescription: ${description}\n${more}---\n${body}\n`;
@@ -93,4 +94,15 @@ test("a message brings up the note it is about, and small talk brings up none", 
   const paths = (message: string) => recall(message, readNotes(repo)).map(({ path }) => path);
   assert.deepEqual(paths("금요일에 배포해도 돼?"), ["notes/deploy.md"]);
   assert.deepEqual(paths("안녕"), []);
+});
+
+test("the command used by scheduled tidying commits a change from its input", async (t) => {
+  const { repo, git, read } = await setup(t);
+  const config = join(repo, ".git/config.json");
+  await writeFile(config, JSON.stringify({ leadMemory: repo }));
+  const input = JSON.stringify({ path: "notes/new.md", text: note("new", "fact"), reason: "tidy" });
+  const command = fileURLToPath(new URL("./memory.ts", import.meta.url));
+  execFileSync(process.execPath, [command], { input, env: { ...process.env, DORI_CONFIG: config }, stdio: "pipe" });
+  assert.match(await read("notes/new.md"), /fact/);
+  assert.equal(git("log", "-1", "--format=%s"), "tidy");
 });

@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { probeArgs } from "../../cron/lib/model-selection.mjs";
+import failLoudly, { jobArgs } from "./agent.ts";
+
+const AGENT = fileURLToPath(new URL("./agent.ts", import.meta.url));
+
+async function runAgent(t: TestContext, args: string[]) {
+  const home = await mkdtemp(join(tmpdir(), "pi-agent-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await writeFile(join(home, "pi"), '#!/bin/sh\nenv > "$HOME/env"; printf "%s\\n" "$@" > "$HOME/args"; exit 3\n');
+  await chmod(join(home, "pi"), 0o755);
+  const env = { HOME: home, PATH: `${home}:/usr/bin:/bin`, ANTHROPIC_API_KEY: "billed" };
+  const [code, stderr] = await new Promise<[unknown, string]>((resolve) =>
+    execFile(process.execPath, [AGENT, ...args], { env }, (error, _out, err) => resolve([error?.code ?? 0, err])),
+  );
+  return { code, stderr, read: (name: string) => readFile(join(home, name), "utf8") };
+}
+
+test("a job keeps its arguments, runs on the subscription and passes on pi's exit code", async (t) => {
+  const model = "anthropic-subscription/claude-opus-5-5";
+  const h = await runAgent(t, ["-p", "--session-dir", "/s", "--model", model, "--no-model-fallback", "do it\nnow"]);
+  assert.equal(h.code, 3, h.stderr);
+  assert.match(await h.read("args"), /\n-p\n--session-dir\n\/s\n--model\nclaude-sdk\/claude-opus-5-5\ndo it\nnow\n$/);
+  assert.doesNotMatch(await h.read("env"), /ANTHROPIC_/);
+});
+
+test("a model without a subscription login on pi is refused before pi starts", async (t) => {
+  const h = await runAgent(t, ["-p", "--model", "chatgpt-subscription/gpt", "hi"]);
+  assert.equal(h.code, 1);
+  assert.match(h.stderr, /no subscription login for chatgpt-subscription/);
+  await assert.rejects(h.read("args"), { code: "ENOENT" });
+});
+
+test("run-job's availability probe loses only what pi does not know", () => {
+  const args = jobArgs(probeArgs("anthropic-subscription/claude-opus-5-5"));
+  assert.deepEqual(
+    args.filter((arg) => /fallback|recommended|ask-user|extensions|anthropic/.test(arg)),
+    [],
+  );
+  assert.equal(args.at(-1), "Reply exactly DORI_MODEL_OK");
+});
+
+test("a failed request ends the job with its reason", (t) => {
+  let handler: (event: object) => void = () => {};
+  failLoudly({ on: (_name: string, fn: typeof handler) => (handler = fn) } as never);
+  const exit = t.mock.method(process, "exit", () => undefined as never);
+  const error = t.mock.method(console, "error", () => {});
+  handler({ message: { role: "assistant", stopReason: "stop" } });
+  assert.equal(exit.mock.callCount(), 0);
+  handler({ message: { role: "assistant", stopReason: "error", errorMessage: "You've hit your limit" } });
+  assert.deepEqual([exit.mock.calls[0].arguments, error.mock.calls[0].arguments], [[1], ["You've hit your limit"]]);
+});

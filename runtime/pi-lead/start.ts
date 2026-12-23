@@ -44,11 +44,19 @@ export function extraUsageProblem(output: string): string | null {
   return `extra usage is not confirmed off (${limits?.overageStatus ?? "not reported"})`;
 }
 
-export function leadArgs(base: string): string[] {
+const BASE = join(root, "pi-lead");
+
+/** pi with this directory's settings and only the subscription provider. */
+export const piArgs = (): string[] => [
+  ...["--agent-dir", join(BASE, "agent"), "--no-extensions"],
+  ...["-e", join(BASE, "node_modules/pi-claude-subscription/src/index.ts")],
+];
+
+function leadArgs(): string[] {
   const extension = (name: string) => ["-e", fileURLToPath(new URL(name, import.meta.url))];
   return [
-    ...["--agent-dir", join(base, "agent"), "--session-dir", join(base, "sessions"), "--continue"],
-    ...["--no-extensions", "-e", join(base, "node_modules/pi-claude-subscription/src/index.ts")],
+    ...piArgs(),
+    ...["--session-dir", join(BASE, "sessions"), "--continue"],
     ...["./extension.ts", "./guardrail.ts", "./prompt.ts", "./wake.ts", "./memory.ts", "./tools.ts", "./web.ts"].flatMap(extension),
     ...(existsSync(HERDR) ? ["-e", HERDR] : []),
     ...["--provider", PROVIDER, "--model", MODEL],
@@ -79,11 +87,10 @@ async function start(): Promise<number> {
     throw new Error(problem);
   }
   leadSection();
-  const base = join(root, "pi-lead");
-  await mkdir(join(base, "agent"), { recursive: true, mode: 0o700 });
-  await atomic(join(base, "agent/settings.json"), { retry: { enabled: false } });
-  await atomic(join(base, "agent/models.json"), { providers: { [PROVIDER]: { modelOverrides: { [MODEL]: LIMITS } } } });
-  const pi = spawn("pi", leadArgs(base), { cwd: root, env, stdio: "inherit" });
+  await mkdir(join(BASE, "agent"), { recursive: true, mode: 0o700 });
+  await atomic(join(BASE, "agent/settings.json"), { retry: { enabled: false } });
+  await atomic(join(BASE, "agent/models.json"), { providers: { [PROVIDER]: { modelOverrides: { [MODEL]: LIMITS } } } });
+  const pi = spawn("pi", leadArgs(), { cwd: root, env, stdio: "inherit" });
   return new Promise((resolve, reject) => pi.once("error", reject).once("exit", (code) => resolve(code ?? 1)));
 }
 
