@@ -24,6 +24,7 @@ export type Job = {
   run: number;
   pid?: number;
   createdAt: string;
+  settledAt?: string;
 };
 export type JobRequest = Pick<Job, "command" | "cwd" | "note" | "filter"> & { persistent?: boolean };
 
@@ -75,7 +76,7 @@ export class JobStore {
   /** Handles jobs whose runner is gone without a report: a persistent one starts again, any other is reported lost. */
   async sweep(now = Date.now()): Promise<void> {
     for (const seen of await this.list()) {
-      if (seen.state !== "running" && now - Date.parse(seen.createdAt) > KEEP_MS)
+      if (seen.state !== "running" && now - Date.parse(seen.settledAt ?? seen.createdAt) > KEEP_MS)
         await Promise.all([this.path(seen.id), this.logPath(seen.id)].map((file) => rm(file, { force: true })));
       if (seen.state !== "running" || (await this.alive(seen))) continue;
       if (!seen.pid && now - Date.parse(seen.createdAt) < LAUNCH_MS) continue;
@@ -105,7 +106,7 @@ export class JobStore {
     return this.update(id, (job) => {
       if (job.state !== "running") return null;
       before?.(job);
-      return { ...job, state };
+      return { ...job, state, settledAt: new Date().toISOString() };
     });
   }
 
