@@ -26,7 +26,11 @@ for (const reason of ["You've hit your limit · resets 6pm (Asia/Seoul)", "Not l
       provider: "claude-sdk",
       model: "claude-opus-5-6",
       reason,
+      failures: 1,
+      since: "2026-01-01T00:00:00.000Z",
     });
+    await end({ ...model, stopReason: "error", errorMessage: reason });
+    assert.equal(JSON.parse(await readFile(path, "utf8")).failures, 2);
   });
 
 test("only an answer clears the record; an interrupted turn and other messages do not", async (t) => {

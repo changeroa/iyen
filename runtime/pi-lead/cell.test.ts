@@ -85,3 +85,17 @@ test("a process that ended between two cells is replaced, and the next cell says
   assert.match(await run("typeof kept"), /ended after the last cell.*\nundefined$/);
   assert.equal(await run("1 + 1"), "2");
 });
+
+test("a stopped cell takes its shell commands with it", async (t) => {
+  const { dir, run } = await setup(t);
+  await assert.rejects(run("await sh('echo $$ > pid; sleep 60; echo late > late')", 1_500), /No result/);
+  const pid = Number(await readFile(join(dir, "pid"), "utf8"));
+  await t.waitFor(() => assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }));
+});
+
+test("a huge value is cut and says so", async (t) => {
+  const { run } = await setup(t);
+  const text = await run("'x'.repeat(3_000_000)");
+  assert.ok(text.length < 51_000);
+  assert.match(text, /\[cut: 3000000 characters/);
+});

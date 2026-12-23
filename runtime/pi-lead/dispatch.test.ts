@@ -1,6 +1,6 @@
 // The dispatcher, the socket and the mailbox together, with a stand-in for the pi session.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,9 +11,11 @@ import { createDispatcher } from "../lead-dispatcher.mjs";
 import { claimLease } from "./lease.ts";
 import { serveLead, socketPath } from "./link.ts";
 import { LeadMailbox } from "./mailbox.ts";
+import { haltPath } from "./subscription.ts";
 
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const MIN = 60_000;
+const iso = (minute: number) => new Date(T0 + minute * MIN).toISOString();
 
 async function setup(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "pi-dispatch-"));
@@ -258,4 +260,46 @@ test("a request the lead took without answering keeps the item with it", async (
   await h.at(0);
   assert.equal(h.status("1"), "dispatching");
   assert.equal(await command("accept", "slack-1", h.dir), "ACCEPTED slack-1");
+});
+
+test("a message logged just before a crash is raised with the next lead, also when the dispatcher asked in between", async (t) => {
+  const h = await setup(t);
+  await h.lead.start();
+  h.lead.work();
+  h.add("1");
+  await h.at(0);
+  h.lead.toolsFinish();
+  await h.lead.crash();
+  await h.at(1);
+  await h.lead.start();
+  await h.at(2);
+  await h.at(3);
+  assert.deepEqual([h.count("1"), h.reminders("1")], [1, 1]);
+});
+
+test("while Claude calls fail items are held, the owner hears why once, and work goes on when a call works", async (t) => {
+  const h = await setup(t);
+  await h.lead.start();
+  h.add("1");
+  await h.at(0);
+  const failed = (minute: number, failures: number) =>
+    writeFile(haltPath(h.dir), JSON.stringify({ at: iso(minute), since: iso(1), reason: "You've hit your limit", failures }));
+  const pushes = () => h.log.filter((text) => text.startsWith("[inbox nudge-")).length;
+  await failed(1, 1);
+  h.add("2");
+  await h.at(1.5);
+  assert.deepEqual([pushes(), h.status("2"), h.alerts.length], [0, "pending", 0]);
+  await h.at(5);
+  assert.deepEqual([pushes(), h.alerts], [1, ["lead_halted lead-halt"]]);
+  await failed(5, 6);
+  for (const minute of [6, 12, 19]) await h.at(minute);
+  assert.deepEqual([pushes(), h.status("2"), h.alerts.length], [1, "pending", 1]);
+  await h.at(20);
+  assert.equal(pushes(), 2);
+  assert.equal(readEvent(h.dir, "slack-1").redispatchCount, undefined);
+  await rm(haltPath(h.dir));
+  await command("accept", "slack-1", h.dir);
+  await command("finish", "slack-1", h.dir);
+  await h.at(21);
+  assert.equal(h.count("2"), 1);
 });

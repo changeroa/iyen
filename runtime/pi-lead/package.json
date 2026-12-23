@@ -1,0 +1,8 @@
+{
+  "name": "iyen-pi-lead",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "pi-claude-subscription": "0.2.5"
+  }
+}

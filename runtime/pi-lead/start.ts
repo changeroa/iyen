@@ -1,14 +1,14 @@
 // Starts the pi lead in this terminal:  node runtime/pi-lead/start.ts
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inboxDir, root, settings } from "../inbox.mjs";
-import { atomic } from "../slack-common.mjs";
+import { atomic, json } from "../slack-common.mjs";
 import { leadSection } from "./prompt.ts";
-import { MODEL, PROVIDER, type Halt } from "./subscription.ts";
+import { haltPath, makeHalt, MODEL, PROVIDER } from "./subscription.ts";
 
 /** Written by `herdr integration install pi`. It shows the lead's state in Herdr. */
 const HERDR = join(homedir(), ".pi/agent/extensions/herdr-agent-state.ts");
@@ -49,7 +49,7 @@ const BASE = join(root, "pi-lead");
 /** pi with this directory's settings and only the subscription provider. Without --no-approve it may stop to ask for trust. */
 export const piArgs = (): string[] => [
   ...["--agent-dir", join(BASE, "agent"), "--no-extensions", "--no-approve"],
-  ...["-e", join(BASE, "node_modules/pi-claude-subscription/src/index.ts")],
+  ...["-e", fileURLToPath(new URL("./node_modules/pi-claude-subscription/src/index.ts", import.meta.url))],
 ];
 
 function leadArgs(): string[] {
@@ -82,10 +82,10 @@ async function start(): Promise<number> {
   const env = subscriptionEnv(process.env);
   const problem = await billingProblem(env).catch((error: Error) => error.message);
   if (problem) {
-    const halt: Halt = { at: new Date().toISOString(), provider: PROVIDER, model: MODEL, reason: problem };
-    await atomic(join(inboxDir(), "lead-halt.json"), halt);
+    await atomic(haltPath(inboxDir()), makeHalt(problem, await json(haltPath(inboxDir()), null), Date.now()));
     throw new Error(problem);
   }
+  await rm(haltPath(inboxDir()), { force: true });
   leadSection();
   await mkdir(join(BASE, "agent"), { recursive: true, mode: 0o700 });
   await atomic(join(BASE, "agent/settings.json"), { retry: { enabled: false } });

@@ -1,11 +1,10 @@
 import type { Server } from "node:net";
-import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { inboxDir } from "../inbox.mjs";
 import { claimLease } from "./lease.ts";
 import { serveLead } from "./link.ts";
 import { LeadMailbox } from "./mailbox.ts";
-import { recordSubscriptionFailures } from "./subscription.ts";
+import { haltPath, recordSubscriptionFailures } from "./subscription.ts";
 
 type Entry = ReturnType<ExtensionContext["sessionManager"]["getEntries"]>[number];
 
@@ -21,7 +20,7 @@ function* userTexts(entries: Iterable<Entry>): Iterable<string> {
 export default function lead(pi: ExtensionAPI): void {
   const dir = inboxDir();
   let server: Server | undefined;
-  recordSubscriptionFailures(pi, join(dir, "lead-halt.json"));
+  recordSubscriptionFailures(pi, haltPath(dir));
   pi.on("session_start", async (_event, ctx) => {
     const lease = await claimLease(dir, { pid: process.pid, sessionId: ctx.sessionManager.getSessionId() });
     const idle = () => ctx.isIdle() && !ctx.hasPendingMessages();

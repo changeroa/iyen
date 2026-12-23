@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { enqueue } from "../inbox.mjs";
 import { atomic, json, locked, selectedConfigPath } from "../slack-common.mjs";
+
+/** Settled alarms and commands stay this long, so a report's log can still be read. */
+export const KEEP_MS = 30 * 24 * 3_600_000;
 
 export type Alarm = {
   id: string;
@@ -63,6 +66,7 @@ export class WakeStore {
   async tick(): Promise<string[]> {
     const fired: string[] = [];
     for (const alarm of await this.list()) {
+      if (this.now() - Date.parse(alarm.settledAt ?? "") > KEEP_MS) await rm(this.path(alarm.id), { force: true });
       if (alarm.state !== "armed" || Date.parse(alarm.due) > this.now()) continue;
       const put = () => this.enqueue({ source: "wake", id: alarm.id, text: alarm.note, at: alarm.due });
       if (await this.settle(alarm.id, "fired", put)) fired.push(alarm.id);

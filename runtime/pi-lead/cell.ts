@@ -11,6 +11,8 @@ import { nodePath } from "./node-path.ts";
 type Reply = { output: string } | { value: string } | { error: string };
 
 const KEEP = 50_000;
+const shorten = (text: string): string =>
+  text.length <= KEEP ? text : `${text.slice(0, KEEP)}\n[cut: ${text.length} characters. Write large values to a file.]`;
 
 /** A Node process that keeps values and functions from one cell to the next, until it is stopped or a cell hangs. */
 export class Cells {
@@ -29,14 +31,21 @@ export class Cells {
     return result;
   }
 
+  /** Ends the shell commands of a cell too: they are in its process group. */
   stop(): void {
-    this.child?.kill("SIGKILL");
+    const pid = this.child?.pid;
     this.child = undefined;
+    if (!pid) return;
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    }
   }
 
   private start(): ChildProcess {
     this.ended = false;
-    const child = fork(fileURLToPath(import.meta.url), { cwd: this.cwd, execPath: nodePath(), stdio: "ignore" });
+    const child = fork(fileURLToPath(import.meta.url), { cwd: this.cwd, execPath: nodePath(), stdio: "ignore", detached: true });
     // Work a cell left behind can end the process between two cells.
     const gone = () => {
       if (this.child !== child) return;
@@ -56,7 +65,7 @@ export class Cells {
         clearTimeout(timer);
         signal?.removeEventListener("abort", abort);
         child.off("message", receive).off("exit", exit).off("error", exit);
-        const text = [output.slice(-KEEP).trimEnd(), error ?? end].filter(Boolean).join("\n");
+        const text = [shorten(output.slice(-KEEP)).trimEnd(), shorten(error ?? end)].filter(Boolean).join("\n");
         if (error === undefined) resolve(text);
         else reject(new Error(text));
       };
@@ -122,7 +131,7 @@ function serveCells(): void {
   session.connect();
   // A promise a cell left behind must not take the kept values down with it.
   process.on("unhandledRejection", (error) => write(`Unhandled rejection: ${inspect(error)}\n`));
-  process.on("disconnect", () => process.exit());
+  process.on("disconnect", () => process.kill(-process.pid, "SIGKILL"));
   process.on("message", async (expression: string) => {
     const names = { replMode: true, awaitPromise: true, objectGroup: "cell" } as const;
     try {

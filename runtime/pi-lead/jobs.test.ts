@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { watch } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, watch } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,4 +136,29 @@ test("a runner is known from its own record, and starts only while its job runs"
   assert.equal((await h.store.begin(job.id, job.pid as number))?.pid, job.pid);
   await h.store.cancel(job.id);
   assert.equal(await h.store.begin(job.id, 1), null);
+});
+
+test("a restarted command keeps the PATH it was given", async (t) => {
+  const h = await setup(t);
+  const { PATH } = process.env;
+  process.env.PATH = `/only/for/this/test:${PATH}`;
+  t.after(() => (process.env.PATH = PATH));
+  const job = await h.start("sleep 60", { persistent: true });
+  process.env.PATH = PATH;
+  await h.killRunner(job);
+  while ((await h.store.read(job.id))?.run === 1) await h.store.sweep();
+  assert.match((await h.store.read(job.id))?.path ?? "", /^\/only\/for\/this\/test:/);
+  const { stdout } = spawnSync("ps", ["eww", "-o", "command=", "-p", String((await h.store.read(job.id))?.pid)], { encoding: "utf8" });
+  assert.match(stdout, /PATH=\/only\/for\/this\/test:/);
+});
+
+test("a finished command and its log are removed after thirty days", async (t) => {
+  const h = await setup(t);
+  const job = await h.start("echo out");
+  await h.settled(job.id);
+  const day = 24 * 3_600_000;
+  await h.store.sweep(Date.now() + 29 * day);
+  assert.equal((await h.store.list()).length, 1);
+  await h.store.sweep(Date.now() + 31 * day);
+  assert.deepEqual([(await h.store.list()).length, existsSync(h.store.logPath(job.id))], [0, false]);
 });

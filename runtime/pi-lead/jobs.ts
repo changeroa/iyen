@@ -1,18 +1,20 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { atomic, json, locked } from "../slack-common.mjs";
 import { nodePath } from "./node-path.ts";
-import { enqueueWake } from "./wake-store.ts";
+import { enqueueWake, KEEP_MS } from "./wake-store.ts";
 
 export type Job = {
   id: string;
   command: string;
   cwd: string;
+  /** The lead's PATH: a restart comes from the dispatcher, which launchd gives a shorter one. */
+  path?: string;
   note: string;
   /** Report every output line that matches, not only the end. */
   filter?: string;
@@ -55,9 +57,10 @@ export class JobStore {
     if (!command.trim()) throw new Error("command_required");
     if (filter) new RegExp(filter);
     const createdAt = new Date().toISOString();
-    const job: Job = { id: randomUUID(), command, cwd, note, filter, persistent, state: "running", run: 1, createdAt };
+    const { PATH: path } = process.env;
+    const job: Job = { id: randomUUID(), command, cwd, path, note, filter, persistent, state: "running", run: 1, createdAt };
     await atomic(this.path(job.id), job);
-    return this.launch(job.id);
+    return this.launch(job);
   }
 
   async cancel(id: string): Promise<boolean> {
@@ -72,6 +75,8 @@ export class JobStore {
   /** Handles jobs whose runner is gone without a report: a persistent one starts again, any other is reported lost. */
   async sweep(now = Date.now()): Promise<void> {
     for (const seen of await this.list()) {
+      if (seen.state !== "running" && now - Date.parse(seen.createdAt) > KEEP_MS)
+        await Promise.all([this.path(seen.id), this.logPath(seen.id)].map((file) => rm(file, { force: true })));
       if (seen.state !== "running" || (await this.alive(seen))) continue;
       if (!seen.pid && now - Date.parse(seen.createdAt) < LAUNCH_MS) continue;
       if (!seen.persistent) {
@@ -81,7 +86,7 @@ export class JobStore {
       const again = await this.update(seen.id, (job) =>
         job.state === "running" && job.run === seen.run ? { ...job, run: job.run + 1, pid: undefined } : null,
       );
-      if (again) await this.launch(seen.id);
+      if (again) await this.launch(again);
     }
   }
 
@@ -113,8 +118,9 @@ export class JobStore {
     });
   }
 
-  private async launch(id: string): Promise<Job> {
-    const runner = spawn(nodePath(), [RUNNER, this.dir, id], { detached: true, stdio: "ignore" });
+  private async launch({ id, path = process.env.PATH }: Job): Promise<Job> {
+    const env = { ...process.env, PATH: path };
+    const runner = spawn(nodePath(), [RUNNER, this.dir, id], { env, detached: true, stdio: "ignore" });
     await new Promise((resolve, reject) => runner.once("spawn", resolve).once("error", reject));
     runner.unref();
     return (await this.update(id, (job) => ({ ...job, pid: runner.pid }))) as Job;

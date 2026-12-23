@@ -11,6 +11,7 @@ import * as pane from './lead-pane.mjs';
 import {readLease} from './pi-lead/lease.ts';
 import {leadLink} from './pi-lead/link.ts';
 import {tickWakes} from './pi-lead/wake.ts';
+import {haltPath} from './pi-lead/subscription.ts';
 
 // The digest manifest is published first. Replay membership before selecting pending work,
 // and settle children before the parent so a crash cannot orphan a notice.
@@ -48,6 +49,7 @@ function reconcile(dir,e,epoch){
  return e.members?settle(dir,e):e;
 }
 
+const HALT_ALERT_MS=3*60000,HALT_RETRY_MAX_MS=15*60000;
 async function push(dir,link,text){
  const holder=await readLease(dir);
  const answer=holder?await link.deliver({eventId:'nudge-'+randomUUID(),epoch:holder.epoch,text}):'missing';
@@ -88,13 +90,30 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   save(dir,sending);
   const answer=holder?await link.deliver({eventId:e.eventId,epoch:holder.epoch,text,
    ...(e.restarted||attempt?{reminder:{attempt,text:reminder(e,prompt)}}:{})}):'missing';
+  // Without an answer, an item the lead may already have stays with it: the next lead then gets it marked as restarted.
   const next=answer==='persisted'?{...sending,status:'submitted',submittedAt:new Date(now).toISOString()}:
-   answer==='queued'?sending:{...e,status:'pending'};
+   answer==='queued'?sending:e.status==='dispatching'?e:{...e,status:'pending'};
   save(dir,next);
   await publish([...held,...others,next]);
-  if(next.status==='pending')await stuck(next,'lead_missing',now);
+  if(answer!=='persisted'&&answer!=='queued')await stuck(next,'lead_missing',now);
   else if(next.status==='submitted')trackers.delete(e.eventId);
   return next;
+ }
+ // While Claude calls fail nothing is handed over and no attempt is used up. One message at a time, later after each
+ // failure, asks the lead to go on; the first call that works removes the record.
+ let asked=0;
+ async function halted(now,waiting){
+  const halt=readJson(haltPath(dir));
+  if(!halt){trackers.delete('lead-halt');return false;}
+  const since=Date.parse(halt.since),{tracker,alert:due}=track(trackers.get('lead-halt')??{id:'lead-halt',since,alerted:false},'lead-halt','lead_halted',now,HALT_ALERT_MS);
+  trackers.set('lead-halt',tracker);
+  if(due&&cfg.alertsEnabled!==false)await alert({id:'lead-halt',reason:'lead_halted',minutes:Math.round((now-since)/60000),detail:halt.reason});
+  const last=Math.max(Date.parse(halt.at),asked);
+  if(waiting&&now-last>=Math.min(HALT_RETRY_MAX_MS,60000*2**(halt.failures-1))){
+   asked=now;
+   await push(dir,link,'[QUEUE] Claude 호출이 실패해 멈췄어요. 이미 한 일과 보낸 답을 먼저 확인하고, 끝나지 않은 항목을 이어서 처리해 주세요.');
+  }
+  return true;
  }
  // Items another lead process was holding go out again; their accept no longer counts, a finish still does.
  async function requeue(){
@@ -138,6 +157,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   const entries=all.filter(e=>!reserved.has(e.eventId)).map(e=>active(e)||e.members||e.redispatchCount||e.restarted?reconcile(dir,e,epoch):e);
   const current=entries.filter(active),pending=entries.filter(e=>e.status==='pending');
   await publish(current);
+  if(link&&await halted(now,entries.some(e=>e.status!=='handled')))return;
   for(const e of entries)if(e.status==='handled')trackers.delete(e.eventId);
   for(let i=0;i<current.length;i++)if(link&&current[i].status==='dispatching')
    current[i]=await hand(current[i],current.filter((c,n)=>n!==i&&c.status!=='blocked'),now,current.filter(c=>c.status==='blocked'));
