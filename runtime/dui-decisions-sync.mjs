@@ -6,7 +6,7 @@
 //        bun dui-decisions-sync.mjs --resend <backup body.json>   (rollback: re-send a backed-up body with a fresh observedAt)
 // Every real send first copies the last sent body (= what DUI stores) to SENT_DIR/backup-<time>.json, then records the new one as last-sent.json.
 import {readFile, writeFile, copyFile, mkdir} from 'node:fs/promises';
-import {decisionSnapshot} from '/Users/iyen/work/agent-dashboard/src/decision-contract.ts';
+import {decisionSnapshot} from './dui-contract/decisions.mjs';
 import {waits} from './linear-decisions.mjs';
 
 const arg = k => process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : null;

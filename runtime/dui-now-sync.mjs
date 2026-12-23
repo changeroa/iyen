@@ -11,11 +11,11 @@
 import {readFile, readdir} from 'node:fs/promises';
 import {config, secret, api} from './slack-common.mjs';
 import {isWaiting, openQuestion, readGql, WAIT_LABEL_ID} from './linear-decisions.mjs';
-import {nowSnapshot} from '/Users/iyen/work/agent-dashboard/src/now-contract.ts';
+import {nowSnapshot} from './dui-contract/now.mjs';
 import {loadTerms, redactDeep} from './dui-redact.mjs';
-import {loadDuiConfig} from '/Users/iyen/work/agent-dashboard/src/dui-config.ts';
+import {loadDuiConfig} from './dui-contract/config.mjs';
 
-// Team-specific values live in dui.config.json (schema: agent-dashboard src/dui-config.ts).
+// Team-specific values live in dui.config.json (schema: dui-contract/config.mjs).
 const dui = await loadDuiConfig(process.env.DUI_CONFIG ?? '/Users/iyen/.dori/dui.config.json');
 const LANES = dui.paths.lanes;
 const EXPLAIN = dui.paths.explain;
