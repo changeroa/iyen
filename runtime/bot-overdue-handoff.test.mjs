@@ -9,7 +9,7 @@ const nowMs = 1797000120000;
 const text = '첫 검수는 통과입니다. 다음 검수는 두 번째 화면입니다.';
 const message = {user:'UPLAN', ts, text};
 const turn = {key, role:'plan', startedAt:1797000001000, endedAt:1797000005300, outcome:'replied'};
-const hit = options => unresolvedHandoff({key, nowMs, messages:[message], turns:[turn], 
+const hit = options => unresolvedHandoff({key, nowMs, messages:[message], turns:[turn],
  users:{plan:'UPLAN'}, owners:new Set(['UDESIGN','ULEAD']), ...options});
 
 test('only a completed response with explicit next work and no handoff is a candidate', () => {
