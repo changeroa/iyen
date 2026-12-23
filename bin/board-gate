@@ -6,7 +6,7 @@
 //                                       list on the boards it builds now
 // Run it from a checkout: ~/.dori/runtime is what gets replaced. Entries of the list are never printed.
 import { execFile } from "node:child_process";
-import { copyFile, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -19,6 +19,8 @@ const JOBS = { "com.iyen.dori.cron.dui-now": "dui-now-sync.mjs", "com.iyen.dori.
 const CODE = [...Object.values(JOBS), "dui-redact.mjs"];
 const CHECKOUT = join(import.meta.dir, "../runtime");
 async function current() {
+  const [here, live] = await Promise.all([CHECKOUT, RUNTIME].map((dir) => realpath(dir).catch(() => null)));
+  if (here === null || here === live) throw new Error("not_a_checkout: run board-gate from the repository");
   for (const name of CODE) {
     const [here, live] = await Promise.all([CHECKOUT, RUNTIME].map((dir) => readFile(join(dir, name), "utf8").catch(() => null)));
     if (here === null || here !== live) throw new Error(`old_code: ${name}, the board stays off`);
@@ -47,8 +49,11 @@ async function stopped() {
   for (const [label, script] of Object.entries(JOBS)) if ((await loaded(label)) || (await running(script))) throw new Error(`stop_first: ${label}`);
 }
 async function approved(file) {
-  const list = JSON.parse(await readFile(file, "utf8").catch(() => { throw new Error("terms_unreadable"); }));
-  const terms = Object.keys(list);
+  const text = await readFile(file, "utf8").catch(() => { throw new Error("terms_unreadable"); });
+  let list;
+  // The parser's own message can quote an entry.
+  try { list = JSON.parse(text); } catch { throw new Error("terms_invalid"); }
+  const terms = Object.keys(list ?? {});
   if (Array.isArray(list) || !terms.length || terms.some((t) => !t.trim())) throw new Error("terms_invalid");
   return terms;
 }

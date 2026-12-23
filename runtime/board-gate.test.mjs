@@ -133,14 +133,27 @@ test('the board stays off without a usable approved list or a board to look at',
   const h = await setup(t);
   assert.match(await h.gate('resume', '--terms', h.at('list.json')), /^stop_first/);
   await h.gate('stop');
-  for (const [name, text] of Object.entries({empty: '{}', array: JSON.stringify([NAME]), broken: `{"${NAME}`})) {
+  for (const [name, text] of Object.entries({empty: '{}', array: JSON.stringify([NAME]), broken: `{"${NAME}`, unquoted: '{"x": acmesecret}', nullList: 'null'})) {
     await writeFile(h.at(name), text);
     const said = await h.gate('resume', '--terms', h.at(name));
     assert.notEqual(said, 'RESUMED', name);
-    assert.equal(said.includes(NAME), false, name);
+    assert.equal(said.includes(NAME) || said.includes('acmesecret'), false, name);
   }
   assert.equal(await h.gate('resume', '--terms', h.at('nothing')), 'terms_unreadable');
   for (const dir of ['.dori/runtime/', 'checkout/runtime/']) await h.put('process.exit(1)', dir);
   assert.match(await h.gate('resume', '--terms', h.at('list.json')), /^board_not_built/);
+  assert.deepEqual(await h.on(), []);
+});
+
+test('a copy that lies beside the live code cannot vouch for it', async t => {
+  const h = await setup(t);
+  await h.gate('stop');
+  await h.put(OLD);
+  await writeFile(h.at('list.json'), JSON.stringify([NAME]));
+  await writeFile(h.at('approved.json'), JSON.stringify({[NAME]: '@dev'}));
+  await cp(GATE, h.at('.dori/bin/board-gate'));
+  const env = {HOME: h.at('.'), PATH: [h.at('bin'), process.env.PATH].join(delimiter)};
+  const said = await exec('bun', [h.at('.dori/bin/board-gate'), 'resume', '--terms', h.at('approved.json')], {env}).then(r => r.stdout, e => e.stderr);
+  assert.match(said, /^not_a_checkout/);
   assert.deepEqual(await h.on(), []);
 });
