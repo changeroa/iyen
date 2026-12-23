@@ -1,5 +1,6 @@
-import {readFile,writeFile,mkdir,unlink} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,unlink,rm} from 'node:fs/promises';
 import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
 import {unlinkSync} from 'node:fs';
 import {atomic,json,locked,api,secret} from './slack-common.mjs';
 import {active,inboxDir,itemPath,list,readEvent,readJson,receipt,root,save,settings} from './inbox.mjs';
@@ -7,6 +8,8 @@ import {instructions} from './inbox-prompts.mjs';
 import {ingestWatch} from './inbox-watch.mjs';
 import {notify,PROCESSING_ALERT_MS,recover,track} from './slack-stuck.mjs';
 import * as pane from './lead-pane.mjs';
+import {readLease} from './pi-lead/lease.ts';
+import {leadLink} from './pi-lead/link.ts';
 
 // The digest manifest is published first. Replay membership before selecting pending work,
 // and settle children before the parent so a crash cannot orphan a notice.
@@ -29,7 +32,7 @@ function digest(dir,notices,now){
   if(save(dir,entry,true))return settle(dir,entry);
  }
 }
-function reconcile(dir,e){
+function reconcile(dir,e,link){
  const get=kind=>readJson(receipt(dir,e.eventId,kind));
  const finish=get('finish'),accept=get('accept');
  if(finish)return settle(dir,e,{status:'handled',handledAt:finish.at});
@@ -38,11 +41,20 @@ function reconcile(dir,e){
   unlinkSync(receipt(dir,e.eventId,'resend'));
   return settle(dir,e,{status:'pending',reason:undefined,alertedAt:undefined});
  }
- if(e.status==='dispatching')return settle(dir,e,{status:'blocked',reason:'restart_during_ambiguous_submission'});
+ if(e.status==='dispatching'&&!link)return settle(dir,e,{status:'blocked',reason:'restart_during_ambiguous_submission'});
  return e.members?settle(dir,e):e;
 }
 
-export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date.now,deliver=pane.deliver,leadState=pane.leadState,
+async function push(dir,link,text){
+ const holder=await readLease(dir);
+ const answer=holder?await link.deliver({eventId:'nudge-'+randomUUID(),epoch:holder.epoch,text}):'missing';
+ return answer==='queued'||answer==='persisted'?'queued':'failed';
+}
+const reminder=(e,path)=>'[QUEUE] '+e.eventId+' 아직 끝나지 않은 항목이에요. '+(e.restarted?'리드가 다시 시작됐어요. 이미 보낸 답이 있는지 먼저 확인하고 ':'')+path+' 의 지시를 이어서 처리해 주세요.';
+
+export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date.now,
+ link=cfg.leadTransport==='pi'?leadLink(dir):null,
+ deliver=link?(_pane,text)=>push(dir,link,text):pane.deliver,leadState=link?()=>link.state():pane.leadState,
  alert=info=>notify(cfg,info,slack?.userSecret&&info.reason!=='blocked'?async text=>api(await secret(slack,slack.userSecret),'chat.postMessage',{channel:cfg.alertChannel??'@owner-dm',text}):null)}){
  let running=false;
  const trackers=new Map(),paneId=cfg.leadPane;
@@ -64,7 +76,35 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   save(dir,{...e,[field]:new Date(now).toISOString()});
   await alert({id,reason,minutes:Math.round((now-tracker.since)/60000)});
  }
+ // A pi lead answers from its session log. Until the log holds the item it stays 'dispatching' and is asked again.
+ async function hand(e,others,now,held=[]){
+  const holder=await readLease(dir),path=itemPath(dir,e.eventId),prompt=path+'.prompt.txt',text=instructions(e,path);
+  await writeFile(prompt,text,{mode:0o600});
+  const attempt=e.redispatchCount??0;
+  const sending={...e,status:'dispatching',steered:e.steered||others.length>0,epoch:holder?.epoch,alertedAt:undefined,blockedAlertedAt:undefined};
+  save(dir,sending);
+  const answer=holder?await link.deliver({eventId:e.eventId,epoch:holder.epoch,text,
+   ...(e.restarted||attempt?{reminder:{attempt,text:reminder(e,prompt)}}:{})}):'missing';
+  const next=answer==='persisted'?{...sending,status:'submitted',submittedAt:new Date(now).toISOString()}:
+   answer==='queued'?sending:{...e,status:'pending'};
+  save(dir,next);
+  await publish([...held,...others,next]);
+  if(next.status==='pending')await stuck(next,'lead_missing',now);
+  else trackers.delete(e.eventId);
+  return next;
+ }
+ // Items another lead process was holding go out again; their accept no longer counts, a finish still does.
+ async function requeue(){
+  const holder=await readLease(dir);
+  if(!holder)return;
+  for(const e of list(dir).filter(active)){
+   if(e.epoch===holder.epoch||readJson(receipt(dir,e.eventId,'finish')))continue;
+   await rm(receipt(dir,e.eventId,'accept'),{force:true});
+   settle(dir,e,{status:'pending',restarted:true,redispatchCount:0,nudgeCount:0,nudgedAt:undefined,epoch:undefined});
+  }
+ }
  async function submit(e,others,now,held=[]){
+  if(link)return hand(e,others,now,held);
   const path=itemPath(dir,e.eventId),prompt=path+'.prompt.txt';
   await writeFile(prompt,instructions(e,path),{mode:0o600});
   const sending={...e,status:'dispatching',steered:others.length>0,alertedAt:undefined,blockedAlertedAt:undefined};
@@ -88,12 +128,15 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   else trackers.delete(e.eventId);
  }
  async function cycle(now){
+  if(link)await requeue();
   const all=list(dir).filter(e=>!e.digestId&&e.status!=='handled');
   const reserved=new Set(all.filter(e=>e.source==='digest').flatMap(e=>e.members));
-  const entries=all.filter(e=>!reserved.has(e.eventId)).map(e=>active(e)||e.members||e.redispatchCount?reconcile(dir,e):e);
+  const entries=all.filter(e=>!reserved.has(e.eventId)).map(e=>active(e)||e.members||e.redispatchCount||e.restarted?reconcile(dir,e,link):e);
   const current=entries.filter(active),pending=entries.filter(e=>e.status==='pending');
   await publish(current);
   for(const e of entries)if(e.status==='handled')trackers.delete(e.eventId);
+  for(let i=0;i<current.length;i++)if(link&&current[i].status==='dispatching')
+   current[i]=await hand(current[i],current.filter((c,n)=>n!==i&&c.status!=='blocked'),now,current.filter(c=>c.status==='blocked'));
   for(const e of current){
    const patch=await recover(e,cfg,{now,leadState,deliver,command:'~/.dori/bin/inbox'});
    if(patch){

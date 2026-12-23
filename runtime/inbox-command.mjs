@@ -11,7 +11,7 @@ export async function command(action,id,dir=inboxDir()){
  if(!e||e.eventId!==id)throw new Error('unknown_event');
  if(e.status==='handled'||readJson(receipt(dir,id,'finish')))return 'ALREADY_HANDLED '+id;
  // A lease can run out just before the lead reports: work it already did still counts, or it would be handed out again.
- const late=e.status==='pending'&&e.redispatchCount>0;
+ const late=e.status==='pending'&&(e.redispatchCount>0||e.restarted===true);
  if(!late&&!lease(dir,id).length)throw new Error('event_lease_mismatch');
  if(action==='resend'&&e.status!=='blocked')throw new Error('resend_requires_blocked_event');
  const kind=action==='ack'?'finish':action;
