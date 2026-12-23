@@ -7,10 +7,10 @@
 // node linear-decisions.mjs decide <KEY> --question-id <comment id> --decision "<확정 내용>" --at <RFC 3339> --source dm|decision-inbox
 import {readFile} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
+import {readJson,root} from './inbox.mjs';
 
-import {loadDuiConfig} from '/Users/iyen/work/agent-dashboard/src/dui-config.ts';
-// The `결정 대기` label id is team-specific; it comes from dui.config.json.
-export const WAIT_LABEL_ID=(await loadDuiConfig(process.env.DUI_CONFIG??'/Users/iyen/.dori/dui.config.json')).linear.waitLabelId;
+// The `결정 대기` label id is team-specific; dui.config.json overrides the IYEN default.
+export const WAIT_LABEL_ID=readJson(process.env.DUI_CONFIG??root+'/dui.config.json')?.linear.waitLabelId??'30caebed-4361-4abc-83d8-b4153eccbc79';
 const READ_KEY='/Users/iyen/.dori/secrets/hyeonhwangpan-linear-status.key';
 const SOURCES=['decision-inbox','dm'];
 const MARKED='comments(first:50,filter:{body:{startsWith:"[decision-"}}){pageInfo{hasNextPage} nodes{id url body createdAt}}';
