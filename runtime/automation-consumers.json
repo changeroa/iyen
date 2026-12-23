@@ -36,6 +36,14 @@
       }
     },
     {
+      "producer": "com.iyen.dori.stall-sweep",
+      "output": "~/.dori/state/unified-inbox (or state/inbox when slack dispatch is not external) [STALL] events",
+      "consumer": {
+        "type": "launchd",
+        "name": "com.iyen.dori.lead-dispatcher"
+      }
+    },
+    {
       "producer": "com.iyen.dori.automation-health",
       "output": "~/.dori/state/unified-inbox (or state/inbox when slack dispatch is not external) [AUTOMATION] events",
       "consumer": {
