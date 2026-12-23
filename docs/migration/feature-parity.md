@@ -2,6 +2,8 @@
 
 기준일 2026-12-23, IYEN-168. 리드를 OmO에서 upstream pi 1.11.0으로 옮길 때 같게 유지할 기능 목록입니다.
 
+**기준은 지금 도는 라이브 런타임입니다.** 항목 수는 라이브 폴더와 등록된 서비스에서 셌고, 기능과 사용 기록은 12-21에 라이브를 조사한 결과입니다. 링크는 읽기 쉽도록 저장소의 같은 파일을 가리키며, 라이브와 다르면 옆에 표시했습니다. 파일별 해시와 차이는 [라이브 기준](live-baseline.md)에 있습니다.
+
 **계획 단계에서 빠진 것 0**: 현재 항목 240개와 기능 110개에 모두 처리 방향이 있다는 뜻입니다. pi에서 동작을 확인했다는 뜻이 아닙니다.
 
 - 필수 기능 93개: (a) 미검증 82개, (b) 확인된 불일치 11개, 전체 검증이 끝난 것 0개
@@ -50,18 +52,18 @@
 
 | 번호 | 기능 | OmO에서 기대하는 동작 | pi에서 확인할 방법 | 처리 | 판정 |
 |---|---|---|---|---|---|
-| R01 | Slack(iyen) 받기. 소유자·팀 봇 메시지를 수신함에 넣는다 | 허용된 채널의 메시지가 중복 없이 수신함에 한 번 들어가고, 내 글과 허용 밖 채널은 들어가지 않는다<br>근거: [slack-service.mjs](../../runtime/slack-service.mjs), [slack-policy.mjs](../../runtime/slack-policy.mjs), [slack-common.mjs](../../runtime/slack-common.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교<br>있는 테스트: [slack-service.test.mjs](../../runtime/slack-service.test.mjs), [slack-policy.test.mjs](../../runtime/slack-policy.test.mjs), [slack-common.test.mjs](../../runtime/slack-common.test.mjs) | 그대로 | 미검증 |
+| R01 | Slack(iyen) 받기. 소유자·팀 봇 메시지를 수신함에 넣는다 | 허용된 채널의 메시지가 중복 없이 수신함에 한 번 들어가고, 내 글과 허용 밖 채널은 들어가지 않는다<br>근거: [slack-service.mjs](../../runtime/slack-service.mjs), [slack-policy.mjs](../../runtime/slack-policy.mjs), [slack-common.mjs](../../runtime/slack-common.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교<br>있는 테스트: [slack-service.test.mjs](../../runtime/slack-service.test.mjs)(라이브와 다름), [slack-policy.test.mjs](../../runtime/slack-policy.test.mjs), [slack-common.test.mjs](../../runtime/slack-common.test.mjs) | 그대로 | 미검증 |
 | R02 | Slack(DAT) 받기. 같은 프로그램을 다른 설정으로, 주기 조회 방식으로 돌린다 | 조회로 가져온 새 메시지가 한 번씩만 들어가고, 재시작해도 마지막으로 본 곳부터 잇는다<br>근거: [slack-poller.mjs](../../runtime/slack-poller.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교<br>있는 테스트: [slack-poller.test.mjs](../../runtime/slack-poller.test.mjs) | 그대로 | 미검증 |
 | R03 | Slack 수신이 멈추면 다시 켠다 | 수신 상태가 오래되면 서비스를 다시 켠다. 정상일 때는 건드리지 않는다<br>근거: [slack-watchdog.mjs](../../runtime/slack-watchdog.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교 | 그대로 | 미검증 |
 | R04 | Slack 보내기·읽기·고치기, 전송 영수증 확인 | 처리 중인 메시지가 있을 때만 보내고, 보내기 전후 영수증을 남긴다<br>근거: [slack-command.mjs](../../runtime/slack-command.mjs), [slack](../../bin/slack) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교 | 그대로 | 미검증 |
 | R05 | 새 봇 등록과 실제 수신 확인 | 새 봇을 등록하고 실제로 글이 들어오는지까지 확인한 뒤 성공으로 답한다<br>근거: [slack-bot-check.mjs](../../runtime/slack-bot-check.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교<br>있는 테스트: [slack-bot-check.test.mjs](../../runtime/slack-bot-check.test.mjs) | 그대로 | 미검증 |
 | R06 | Telegram 받기·보내기(소유자 1:1, 리드를 부른 그룹 글) | 소유자 1:1 글과 리드를 부른 그룹 글만 들어오고, 답장은 같은 대화로 간다<br>근거: [telegram-service.mjs](../../runtime/telegram-service.mjs), [telegram-command.mjs](../../runtime/telegram-command.mjs), [telegram-common.mjs](../../runtime/telegram-common.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교<br>있는 테스트: [telegram-service.test.mjs](../../runtime/telegram-service.test.mjs), [telegram-policy.test.mjs](../../runtime/telegram-policy.test.mjs) | 그대로 | 미검증 |
-| R07 | Discord 받기·보내기, 음성 첨부 받아쓰기 | 멘션·DM이 들어오고 음성 첨부는 글로 바뀌어 들어온다. 연결이 끊기면 다시 붙는다<br>근거: [discord-service.mjs](../../runtime/discord-service.mjs), [discord-command.mjs](../../runtime/discord-command.mjs), [discord-common.mjs](../../runtime/discord-common.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교<br>있는 테스트: [discord-service.test.mjs](../../runtime/discord-service.test.mjs), [discord-policy.test.mjs](../../runtime/discord-policy.test.mjs) | 그대로 | 미검증 |
+| R07 | Discord 받기·보내기, 음성 첨부 받아쓰기 | 멘션·DM이 들어오고 음성 첨부는 글로 바뀌어 들어온다. 연결이 끊기면 다시 붙는다<br>근거: [discord-service.mjs](../../runtime/discord-service.mjs), [discord-command.mjs](../../runtime/discord-command.mjs), [discord-common.mjs](../../runtime/discord-common.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교<br>있는 테스트: [discord-service.test.mjs](../../runtime/discord-service.test.mjs)(라이브와 다름), [discord-policy.test.mjs](../../runtime/discord-policy.test.mjs) | 그대로 | 미검증 |
 | R08 | 통화 전달 봇이 넘긴 지시 처리 | 소유자 지시로 다루되 원래 대화에 답한다<br>근거: 12-21 사용 기록 조사(저장소에 코드 없음) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교 | pi에 연결 | 미검증 |
-| R09 | 통합 수신함. 접수·종료, 중복 방지, 소유자 먼저, 알림 묶기 | 소유자 글이 먼저 가고, 한 건은 한 번만 접수·종료되며, 알림은 묶어서 간다<br>근거: [lead-dispatcher.mjs](../../runtime/lead-dispatcher.mjs), [inbox.mjs](../../runtime/inbox.mjs), [inbox-command.mjs](../../runtime/inbox-command.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교<br>있는 테스트: [inbox.test.mjs](../../runtime/inbox.test.mjs) | 그대로 | 미검증 |
+| R09 | 통합 수신함. 접수·종료, 중복 방지, 소유자 먼저, 알림 묶기 | 소유자 글이 먼저 가고, 한 건은 한 번만 접수·종료되며, 알림은 묶어서 간다<br>근거: [lead-dispatcher.mjs](../../runtime/lead-dispatcher.mjs), [inbox.mjs](../../runtime/inbox.mjs), [inbox-command.mjs](../../runtime/inbox-command.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교<br>있는 테스트: [inbox.test.mjs](../../runtime/inbox.test.mjs)(라이브와 다름) | 그대로 | 미검증 |
 | R10 | 리드 창에 글을 넣고 일하는 중인지 판단한다 | 창이 쉬는지 판단해 글을 넣고, 쓰던 초안이 있으면 건드리지 않는다<br>근거: [lead-pane.mjs](../../runtime/lead-pane.mjs) | LeadDelivery 명세 + 확장 전달 테스트<br>있는 테스트: [lead-pane.test.mjs](../../runtime/lead-pane.test.mjs) | pi에 연결 | 불일치 |
-| R11 | 전달이 막히면 찾아서 알리거나 다시 보낸다 | 접수되지 않은 전달을 정해진 시간 뒤 알리고, 결과가 불확실하면 자동으로 다시 보내지 않는다<br>근거: [slack-stuck.mjs](../../runtime/slack-stuck.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교<br>있는 테스트: [slack-stuck.test.mjs](../../runtime/slack-stuck.test.mjs) | pi에 연결 | 미검증 |
-| R12 | 개인 이름·채널 번호를 코드와 분리한다 | 코드와 기록에는 역할 이름만 있고, 실제 ID는 보내는 순간에만 쓰인다<br>근거: [index.mjs](../../runtime/aspects/index.mjs), [personal.mjs](../../runtime/aspects/personal.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교<br>있는 테스트: [personal.test.mjs](../../runtime/aspects/personal.test.mjs) | 그대로 | 미검증 |
+| R11 | 전달이 막히면 찾아서 알리거나 다시 보낸다 | 접수되지 않은 전달을 정해진 시간 뒤 알리고, 결과가 불확실하면 자동으로 다시 보내지 않는다<br>근거: [slack-stuck.mjs](../../runtime/slack-stuck.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교<br>있는 테스트: [slack-stuck.test.mjs](../../runtime/slack-stuck.test.mjs)(라이브와 다름) | pi에 연결 | 미검증 |
+| R12 | 개인 이름·채널 번호를 코드와 분리한다 | 코드와 기록에는 역할 이름만 있고, 실제 ID는 보내는 순간에만 쓰인다<br>근거: [index.mjs](../../runtime/aspects/index.mjs), [personal.mjs](../../runtime/aspects/personal.mjs) | 그림자에서 하루치 받은 메시지와 처리 결과를 OmO와 비교<br>있는 테스트: [personal.test.mjs](../../runtime/aspects/personal.test.mjs)(라이브에 없음) | 그대로 | 미검증 |
 | R13 | 작업을 띄우고, 있는 창을 등록하고, 들여다본다 | 보이는 터미널에서 작업이 뜨고 장부에 등록되며, 같은 이름으로 두 번 뜨지 않는다<br>근거: [cli.ts](../../harness/skills/dori-mode/scripts/src/cli.ts) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | pi에 연결 | 미검증 |
 | R14 | 작업 쪽의 진행 보고와 완료 주장, 이의 제기 | 보고·완료 주장·이의가 장부에 남고 리드에게 한 번씩 전달된다<br>근거: [cli.ts](../../harness/skills/dori-mode/scripts/src/cli.ts) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | 그대로 | 미검증 |
 | R15 | 증거를 확인하고 작업을 닫는다 | 완료 조건을 실제로 다시 확인한 뒤에만 닫힌다<br>근거: [cli.ts](../../harness/skills/dori-mode/scripts/src/cli.ts) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | 그대로 | 미검증 |
@@ -72,53 +74,53 @@
 | R20 | 배운 점과 받은 일 기록 | 받은 일과 배운 점이 남고, 다음 작업 지시에 배운 점이 들어간다<br>근거: [cli.ts](../../harness/skills/dori-mode/scripts/src/cli.ts) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | 그대로 | 미검증 |
 | R21 | 재시작 뒤 점검, 장부와 실제 창 대조 | 재시작 뒤 사라진 창, 오래된 감시, 열린 일을 고치지 않고 보여 준다<br>근거: [cli.ts](../../harness/skills/dori-mode/scripts/src/cli.ts) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | pi에 연결 | 미검증 |
 | R22 | PR 작성자 이메일과 테스트 확인 | 커밋 이메일이 틀리거나 테스트가 없는 PR을 찾아낸다<br>근거: [cli.ts](../../harness/skills/dori-mode/scripts/src/cli.ts) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | 그대로 | 미검증 |
-| R23 | 새 세션은 소유자가 보는 Herdr 창에서, 기기는 jomarchy·oracle 먼저 | 새 세션은 소유자가 보는 창에 뜨고, 정해진 기기 순서를 따른다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | pi에 연결 | 미검증 |
+| R23 | 새 세션은 소유자가 보는 Herdr 창에서, 기기는 jomarchy·oracle 먼저 | 새 세션은 소유자가 보는 창에 뜨고, 정해진 기기 순서를 따른다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | pi에 연결 | 미검증 |
 | R24 | herdr-core 터미널에서 작업을 돌린다 | 작업이 터미널에서 계속 살아 있고, 화면 읽기와 말 걸기가 된다<br>근거: [cli.ts](../../harness/skills/dori-mode/scripts/src/cli.ts) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | 그대로 | 미검증 |
 | R25 | Herdr 서버 유지 | 터미널 서버가 재부팅 뒤에도 켜진다<br>근거: 12-21 사용 기록 조사(저장소에 코드 없음) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | 그대로 | 미검증 |
 | R26 | 다른 세션의 시작·쉼·종료를 모아 리드에게 알린다 | 다른 세션이 시작·쉼·종료되면 리드가 한 번 알림을 받는다<br>근거: 12-21 사용 기록 조사(저장소에 코드 없음) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | pi에 연결 | 미검증 |
 | R27 | 브라우저에서 터미널 보기와 새 판 비교 검사 | 브라우저에서 터미널이 보이고, 새 판 비교 결과가 남는다<br>근거: 12-21 사용 기록 조사(저장소에 코드 없음) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | 그대로 | 미검증 |
-| R28 | 긴 일은 넘기고 창구를 비운다 | 긴 일은 작업으로 넘기고, 새 소유자 메시지에 바로 답한다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | pi에 연결 | 미검증 |
-| R29 | 파일별 설치 근거가 있어야 배포 완료로 본다 | 파일별 설치 근거가 없으면 배포 완료라고 하지 않는다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | 그대로 | 미검증 |
-| R30 | 예약 작업과 서비스의 고장을 찾아 알린다 | 돌아야 할 작업이 멈추거나 실패하면 알리고, 같은 고장을 되풀이해 알리지 않는다<br>근거: [automation-health.mjs](../../runtime/automation-health.mjs), [automation-consumers.json](../../runtime/automation-consumers.json) | 그림자에서 pi 리드가 같은 경보를 받는지 비교<br>있는 테스트: [automation-health.test.mjs](../../runtime/automation-health.test.mjs) | 그대로 | 미검증 |
-| R31 | 멈춘 티켓 찾기 | 오래 멈춘 티켓을 알린다. 이 코드는 앞선 결정에 따라 저장소에서 뺐으므로 봇 인계 감시가 같은 경우를 잡는지 확인해야 한다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 그림자에서 pi 리드가 같은 경보를 받는지 비교 | 그대로 | 미검증 |
+| R28 | 긴 일은 넘기고 창구를 비운다 | 긴 일은 작업으로 넘기고, 새 소유자 메시지에 바로 답한다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | pi에 연결 | 미검증 |
+| R29 | 파일별 설치 근거가 있어야 배포 완료로 본다 | 파일별 설치 근거가 없으면 배포 완료라고 하지 않는다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 하네스 테스트 + pi 리드에서 명령 실행 확인 | 그대로 | 미검증 |
+| R30 | 예약 작업과 서비스의 고장을 찾아 알린다 | 돌아야 할 작업이 멈추거나 실패하면 알리고, 같은 고장을 되풀이해 알리지 않는다<br>근거: [automation-health.mjs](../../runtime/automation-health.mjs), [automation-consumers.json](../../runtime/automation-consumers.json)(라이브와 다름) | 그림자에서 pi 리드가 같은 경보를 받는지 비교<br>있는 테스트: [automation-health.test.mjs](../../runtime/automation-health.test.mjs) | 그대로 | 미검증 |
+| R31 | 멈춘 티켓 찾기 | 30분마다 오래 멈춘 티켓을 찾아 리드에게 한 번 알린다<br>근거: 라이브 `runtime/stall-sweep.mjs`(저장소에 없음) | 저장소에 넣은 뒤 기존 테스트 실행 + 그림자에서 라이브와 알림 목록 비교. 봇 인계 감시와 합치더라도 라이브가 알리는 경우를 모두 알리는지 확인 | 그대로 | 미검증 |
 | R32 | 봇이 말한 예상 시간을 넘겼는지 본다 | 봇이 약속한 시간을 넘기면 리드에게 알린다<br>근거: [bot-overdue.mjs](../../bin/bot-overdue.mjs) | 기존 테스트 + 상시 서비스로 옮긴 뒤 그림자 비교 | pi에 연결 | 미검증 |
 | R33 | 맥 전체 감시(Netdata) 경보 전달 | 경보가 오면 내용을 잃지 않고 리드에게 전달한다<br>근거: [netdata-notify.mjs](../../runtime/netdata-notify.mjs) | 그림자에서 pi 리드가 같은 경보를 받는지 비교 | 그대로 | 미검증 |
 | R34 | 팀 규칙을 LEAD.md에 맞춘다 | 팀 규칙이 바뀌면 규칙 문서의 정해진 구역만 바뀐다<br>근거: [lead-sync.sh](../../runtime/policy-sync/lead-sync.sh) | 그림자에서 pi 리드가 같은 경보를 받는지 비교 | 그대로 | 미검증 |
-| R35 | 예상 시간 자료용 세션 기록 모으기 | 하루치 세션 시간 기록이 빠짐없이 모인다. 기록 형식이 pi로 바뀌어도 읽힌다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 그림자에서 pi 리드가 같은 경보를 받는지 비교 | pi에 연결 | 미검증 |
-| R36 | 세션 기록을 관측 서버로 보내기 | 세션 기록이 관측 서버에 쌓인다. 지금은 꺼져 있어 계속 쓸지부터 정해야 한다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 그림자에서 pi 리드가 같은 경보를 받는지 비교 | pi에 연결 | 미검증 |
-| R37 | 위험한 명령 검사와 기록 | 모든 명령 실행 전에 검사하고 기록한다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 도구별 허용·차단 테스트 + 검사기 고장 때 동작 비교 | pi에 연결 | 미검증 |
+| R35 | 예상 시간 자료용 세션 기록 모으기 | 하루치 세션 시간 기록이 빠짐없이 모인다. 기록 형식이 pi로 바뀌어도 읽힌다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 그림자에서 pi 리드가 같은 경보를 받는지 비교 | pi에 연결 | 미검증 |
+| R36 | 세션 기록을 관측 서버로 보내기 | 세션 기록이 관측 서버에 쌓인다. 지금은 꺼져 있어 계속 쓸지부터 정해야 한다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 그림자에서 pi 리드가 같은 경보를 받는지 비교 | pi에 연결 | 미검증 |
+| R37 | 위험한 명령 검사와 기록 | 모든 명령 실행 전에 검사하고 기록한다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 도구별 허용·차단 테스트 + 검사기 고장 때 동작 비교 | pi에 연결 | 미검증 |
 | R38 | 실행기. 명령·정해진 글·에이전트를 돌리고 실패를 알린다 | 예약 시각에 한 번 돌고, 실패하면 이유와 함께 알린다. 에이전트 작업은 OmO 대신 pi로 돌린다<br>근거: [run-job](../../cron/bin/run-job), [node](../../cron/bin/node), [jobs.mjs](../../cron/lib/jobs.mjs) | 작업별 예행 실행(보내기 금지)과 결과 비교 | pi에 연결 | 미검증 |
 | R39 | 비공개 예약 작업 A (에이전트, 하루 여러 번) | 정해진 시각에 알림이 간다. 지금은 등록이 풀려 있어 의도인지 확인해야 한다<br>근거: [jobs.mjs](../../cron/lib/jobs.mjs) | 작업별 예행 실행(보내기 금지)과 결과 비교 | pi에 연결 | 미검증 |
 | R40 | 비공개 예약 작업 B (명령 + 에이전트, 매일) | 매일 자료를 정리하고, 애매한 건은 소유자 결정을 기다린다<br>근거: [jobs.mjs](../../cron/lib/jobs.mjs) | 작업별 예행 실행(보내기 금지)과 결과 비교 | pi에 연결 | 미검증 |
 | R41 | 비공개 예약 작업 C (명령 + 에이전트, 매달) | 매달 자료를 요청하고 도착한 메일을 가져온다<br>근거: [jobs.mjs](../../cron/lib/jobs.mjs) | 작업별 예행 실행(보내기 금지)과 결과 비교 | pi에 연결 | 미검증 |
-| R42 | 인스타 릴스 올리기 | 하루 세 번, 정해진 시각에 한 번씩만 올린다<br>근거: [ig-post-reel.mjs](../../cron/lib/ig-post-reel.mjs) | 작업별 예행 실행(보내기 금지)과 결과 비교 | pi에 연결 | 미검증 |
+| R42 | 인스타 릴스 올리기 | 하루 세 번, 정해진 시각에 한 번씩만 올린다(저장소 코드는 하루 한 건이라 라이브 것을 가져와야 한다)<br>근거: [ig-post-reel.mjs](../../cron/lib/ig-post-reel.mjs)(라이브와 다름) | 작업별 예행 실행(보내기 금지)과 결과 비교 | pi에 연결 | 미검증 |
 | R43 | 비공개 예약 작업 D (에이전트, 매일) | 매일 아침 글 하나를 보낸다<br>근거: [jobs.mjs](../../cron/lib/jobs.mjs) | 작업별 예행 실행(보내기 금지)과 결과 비교 | pi에 연결 | 미검증 |
 | R44 | 비공개 예약 작업 E (에이전트, 매일) | 매일 아침 글 하나를 보낸다<br>근거: [jobs.mjs](../../cron/lib/jobs.mjs) | 작업별 예행 실행(보내기 금지)과 결과 비교 | pi에 연결 | 미검증 |
 | R45 | Cloudflare 보안 점검 | 매주 점검 결과를 보내고, 보안 설정은 바꾸지 않는다<br>근거: [jobs.mjs](../../cron/lib/jobs.mjs) | 작업별 예행 실행(보내기 금지)과 결과 비교 | pi에 연결 | 미검증 |
 | R46 | 디스크 감시 | 디스크가 기준보다 부족할 때만 에이전트를 돌려 알린다<br>근거: [jobs.mjs](../../cron/lib/jobs.mjs) | 작업별 예행 실행(보내기 금지)과 결과 비교 | pi에 연결 | 미검증 |
 | R47 | 팀 규칙 검토 글 올리기 | 검토할 것이 있을 때 글을 한 번만 올린다. 전송 결과가 불확실하면 다시 올리지 않는다<br>근거: [policy-review-gate.mjs](../../cron/lib/policy-review-gate.mjs), [policy-review-post.mjs](../../cron/lib/policy-review-post.mjs) | 작업별 예행 실행(보내기 금지)과 결과 비교 | pi에 연결 | 미검증 |
-| R48 | 소유자 결정 대기를 Linear 라벨로 관리한다 | 라벨이 붙은 이슈만 결정 대기로 보고, 조회가 실패하면 '없음'으로 처리하지 않는다<br>근거: [linear-decisions.mjs](../../runtime/linear-decisions.mjs) | 기존 테스트 + 읽기 전용 실행 결과 비교<br>있는 테스트: [linear-decisions.test.mjs](../../runtime/linear-decisions.test.mjs) | 그대로 | 미검증 |
-| R49 | 결정 목록을 보드로 보낸다 | 열린 결정 목록이 보드와 같다<br>근거: [dui-decisions-sync.mjs](../../runtime/dui-decisions-sync.mjs) | 기존 테스트 + 읽기 전용 실행 결과 비교 | 그대로 | 미검증 |
-| R50 | 지금 하는 일을 보드로 보낸다 | 지금 도는 작업만 보드에 보이고 민감한 내용은 가려진다<br>근거: [dui-now-sync.mjs](../../runtime/dui-now-sync.mjs) | 기존 테스트 + 읽기 전용 실행 결과 비교 | 그대로 | 미검증 |
+| R48 | 소유자 결정 대기를 Linear 라벨로 관리한다 | 라벨이 붙은 이슈만 결정 대기로 보고, 조회가 실패하면 '없음'으로 처리하지 않는다<br>근거: [linear-decisions.mjs](../../runtime/linear-decisions.mjs)(라이브와 다름) | 기존 테스트 + 읽기 전용 실행 결과 비교<br>있는 테스트: [linear-decisions.test.mjs](../../runtime/linear-decisions.test.mjs) | 그대로 | 미검증 |
+| R49 | 결정 목록을 보드로 보낸다 | 열린 결정 목록이 보드와 같다<br>근거: [dui-decisions-sync.mjs](../../runtime/dui-decisions-sync.mjs)(라이브와 다름) | 기존 테스트 + 읽기 전용 실행 결과 비교 | 그대로 | 미검증 |
+| R50 | 지금 하는 일을 보드로 보낸다 | 지금 도는 작업만 보드에 보이고 민감한 내용은 가려진다<br>근거: [dui-now-sync.mjs](../../runtime/dui-now-sync.mjs)(라이브와 다름) | 기존 테스트 + 읽기 전용 실행 결과 비교 | 그대로 | 미검증 |
 | R51 | 보드에서 고른 답을 받는다 | 고른 답이 한 번만 기록되고, 기록에 실패하면 다음에 다시 시도한다<br>근거: [dui-answers-poll.mjs](../../runtime/dui-answers-poll.mjs) | 기존 테스트 + 읽기 전용 실행 결과 비교<br>있는 테스트: [dui-answers-poll.test.mjs](../../runtime/dui-answers-poll.test.mjs) | 그대로 | 미검증 |
 | R52 | 보드에 쓴 글을 받고 답한다 | 보드 글이 한 번만 들어오고 답은 원래 글 아래에 달린다<br>근거: [dui-messages.mjs](../../runtime/dui-messages.mjs) | 기존 테스트 + 읽기 전용 실행 결과 비교<br>있는 테스트: [dui-messages.test.mjs](../../runtime/dui-messages.test.mjs) | 그대로 | 미검증 |
-| R53 | 보드에 보일 글에서 민감한 내용을 가린다 | 비밀값, 연락처, 개인 식별 값이 보드에 나가지 않는다<br>근거: [dui-redact.mjs](../../runtime/dui-redact.mjs) | 기존 테스트 + 읽기 전용 실행 결과 비교<br>있는 테스트: [dui-redact.test.mjs](../../runtime/dui-redact.test.mjs) | 그대로 | 미검증 |
+| R53 | 보드에 보일 글에서 민감한 내용을 가린다 | 비밀값, 연락처, 개인 식별 값이 보드에 나가지 않는다<br>근거: [dui-redact.mjs](../../runtime/dui-redact.mjs)(라이브와 다름) | 기존 테스트 + 읽기 전용 실행 결과 비교<br>있는 테스트: [dui-redact.test.mjs](../../runtime/dui-redact.test.mjs) | 그대로 | 미검증 |
 | R54 | 리드를 보드에 등록한다 | 보드에 리드가 실제 실행 프로그램 이름으로 보인다<br>근거: [dui-connect.mjs](../../runtime/dui-connect.mjs) | 기존 테스트 + 읽기 전용 실행 결과 비교 | pi에 연결 | 미검증 |
-| R55 | 전체 규칙 문서 | 시작할 때 개인 구역까지 채워진 규칙 전문을 읽는다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | pi에 연결 | 미검증 |
-| R56 | 보고 말투와 Slack 서식, 호칭 | 정해진 말투, 서식, 호칭으로 보고한다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | 그대로 | 미검증 |
-| R57 | 비밀번호는 서비스 계정으로만 | 정해진 서비스 계정으로만 비밀값을 읽고 화면에 내보이지 않는다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | 그대로 | 미검증 |
-| R58 | 팀원·손님 권한과 대화방 운영 규칙 | 사람과 대화방에 따라 허용된 일만 하고, 나머지는 소유자에게 확인한다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | 그대로 | 미검증 |
-| R59 | 팀 일은 티켓과 새 스레드로 넘기고 끝까지 닫는다 | 팀 일은 티켓과 새 스레드로 넘기고, 결과를 확인한 뒤 닫는다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | pi에 연결 | 미검증 |
-| R60 | 코드로 막지 않는다 | 행동은 규칙과 판단으로 이끌고, 코드로 막는 장치를 늘리지 않는다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | 그대로 | 미검증 |
-| R61 | 팀 감독 규칙(감시, 먼저 고치기, 창구, 기록, 개선, 누락) | 늦은 일을 먼저 찾아 확인하고 결과를 기록한다<br>근거: [LEAD.md](../../runtime/LEAD.md) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | pi에 연결 | 미검증 |
+| R55 | 전체 규칙 문서 | 시작할 때 개인 구역까지 채워진 규칙 전문을 읽는다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | pi에 연결 | 미검증 |
+| R56 | 보고 말투와 Slack 서식, 호칭 | 정해진 말투, 서식, 호칭으로 보고한다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | 그대로 | 미검증 |
+| R57 | 비밀번호는 서비스 계정으로만 | 정해진 서비스 계정으로만 비밀값을 읽고 화면에 내보이지 않는다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | 그대로 | 미검증 |
+| R58 | 팀원·손님 권한과 대화방 운영 규칙 | 사람과 대화방에 따라 허용된 일만 하고, 나머지는 소유자에게 확인한다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | 그대로 | 미검증 |
+| R59 | 팀 일은 티켓과 새 스레드로 넘기고 끝까지 닫는다 | 팀 일은 티켓과 새 스레드로 넘기고, 결과를 확인한 뒤 닫는다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | pi에 연결 | 미검증 |
+| R60 | 코드로 막지 않는다 | 행동은 규칙과 판단으로 이끌고, 코드로 막는 장치를 늘리지 않는다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | 그대로 | 미검증 |
+| R61 | 팀 감독 규칙(감시, 먼저 고치기, 창구, 기록, 개선, 누락) | 늦은 일을 먼저 찾아 확인하고 결과를 기록한다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | pi에 연결 | 미검증 |
 | R62 | Excalidraw 연결 | 그림 도구 목록이 보이고 읽기 호출이 된다<br>근거: [excalidraw-account-mcp](../../bin/excalidraw-account-mcp) | pi 리드에서 한 번 실행해 확인 | pi에 연결 | 미검증 |
 | R63 | skillar npm 배포 | 배포 스크립트가 같은 인자로 돈다<br>근거: [skillar-npm-publish.sh](../../bin/skillar-npm-publish.sh) | pi 리드에서 한 번 실행해 확인 | 그대로 | 미검증 |
 | R64 | 카카오톡용 pi 에이전트 | 이미 pi로 도는 별도 서비스라 리드 전환에 영향을 받지 않는다<br>근거: 12-21 사용 기록 조사(저장소에 코드 없음) | pi 리드에서 한 번 실행해 확인 | 그대로 | 미검증 |
-| R65 | 코드 시험과 시험 자료 | OmO 화면 견본 6개가 하던 검증을 pi 이벤트 견본이 대신한다<br>근거: 12-21 사용 기록 조사(저장소에 코드 없음) | pi 리드에서 한 번 실행해 확인<br>있는 테스트: [automation-health.test.mjs](../../runtime/automation-health.test.mjs), [discord-policy.test.mjs](../../runtime/discord-policy.test.mjs), [discord-service.test.mjs](../../runtime/discord-service.test.mjs) | pi에 연결 | 미검증 |
+| R65 | 코드 시험과 시험 자료 | OmO 화면 견본 6개가 하던 검증을 pi 이벤트 견본이 대신한다<br>근거: 12-21 사용 기록 조사(저장소에 코드 없음) | pi 리드에서 한 번 실행해 확인<br>있는 테스트: [automation-health.test.mjs](../../runtime/automation-health.test.mjs), [discord-policy.test.mjs](../../runtime/discord-policy.test.mjs), [discord-service.test.mjs](../../runtime/discord-service.test.mjs)(라이브와 다름) | pi에 연결 | 미검증 |
 | R66 | 일하는 중에 끼어들기 | 작업 중에 온 소유자 메시지가 지금 도는 도구가 끝난 직후 들어가고, 입력창에 쓰던 글은 그대로 남는다<br>근거: 12-21 사용 기록 조사(저장소에 코드 없음) | LeadDelivery 명세 + 확장 테스트(작업 중 전달, 초안 유지, 재시작 뒤 중복 없음) + 그림자에서 끼어들기 건수 비교 | pi에 연결 | 미검증 |
 | R67 | 조건이 되면 깨우기(감시, N분 뒤 다시 보기, 날짜 알림) | 명령 출력, 파일 변화, N분 뒤, 날짜 조건을 걸어 두면 조건이 될 때 한 번 깨운다. 재시작해도 남는다(3일 217회)<br>근거: 12-21 사용 기록 조사(저장소에 코드 없음) | WakeAlarm 명세 + 저장소 테스트(발화 중 강제 종료, 취소, 재시작) + 그림자에서 OmO 알람과 발화 비교 | 새로 만듦 | 불일치 |
 | R68 | 뒤에서 도는 명령이 끝나면 알려 주기 | 긴 명령을 뒤로 돌리고, 끝나면 종료 코드와 마지막 출력으로 알려 준다(3일 371건)<br>근거: 12-21 사용 기록 조사(저장소에 코드 없음) | 배경 실행 도구 테스트(정상 종료, 실패, 재시작 뒤 완료) + 그림자 비교 | 새로 만듦 | 불일치 |
-| R69 | 코드로 여러 일을 한 번에 하기 | 아래 R69-1~R69-6를 모두 만족한다<br>근거: 12-21 사용 기록 조사(저장소에 코드 없음) | R69-1~R69-6를 각각 통과해야 통과 | pi에 연결 | 불일치 |
+| R69 | 코드로 여러 일을 한 번에 하기 | 아래 R69-1~R69-6을 모두 만족한다<br>근거: 12-21 사용 기록 조사(저장소에 코드 없음) | R69-1~R69-6을 각각 통과해야 통과 | pi에 연결 | 불일치 |
 | R69-1 | └ 여러 도구 병렬 호출 | 서로 독립인 호출이 함께 돌고, 하나가 실패해도 나머지 결과와 실패 이유가 모두 남는다 | 성공 2건과 실패 1건을 함께 불러 결과 3개와 겹친 실행 시간을 확인 | pi에 연결 | 미검증 |
 | R69-2 | └ 셀 사이 값 유지 | 앞 셀에서 만든 값을 다음 셀에서 그대로 쓴다 | 값 저장 뒤 다음 호출에서 읽기, 재시작 뒤 읽기, 1 MiB 넘는 값은 파일로 넘겨 같은 내용인지 비교 | pi에 연결 | 불일치(작은 JSON 값만 이어짐) |
 | R69-3 | └ 파일 읽고 쓰기 | 셀에서 파일을 쓰고 읽으면 내용이 바이트까지 같다. 없는 파일은 오류로 알 수 있다 | 셀에서 읽기·쓰기 도구로 한글과 큰 파일을 왕복해 해시 비교, 없는 파일 오류 확인 | pi에 연결 | 불일치(직접 접근 불가, 도구를 거쳐야 함) |
