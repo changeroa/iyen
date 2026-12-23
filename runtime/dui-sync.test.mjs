@@ -1,0 +1,75 @@
+// Runs both DUI sync scripts as launchd does, on a machine that has only this repository.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
+import {chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {delimiter, join} from 'node:path';
+import {promisify} from 'node:util';
+
+const exec = promisify(execFile);
+const LABEL = '11111111-1111-4111-8111-111111111111';
+const at = new Date().toISOString();
+const issue = (n, state, labels, comments = []) => ({
+  identifier: `IYEN-${n}`, title: `작업 ${n}`, url: `https://linear.app/iyen-team/issue/IYEN-${n}`, updatedAt: at, description: null,
+  state, assignee: {name: 'dev', displayName: 'dev'}, delegate: null,
+  labels: {nodes: labels.map(id => ({id}))}, comments: {pageInfo: {hasNextPage: false}, nodes: comments},
+});
+const question = {id: 'c1', url: 'https://linear.app/iyen-team/issue/IYEN-1#comment-c1', createdAt: '2026-12-16T00:00:00.000Z',
+  body: '[decision-question:v1]\n- 질문: 배포를 승인할까요?\n- 선택지 1: 승인\n- 선택지 2: 보류\n- 추천: 1\n- 이유: 영향이 없습니다.'};
+const waiting = issue(1, {name: 'In Review', type: 'started'}, [LABEL], [question]);
+const moving = issue(2, {name: 'In Progress', type: 'started'}, []);
+const page = nodes => ({pageInfo: {hasNextPage: false}, nodes});
+
+async function sync(t, script, linear) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'dui-sync-')));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const file = async (name, value) => {
+    await writeFile(join(dir, name), typeof value === 'string' ? value : JSON.stringify(value));
+    return join(dir, name);
+  };
+  await cp(import.meta.dirname, join(dir, 'runtime'), {recursive: true});
+  await mkdir(join(dir, 'lanes/demo'), {recursive: true});
+  await mkdir(join(dir, 'bin'));
+  await file('bin/herdr-core', '#!/bin/sh\necho \'{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"finished"}]}\'\n');
+  await chmod(join(dir, 'bin/herdr-core'), 0o755);
+  const lane = {title: '동기화 점검', thread: 'slack:C000TEST/1700000000.000100', openedAt: at, status: 'working'};
+  await file('lanes/demo.json', {...lane, key: 'demo', pane: 't1', brief: await file('brief.md', '# 보드 동기화 점검\n')});
+  await file('lanes/gone.json', {...lane, key: 'gone', pane: 't2', brief: ''});
+  await file('lanes/demo/reports.jsonl', JSON.stringify({type: 'report', kind: 'blocker', text: '승인이 필요해요', at}) + '\n');
+  const env = {
+    PATH: [join(dir, 'bin'), process.env.PATH].join(delimiter), HOME: dir,
+    TEST_LINEAR_DATA: await file('linear.json', linear), TEST_CALLS: await file('calls', ''),
+    LINEAR_READ_KEY_FILE: await file('linear.key', 'test-key'),
+    DORI_SLACK_CONFIG: await file('slack.json', {userSecret: 'user', tokenFiles: {user: await file('slack.token', 'test-token')}}),
+    DUI_CONFIG: await file('dui.json', {ingestUrl: 'https://dui.invalid/api/ingest/now', linear: {teamKey: 'IYEN', waitLabelId: LABEL},
+      paths: {lanes: join(dir, 'lanes'), explain: join(dir, 'explain.json'), worklog: join(dir, 'worklog.jsonl'), ingestToken: join(dir, 'unused')},
+      asksOwnerPattern: '승인해 주세요'}),
+  };
+  const run = join(dir, 'runtime');
+  const {stdout} = await exec('bun', ['--preload', join(run, 'fixtures/dui-sync-network.mjs'), join(run, script), '--dry-run', '--dump', join(dir, 'body.json')],
+    {env, cwd: dir, timeout: 20_000});
+  const lines = (await readFile(join(dir, 'calls'), 'utf8')).trim().split('\n');
+  return {summary: JSON.parse(stdout), body: JSON.parse(await readFile(join(dir, 'body.json'), 'utf8')), calls: [...new Set(lines)].sort()};
+}
+
+test('decision sync builds the owner and QA lists from the labelled issue', async t => {
+  const {summary, body, calls} = await sync(t, 'dui-decisions-sync.mjs', {issues: page([waiting])});
+  assert.deepEqual([summary.mode, summary.owner, summary.missingQuestion], ['dry-run', 1, 0]);
+  const [row] = body.owner;
+  assert.deepEqual([row.value, row.question, row.rec, row.options, row.registeredOn, row.url],
+    ['IYEN-1', '배포를 승인할까요?', '1. 승인', ['1. 승인', '2. 보류'], '2026-12-16', {state: 'open', url: question.url}]);
+  assert.deepEqual(Object.keys(body.qa[0]).sort(), ['rec', 'statusCategory', 'title', 'url', 'value']);
+  assert.deepEqual(calls, ['api.linear.app/graphql']);
+});
+
+test('now sync shows the live lane and the open tickets, and leaves out the finished terminal', async t => {
+  const {summary, body, calls} = await sync(t, 'dui-now-sync.mjs', {waiting: page([waiting]), moving: page([waiting, moving]), decided: page([])});
+  assert.deepEqual([summary.mode, summary.lanes, summary.tickets, summary.openDecisions], ['dry-run', 1, 2, 1]);
+  const byId = Object.fromEntries(body.items.map(item => [item.id, item]));
+  assert.deepEqual(Object.keys(byId).sort(), ['IYEN-1', 'IYEN-2', 'demo']);
+  assert.deepEqual([byId.demo.state, byId.demo.explain.what, byId.demo.explain.blocker], ['blocked', '보드 동기화 점검', '승인이 필요해요']);
+  assert.equal(byId.demo.url, 'https://slack.com/archives/C000TEST/p1700000000000100');
+  assert.deepEqual([byId['IYEN-1'].state, byId['IYEN-1'].explain.decisions[0].id, byId['IYEN-2'].state], ['waiting', 'IYEN-1:q-c1', 'progress']);
+  assert.deepEqual(calls, ['api.linear.app/graphql', 'slack.com/api/conversations.info']);
+});
