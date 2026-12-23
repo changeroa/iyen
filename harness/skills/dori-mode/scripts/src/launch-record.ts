@@ -21,6 +21,8 @@ export const recordLaunch = async (deps: FlowDeps, lane: Lane, pane: string): Pr
   const hook = deps.config.hooks.laneLaunched;
   if (!hook) return "";
   // The agent starts after this, so a hook that hangs must not hold the lane.
-  const r = await deps.run(fill(hook, { key: lane.key, terminal: pane, thread: lane.thread }), { timeoutMs: HOOK_TIMEOUT_MS });
+  const r = await deps.run(fill(hook, { key: lane.key, terminal: pane, thread: lane.thread }), {
+    timeoutMs: HOOK_TIMEOUT_MS,
+  });
   return r.code === 0 ? "" : ` (laneLaunched hook failed: ${(r.err || r.out).slice(0, 160)})`;
 };
