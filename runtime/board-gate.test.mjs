@@ -1,0 +1,122 @@
+// Rehearses the rollback in docs/LIVE-ROLLOUT.md in a home of its own: a scheduled run comes between every two steps.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
+import {chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {delimiter, join} from 'node:path';
+import {promisify} from 'node:util';
+
+const exec = promisify(execFile);
+const GATE = join(import.meta.dirname, '../bin/board-gate');
+const NOW = 'com.iyen.dori.cron.dui-now', DECISIONS = 'com.iyen.dori.cron.dui-decisions-daily';
+const SCRIPT = {[NOW]: 'dui-now-sync.mjs', [DECISIONS]: 'dui-decisions-sync.mjs'};
+const NAME = '홍길동전';
+const LAUNCHCTL = `#!/bin/sh
+s="$HOME/launchd"; l="\${2##*/}"
+case "$1" in
+ print) [ -e "$s/loaded/$l" ];;
+ bootout) rm "$s/loaded/$l";;
+ disable) touch "$s/disabled/$l";;
+ enable) rm -f "$s/disabled/$l";;
+ bootstrap) l=$(basename "$3" .plist); [ -e "$3" ] && [ ! -e "$s/disabled/$l" ] && touch "$s/loaded/$l";;
+esac
+`;
+// The two generations of the sync, reduced to what they do with the list.
+const sync = mask => `import {readFileSync, appendFileSync, writeFileSync} from 'node:fs';
+const home = process.env.HOME, text = readFileSync(home + '/private.txt', 'utf8');
+let list; try { list = JSON.parse(readFileSync(home + '/list.json', 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+const body = JSON.stringify({items: [${mask}].filter(Boolean)}), at = process.argv.indexOf('--dump');
+if (at > 0) writeFileSync(process.argv[at + 1], body); else appendFileSync(home + '/posts', body + '\\n');
+`;
+const NEW = sync(`list && Object.entries(list).reduce((t, [from, to]) => t.replaceAll(from, to), text).slice(0, 200)`);
+const OLD = sync(`(() => { if (list && !Array.isArray(list)) throw new Error('redact_terms_invalid'); return (list ?? []).reduce((t, x) => t.replaceAll(x, '[가림]'), text.slice(0, 200)); })()`);
+
+async function setup(t, text = `${NAME}이 부탁한 일`) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'board-gate-')));
+  t.after(() => rm(home, {recursive: true, force: true}));
+  const at = name => join(home, name);
+  for (const dir of ['bin', 'launchd/loaded', 'launchd/disabled', 'Library/LaunchAgents', '.dori/runtime']) await mkdir(at(dir), {recursive: true});
+  await writeFile(at('bin/launchctl'), LAUNCHCTL);
+  await chmod(at('bin/launchctl'), 0o755);
+  await writeFile(at('private.txt'), text);
+  await writeFile(at('posts'), '');
+  await writeFile(at('list.json'), JSON.stringify({[NAME]: '@dev'}));
+  for (const label of Object.keys(SCRIPT)) {
+    await writeFile(at(`Library/LaunchAgents/${label}.plist`), '');
+    await writeFile(at(`launchd/loaded/${label}`), '');
+  }
+  const env = {HOME: home, PATH: [at('bin'), process.env.PATH].join(delimiter)};
+  const put = async code => { for (const script of Object.values(SCRIPT)) await writeFile(at('.dori/runtime/' + script), code); };
+  await put(NEW);
+  return {
+    at, put,
+    on: async () => (await readdir(at('launchd/loaded'))).sort(),
+    disabled: async () => (await readdir(at('launchd/disabled'))).sort(),
+    gate: (...args) => exec('bun', [GATE, ...args], {env, timeout: 60_000}).then(r => r.stdout.trim(), e => e.stderr.trim()),
+    /** launchd reaches the next run time: every job that is loaded runs. Returns what was sent since the last one. */
+    async scheduled() {
+      await writeFile(at('posts'), '');
+      for (const label of await readdir(at('launchd/loaded'))) await exec('bun', [at('.dori/runtime/' + SCRIPT[label])], {env}).catch(() => {});
+      return readFile(at('posts'), 'utf8');
+    },
+  };
+}
+
+test('no scheduled run during the rollback sends anything, and the board returns only masked', async t => {
+  const h = await setup(t);
+  assert.match(await h.scheduled(), /@dev이 부탁한 일/);
+
+  assert.equal(await h.gate('stop'), 'STOPPED');
+  assert.deepEqual([await h.on(), await h.disabled()], [[], [DECISIONS, NOW]]);
+  const quiet = async step => assert.equal(await h.scheduled(), '', step);
+  await quiet('stopped');
+  await h.put(OLD);
+  await quiet('old code back');
+  await rename(h.at('list.json'), h.at('approved.json'));
+  await quiet('list moved away');
+
+  assert.match(await h.gate('resume', '--terms', h.at('approved.json')), /^not_masked: dui-now-sync\.mjs, 1 texts$/);
+  await quiet('refused');
+  await writeFile(h.at('list.json'), JSON.stringify([NAME]));
+  await quiet('list in the old form');
+
+  assert.equal(await h.gate('resume', '--terms', h.at('approved.json')), 'RESUMED');
+  assert.deepEqual([await h.on(), await h.disabled()], [[DECISIONS, NOW], []]);
+  const sent = await h.scheduled();
+  assert.match(sent, /\[가림\]이 부탁한 일/);
+  assert.equal(sent.includes(NAME), false);
+});
+
+test('without the stop, a run between the steps would send the name', async t => {
+  const h = await setup(t);
+  await h.put(OLD);
+  await rm(h.at('list.json'));
+  assert.match(await h.scheduled(), new RegExp(NAME));
+});
+
+test('a name the old code cut in half keeps the board off', async t => {
+  const h = await setup(t, 'ㄱ'.repeat(198) + NAME);
+  await h.gate('stop');
+  await h.put(OLD);
+  await writeFile(h.at('approved.json'), JSON.stringify({[NAME]: '@dev'}));
+  await writeFile(h.at('list.json'), JSON.stringify([NAME]));
+  assert.match(await h.gate('resume', '--terms', h.at('approved.json')), /^not_masked/);
+  assert.deepEqual(await h.on(), []);
+});
+
+test('the board stays off without a usable approved list or a board to look at', async t => {
+  const h = await setup(t);
+  assert.match(await h.gate('resume', '--terms', h.at('list.json')), /^stop_first/);
+  await h.gate('stop');
+  for (const [name, text] of Object.entries({empty: '{}', array: JSON.stringify([NAME]), broken: `{"${NAME}`})) {
+    await writeFile(h.at(name), text);
+    const said = await h.gate('resume', '--terms', h.at(name));
+    assert.notEqual(said, 'RESUMED', name);
+    assert.equal(said.includes(NAME), false, name);
+  }
+  assert.equal(await h.gate('resume', '--terms', h.at('nothing')), 'terms_unreadable');
+  await h.put('process.exit(1)');
+  assert.match(await h.gate('resume', '--terms', h.at('list.json')), /^board_not_built/);
+  assert.deepEqual(await h.on(), []);
+});

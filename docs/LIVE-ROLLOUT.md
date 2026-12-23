@@ -15,7 +15,16 @@ launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖�
 
 - 두 파일의 **경로를 바꾸거나 지우지 않습니다.** `~/.dori/runtime`이나 `~/.dori/cron`을 통째로 교체할 때 `stall-sweep.mjs`가 빠지면 서비스는 등록된 채 30분마다 실패합니다. `main`에는 이 파일이 없었고 #113이 다시 넣었습니다.
 - 릴스 코드는 `ig-post-reel.mjs`와 `reel-queue.mjs`를 함께 옮깁니다. 하나만 옮기면 실행이 실패합니다.
-- plist는 고치지 않습니다. `launchctl bootout`이나 `bootstrap`도 필요 없습니다.
+- plist는 고치지 않습니다. 이 두 서비스에는 `launchctl bootout`이나 `bootstrap`도 필요 없습니다. **보드 동기화만 예외로**, 코드나 목록을 건드리기 전에 끕니다(아래 절차).
+
+## 보드 동기화 끄고 켜기
+
+공유 보드로 보내는 예약은 `com.iyen.dori.cron.dui-now`(5분마다)와 `com.iyen.dori.cron.dui-decisions-daily`(15분마다) 두 개입니다. 코드와 목록이 서로 맞지 않는 순간에 한 번만 돌아도 비공개 글이 나갈 수 있습니다. 그래서 **반영할 때도 되돌릴 때도 먼저 끄고, 가려지는 것을 확인한 뒤에만 켭니다.**
+
+- `bin/board-gate stop`: 두 예약을 끄고 재부팅해도 켜지지 않게 막습니다. 돌고 있던 실행이 끝난 뒤 `STOPPED`를 냅니다. 다른 말이 나오면 다음 단계로 가지 않습니다.
+- `bin/board-gate resume --terms <승인된 목록>`: 지금 놓인 코드로 두 보드를 보내지 않고 만들어 봅니다. 승인된 목록의 말이나 잘린 이름이 하나라도 있으면 켜지 않고 이유를 냅니다. 목록의 말은 출력하지 않습니다.
+
+두 명령은 **저장소 폴더에서** 실행합니다. `~/.dori/runtime`은 바뀌는 쪽이라 쓰지 않습니다. `launchctl`로 직접 켜지 않습니다.
 
 ## 반영 전
 
@@ -49,20 +58,36 @@ launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖�
    umask 077; bun runtime/dui-now-sync.mjs --dry-run --dump /tmp/board.json
    ```
 
-   요약의 `redactTerms`가 목록의 개수와 같고 `privateWithheld`가 0이어야 합니다. `null`이면 목록을 쓰지 못한 것입니다. 목록의 말이 하나라도 남으면 명령이 `redact_incomplete`로 멈추고 보내지 않습니다. 확인한 뒤 `/tmp/board.json`을 지웁니다.
+   이 명령은 저장소의 새 코드를 돌립니다. 요약의 `redactTerms`가 목록의 개수와 같고 `privateWithheld`가 0이어야 합니다. `null`이면 목록을 쓰지 못한 것입니다. 목록의 말이 하나라도 남으면 명령이 `redact_incomplete`로 멈추고 보내지 않습니다. 확인한 뒤 `/tmp/board.json`을 지웁니다.
+6. `bin/board-gate stop`을 실행하고 `STOPPED`를 확인한 다음 파일을 옮깁니다.
 
 ## 반영 뒤
 
 1. 위 2번 명령을 `/tmp/schedule-before.txt` 대신 `/tmp/schedule-after.txt`로 다시 돌리고 `diff /tmp/schedule-before.txt /tmp/schedule-after.txt`를 봅니다. 차이가 있으면 되돌립니다.
-2. 옮긴 파일의 해시가 병합 커밋과 같은지 봅니다.
+2. 옮긴 파일의 해시가 병합 커밋과 같은지 봅니다. 같으면 `bin/board-gate resume --terms ~/.dori/state/dui-now/redact-terms.json`으로 보드를 켭니다. `RESUMED`가 아니면 꺼진 채로 두고 원인을 고칩니다.
 3. `node ~/.dori/runtime/stall-sweep.mjs --dry-run`이 오류 없이 끝나는지 봅니다. 아무것도 보내지 않습니다.
 4. 다음 30분 실행 뒤 `launchctl print`의 `last exit code`가 0이고 `runs`가 늘었는지 봅니다.
 5. 다음 릴스 시각 뒤 `~/.dori/cron/logs/fomodang-ig-reels/run.log`에서 게시 한 건 또는 건너뜀 이유를 봅니다.
 
 ## 되돌리기
 
-1. 사본에 있는 폴더만 제자리에 복사합니다. 예약 작업의 상태 폴더는 건드리지 않습니다.
-2. `people.json`을 백업으로 되돌립니다. `po`와 `owner-air`만 사라지고 기존 역할은 같아야 합니다.
-3. `redact-terms.json`을 지웁니다. 예전 코드는 다른 형식(글 목록)만 읽으므로 남겨 두면 보드 동기화가 오류로 멈춥니다. **예전 코드는 목록이 없으면 비공개 글의 이름을 가리지 않습니다.** 그래서 되돌리기 전에 보드 동기화를 멈출지 리드가 정합니다.
+**순서를 바꾸지 않습니다.** 예전 코드는 목록이 없으면 비공개 글의 이름을 그대로 보내므로, 1번이 끝나기 전에는 코드도 목록도 건드리지 않습니다.
 
-예약 등록은 바뀌지 않았으므로 따로 되돌릴 것이 없습니다.
+1. **보드 동기화를 끕니다.** `bin/board-gate stop`을 실행하고 `STOPPED`를 확인합니다. 실패하면 여기서 멈추고 되돌리기를 시작하지 않습니다.
+2. 사본에 있는 폴더만 제자리에 복사합니다. 예약 작업의 상태 폴더는 건드리지 않습니다.
+3. `people.json`을 백업으로 되돌립니다. `po`와 `owner-air`만 사라지고 기존 역할은 같아야 합니다.
+4. 가림 목록을 예전 코드가 읽는 형식(글 목록)으로 바꿉니다. 승인된 목록은 지우지 않고 옆에 둡니다. 5번 확인에 씁니다.
+
+   ```sh
+   cd ~/.dori/state/dui-now && umask 077
+   mv redact-terms.json redact-terms.approved.json
+   jq keys redact-terms.approved.json > redact-terms.json
+   ```
+
+5. **가려지는 것을 확인한 뒤에만 켭니다.** `bin/board-gate resume --terms ~/.dori/state/dui-now/redact-terms.approved.json`
+   - `RESUMED`: 두 보드에 목록의 말이 없어 다시 켰습니다. 예전 코드는 이름을 `@역할` 대신 `[가림]`으로 보입니다.
+   - 그 밖의 말: 보드는 꺼진 채입니다. `not_masked`이면 예전 코드가 가리지 못한 글이 있는 것이므로, 새 코드를 다시 반영할 때까지 꺼 둡니다. 보드가 갱신되지 않을 뿐 다른 서비스에는 영향이 없습니다.
+
+`stall-sweep`과 릴스의 예약 등록은 바뀌지 않았으므로 따로 되돌릴 것이 없습니다.
+
+이 순서는 [board-gate.test.mjs](../runtime/board-gate.test.mjs)가 격리된 폴더에서 리허설합니다. 단계 사이마다 예약 실행을 끼워 넣고, 켜기 전까지 보낸 것이 없는지 확인합니다.
