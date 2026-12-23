@@ -1,4 +1,4 @@
-import {readFile,mkdir,writeFile,rename,unlink,rm} from 'node:fs/promises';
+import {readFile,mkdir,writeFile,rename,unlink,rm,stat} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {resolve} from 'node:path';
@@ -9,9 +9,15 @@ export async function config(){return JSON.parse(await readFile(selectedConfigPa
 export async function secret(cfg,name){const file=cfg.tokenFiles?.[name];if(file){try{const v=(await readFile(file,'utf8')).trim();if(v)return v;}catch(e){if(e.code!=='ENOENT')throw e;}}if(!cfg.secretModule)throw new Error('secret_unavailable');const mod=await import(cfg.secretModule);const r=await mod.a({name});if(!r.ok||!r.value)throw new Error('secret_unavailable');return r.value;}
 export async function atomic(path,value){await mkdir(path.slice(0,path.lastIndexOf('/')),{recursive:true,mode:0o700});const tmp=path+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify(value,null,2)+'\n',{mode:0o600});await rename(tmp,path);}
 export async function json(path,fallback){try{return JSON.parse(await readFile(path,'utf8'));}catch(e){if(e.code==='ENOENT')return fallback;throw e;}}
+// Its owner died, or died before it could write its name, which takes far less than five seconds.
+async function abandoned(dir){
+ const owner=await json(dir+'/owner.json',null);
+ if(!owner?.pid)return stat(dir).then(s=>Date.now()-s.mtimeMs>5000,()=>false);
+ try{process.kill(owner.pid,0);return false;}catch{return true;}
+}
 export async function locked(path,fn){
  const dir=path+'.d',token=randomUUID();let acquired=false;
- for(let i=0;i<50&&!acquired;i++){try{await mkdir(dir,{mode:0o700});await atomic(dir+'/owner.json',{pid:process.pid,token});acquired=true;}catch(e){if(e.code!=='EEXIST')throw e;const owner=await json(dir+'/owner.json',null);if(owner?.pid){let alive=false;try{process.kill(owner.pid,0);alive=true;}catch{}if(!alive){const stale=dir+'.stale.'+randomUUID();try{await rename(dir,stale);await rm(stale,{recursive:true});}catch{}continue;}}await new Promise(r=>setTimeout(r,100));}}
+ for(let i=0;i<50&&!acquired;i++){try{await mkdir(dir,{mode:0o700});await atomic(dir+'/owner.json',{pid:process.pid,token});acquired=true;}catch(e){if(e.code!=='EEXIST')throw e;if(await abandoned(dir)){const stale=dir+'.stale.'+randomUUID();try{await rename(dir,stale);await rm(stale,{recursive:true});}catch{}continue;}await new Promise(r=>setTimeout(r,100));}}
  if(!acquired)throw new Error('sender_busy');try{return await fn();}finally{const owner=await json(dir+'/owner.json',null);if(owner?.token===token)await rm(dir,{recursive:true});}
 }
 export const api=joinPoint('slack.api',(token,method,params={})=>slackApi(token,method,params));
