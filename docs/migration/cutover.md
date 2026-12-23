@@ -8,7 +8,9 @@
 |---|---|
 | #113, #111, #114, #115 병합과 [라이브 반영](https://github.com/changeroa/iyen/pull/113) | 병합 전 |
 | jomarchy의 Claude 계정이 회장님이 로그인하신 것인지 확인 | 확인받음 (12-24) |
-| 하루치 그림자 비교에서 필수 기능마다 판정이 있음 | 1,860건 중 794건을 골라 진행 중. 뺀 1,066건은 [미실행](feature-parity.md) |
+| 하루치 그림자 비교에서 필수 기능마다 판정이 있음 | **충족하지 않음.** 794건 중 90건을 처리하고 12-24 02:00에 구독 한도에서 멈춤. 필수 기능 74개는 [미검증](feature-parity.md) |
+| 아래 "전환 전에 확인할 것" | 하나도 하지 않음 |
+| 재실행 규칙 한 줄([agent-team#118](https://github.com/IYENTeam/agent-team/pull/118)) | 병합 전 |
 | OmO 복귀 리허설 | 모의 시험 통과([cutover.test.ts](../../runtime/pi-lead/cutover.test.ts)). 실제 기기에서는 하지 않음 |
 | 회장님 확인 | 받지 않음 |
 
