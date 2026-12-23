@@ -17,18 +17,20 @@ Slack·Telegram·Discord·보드·감시  →  통합 수신함  →  dispatcher
 | 부분 | 하는 일 | 바탕 | 상태 |
 |---|---|---|---|
 | 리드 임대 | 한 번에 리드 하나만 메시지를 받는다 | `runtime/pi-lead/lease.ts` | 구현·테스트, dispatcher에 연결 |
-| 전달 | 수신함 항목을 세션 기록 기준으로 한 번만 넣는다. 입력창은 건드리지 않는다 | `runtime/pi-lead/mailbox.ts`, `link.ts` | 구현·테스트. 진짜 pi에서 세 건을 한 번씩 전달함. 작업 중 끼어들기와 재시작은 진짜 pi로 아직 확인 못 함 |
+| 전달 | 수신함 항목을 세션 기록 기준으로 한 번만 넣는다. 입력창은 건드리지 않는다 | `runtime/pi-lead/mailbox.ts`, `link.ts` | 구현·테스트. 진짜 pi에서 끼어들기와 강제 종료 뒤 재시작까지 확인 |
 | dispatcher 전달 방식 `pi` | 답이 없으면 다시 묻는다. 화면 읽기와 붙여넣기를 쓰지 않는다 | `runtime/lead-dispatcher.mjs` | 구현·테스트. `leadTransport`가 `pi`일 때만 켜짐 |
 | 깨우기 | 날짜·N분 뒤 알람을 디스크에 두고 수신함으로 울린다 | `runtime/pi-lead/wake-store.ts`, `wake.ts` | 구현·테스트. 파일 감시는 배경 명령 안에서 기다리는 방식으로 대신함 |
-| 배경 명령 | 리드와 따로 돌고, 끝나면 종료 코드와 마지막 출력을 알린다 | `runtime/pi-lead/jobs.ts` | 구현·테스트. 리드가 죽어도 돌고, 실행기가 사라지면 그 사실을 알림 |
-| 구독 연결 | Claude 구독으로만 부르고, 실패하면 멈추고 이유를 남긴다 | Agent SDK provider, `subscription.ts`, `start.ts` | 구현·테스트. 추가 사용량이 꺼져 있는지 시작 전에 확인하는 일과 모델 한도 설정은 할 일 |
-| 기억 | 시작할 때 읽기, 저장, 떠올리기. 정리는 예약 작업으로 | `runtime/pi-lead/memory.ts`, 지금의 기억 저장소 | 읽기·저장·떠올리기는 구현·테스트. 예약 정리는 할 일 |
-| 명령 검사 | 도구 실행 전에 검사한다 | `runtime/pi-lead/guardrail.ts` | 구현·테스트. `bash`와 `background`를 검사 |
-| 하위 작업 | 보이는 창에서 도는 레인으로 띄운다 | `dori launch` | 할 일 |
+| 배경 명령 | 리드와 따로 돌고, 끝나면 종료 코드와 마지막 출력을 알린다 | `runtime/pi-lead/jobs.ts` | 구현·테스트, 진짜 pi에서 확인. 리드가 죽어도 돌고, 실행기가 사라지면 그 사실을 알림 |
+| 구독 연결 | Claude 구독으로만 부르고, 실패하면 멈추고 이유를 남긴다 | Agent SDK provider, `subscription.ts`, `start.ts` | 구현·테스트. 시작 전에 시험 호출 한 번으로 구독 로그인과 추가 사용량 꺼짐을 확인하고, 모델 한도(1M/128K)를 설정에 적음 |
+| 코드 셀 | 값과 함수가 남는 JavaScript. 파일·네트워크·타이머·여러 명령 동시 실행 | `runtime/pi-lead/cell.ts` | 구현·테스트, 진짜 pi에서 확인 |
+| 예약 작업 실행기 | `run-job`이 OmO 대신 부르는 pi | `runtime/pi-lead/agent.ts` | 구현·테스트, 진짜 pi에서 확인. `DORI_OMO_BIN`으로 켬 |
+| 기억 | 시작할 때 읽기, 저장, 떠올리기. 정리는 예약 작업으로 | `runtime/pi-lead/memory.ts`, `cron/jobs/lead-memory-nightly`, 지금의 기억 저장소 | 구현·테스트, 진짜 pi에서 확인. 밤 작업 예약은 전환 때 |
+| 명령 검사 | 도구 실행 전에 검사한다 | `runtime/pi-lead/guardrail.ts` | 구현·테스트. `bash`, `background`, `js`를 검사 |
+| 하위 작업 | 보이는 창에서 도는 레인으로 띄운다 | `dori launch` | 새 코드 없음. 보고가 통합 수신함으로 오는 것은 하네스 테스트로 확인. pi 리드에서 직접 띄우는 일은 그림자에서 확인 |
 | 외부 도구와 스킬 | OmO 리드의 MCP 서버와 스킬 폴더를 그대로 읽는다 | `runtime/pi-lead/tools.ts` | 구현·테스트. 실제 서버 연결은 확인 전 |
 | 웹 | 검색하고 페이지를 읽는다. 같은 구독의 Claude Code 웹 도구를 쓴다 | `runtime/pi-lead/web.ts` | 구현·테스트 |
 | Herdr 상태 | 일하는 중·쉼·막힘을 보여 준다 | Herdr의 공식 pi 연결 | 설치돼 있으면 불러옴. 설치는 전환 때 |
-| 규칙 | 시작할 때 개인 구역까지 채운 규칙 전문을 읽는다 | `runtime/pi-lead/prompt.ts` | 구현. 진짜 pi에서 모델까지 전달되는지는 확인 전 |
+| 규칙 | 시작할 때 개인 구역까지 채운 규칙 전문을 읽는다 | `runtime/pi-lead/prompt.ts` | 구현. 진짜 pi에서 모델까지 전달되는 것을 확인 |
 
 전달·깨우기·레인의 조건은 [명세](../formal/README.md)로 확인했습니다.
 
