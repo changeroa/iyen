@@ -38,4 +38,12 @@ async function slackApi(token,method,params={}){
  });
  return d;
 }
-export function run(argv,env={},timeout=30000){return new Promise((resolve,reject)=>{const p=spawn(argv[0],argv.slice(1),{env:{...process.env,...env},stdio:['ignore','pipe','pipe']});let out='',err='';p.stdout.on('data',d=>{out+=d;});p.stderr.on('data',d=>{err+=d;});p.on('error',reject);const timer=setTimeout(()=>{p.kill('SIGTERM');reject(new Error('command_timeout'));},timeout);p.on('close',code=>{clearTimeout(timer);resolve({code,out,err});});});}
+export function run(argv,env={},timeout=30000){
+ return new Promise((resolve,reject)=>{
+  const p=spawn(argv[0],argv.slice(1),{env:{...process.env,...env},stdio:['ignore','pipe','pipe']});
+  let out='',err='';p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>err+=d);
+  const timer=setTimeout(()=>{p.kill('SIGTERM');reject(new Error('command_timeout'));},timeout);
+  p.on('error',e=>{clearTimeout(timer);reject(e);});
+  p.on('close',code=>{clearTimeout(timer);resolve({code,out,err});});
+ });
+}

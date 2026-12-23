@@ -54,6 +54,7 @@ async function service({working=false,input='',maxVisibleInputChars=Infinity,cfg
  const url=new URL('./slack-service.mjs',import.meta.url).href;
  const sources={
   './slack-common.mjs':`const h=globalThis.__slackQueueTest; export const config=async()=>h.cfg, selectedConfigPath=()=>h.configFile, secret=async(cfg,name)=>{h.secrets.push(name);return '';}, api=h.api, atomic=h.atomic, json=h.json;`,
+  './service-lock.mjs':`const h=globalThis.__slackQueueTest; export const lockOrExit=async path=>{h.files.set(path,h.process.pid);return async()=>{h.files.delete(path);};};`,
   './slack-poller.mjs':`const h=globalThis.__slackQueueTest; export const pollInbox=h.pollInbox;`,
   './lead-pane.mjs':`const h=globalThis.__slackQueueTest; export const leadState=h.lead.leadState, deliver=h.lead.deliver;`,
   'node:fs/promises':`const h=globalThis.__slackQueueTest; export const readdir=h.readdir, readFile=h.readFile, writeFile=h.writeFile, unlink=h.unlink;`

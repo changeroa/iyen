@@ -1,3 +1,4 @@
+import {lockOrExit} from './service-lock.mjs';
 import {enqueue,slackSource} from './inbox.mjs';
 import {slackPrompt} from './inbox-prompts.mjs';
 import {ingestWatch} from './inbox-watch.mjs';
@@ -6,14 +7,13 @@ import {leadState,deliver} from './lead-pane.mjs';
 import {route,untrustedBotNotice} from './slack-policy.mjs';
 import {track,PROCESSING_ALERT_MS,recover,notify} from './slack-stuck.mjs';
 import {handleInteractive} from './decision-box.mjs';
-import {readdir,readFile,writeFile,unlink} from 'node:fs/promises';
+import {readdir,readFile,writeFile} from 'node:fs/promises';
 const cfg=await config();
 const configFile=selectedConfigPath();
 const shellQuote=value=>"'"+value.replaceAll("'","'\\''")+"'";
 const slackCommand='DORI_SLACK_CONFIG='+shellQuote(configFile)+' /Users/iyen/.dori/bin/slack';
 if(!cfg.enabled){console.error('runtime_disabled');process.exit(1);}
-const lockPath=cfg.stateDir+'/slack-service.lock';
-try{await writeFile(lockPath,String(process.pid),{flag:'wx',mode:0o600});}catch(e){if(e.code!=='EEXIST')throw e;const priorPid=Number(await readFile(lockPath,'utf8'));let alive=!priorPid;try{if(priorPid){process.kill(priorPid,0);alive=true;}}catch{}if(alive){console.error('already_running');process.exit(1);}await unlink(lockPath);await writeFile(lockPath,String(process.pid),{flag:'wx',mode:0o600});}
+const unlock=await lockOrExit(cfg.stateDir+'/slack-service.lock');
 const userToken=await secret(cfg,cfg.userSecret),appToken=cfg.transport==='poll'?null:await secret(cfg,cfg.appSecret);
 const identity=await api(userToken,'auth.test');
 if(identity.user_id!==cfg.selfUserId||identity.team_id!==cfg.teamId)throw new Error('identity_mismatch');
@@ -110,4 +110,4 @@ await status({connected:false});
 if(cfg.transport==='poll'){await poll();pollTimer=setInterval(()=>void poll(),cfg.pollIntervalMs??15000);}else await connect();
 setInterval(()=>void dispatch(),5000);
 setInterval(()=>void status({heartbeatAt:new Date().toISOString()}),30000);
-for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{stopped=true;if(pollTimer!==null)clearInterval(pollTimer);sock?.close();void status({connected:false,stoppedAt:new Date().toISOString()}).finally(async()=>{await unlink(lockPath).catch(()=>{});process.exit(0);});});
+for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{stopped=true;if(pollTimer!==null)clearInterval(pollTimer);sock?.close();void status({connected:false,stoppedAt:new Date().toISOString()}).finally(async()=>{await unlock();process.exit(0);});});

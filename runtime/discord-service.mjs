@@ -1,9 +1,10 @@
+import {lockOrExit} from './service-lock.mjs';
 import {enqueue} from './inbox.mjs';
 import {discordPrompt} from './inbox-prompts.mjs';
 import {configPath,config,token,atomic,json,run} from './discord-common.mjs';
 import {leadState,deliver} from './lead-pane.mjs';
 import {route} from './discord-policy.mjs';
-import {mkdir,readdir,readFile,writeFile,unlink} from 'node:fs/promises';
+import {mkdir,readdir,writeFile} from 'node:fs/promises';
 import {extname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -27,15 +28,7 @@ export function isAudioAttachment(attachment,flags=0){
 async function main(){
 const cfg=await config(),credential=await token();
 for(const dir of ['inbox','receipts','media'])await mkdir(cfg.stateDir+'/'+dir,{recursive:true,mode:0o700});
-const lockPath=cfg.stateDir+'/discord-service.lock';
-try{await writeFile(lockPath,String(process.pid),{flag:'wx',mode:0o600});}
-catch(e){
- if(e.code!=='EEXIST')throw e;
- const pid=Number(await readFile(lockPath,'utf8'));let alive=!pid;
- try{if(pid){process.kill(pid,0);alive=true;}}catch{}
- if(alive){console.error('already_running');process.exit(1);}
- await unlink(lockPath);await writeFile(lockPath,String(process.pid),{flag:'wx',mode:0o600});
-}
+const unlock=await lockOrExit(cfg.stateDir+'/discord-service.lock');
 let stopped=false,connecting=false,dispatching=false,sock=null,sequence=null,session=null,resumeUrl=null,retryTimer=null;
 let receiveQueue=Promise.resolve();
 let health={pid:process.pid,enabled:cfg.enabled,startedAt:new Date().toISOString(),connected:false,messages:0,stuckCount:0,stuckEvents:[]};
@@ -49,7 +42,7 @@ function status(patch){
 function stop(){
  stopped=true;clearTimeout(retryTimer);clearInterval(dispatchTimer);clearInterval(statusTimer);
 }
-async function exit(code){await unlink(lockPath).catch(()=>{});process.exit(code);}
+async function exit(code){await unlock();process.exit(code);}
 async function receive(event){
  if(cfg.enabled!==true)return;
  if(event.guild_id&&!cfg.guilds[event.guild_id])return;
