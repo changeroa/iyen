@@ -18,7 +18,7 @@ export const classRules=[
  ['owner',e=>messengers.includes(e.source)&&e.owner===true],
  ['needed',e=>e.source==='bot-notice'&&e.text?.startsWith('[봇 등록 확인]')],
  ['notice',e=>['health','automation-health','bot-notice'].includes(e.source)],
- ['needed',e=>messengers.includes(e.source)||['stall','dui','wake'].includes(e.source)],
+ ['needed',e=>messengers.includes(e.source)||['stall','overdue','dui','wake'].includes(e.source)],
  ['needed',e=>e.source==='lane'&&['blocker','question','done','halted'].includes(e.kind)],
  ['notice',e=>e.source==='lane'],
  ['needed',e=>/^(?:LANE_DONE_CLAIMED|LANE_NOT_DONE|\[STALL\]|\[DUI 결정\])(?: |$)/.test(e.text??'')],

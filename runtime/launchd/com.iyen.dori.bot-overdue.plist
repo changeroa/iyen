@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.iyen.dori.bot-overdue</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__HOME__/.bun/bin/bun</string>
+    <string>__HOME__/.dori/bin/bot-overdue.mjs</string>
+    <string>--enqueue</string>
+  </array>
+  <key>StartInterval</key><integer>120</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>__HOME__/.dori/state/bot-overdue.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/.dori/state/bot-overdue.log</string>
+</dict>
+</plist>
