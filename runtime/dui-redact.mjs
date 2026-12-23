@@ -1,6 +1,7 @@
 // Removes sensitive details from text the DUI board shows (owner decision 2026-12-17: private-thread requests may be
-// shown once secrets, personal information and customer-internal details are taken out). Every match becomes [가림].
-// Customer-internal terms come from a local list so new names can be added without a code change.
+// shown once secrets, personal information and customer-internal details are taken out). Matches become [가림]. People,
+// customers and internal codenames come from a local list (PO decision 2026-12-23): a person becomes @role, a customer or
+// codename a general word. The list lives only on the machine; its entries never go into the repository, Slack or logs.
 import {readFile} from 'node:fs/promises';
 import {joinPoint} from './aspects/index.mjs';
 
@@ -26,22 +27,40 @@ const patterns = [
 const account = /\b\d{2,6}(?:-\d{2,8}){2,3}\b/g;
 const secretParam = /([?&](?:token|key|secret|sig|signature|password|code|auth)=)[^&\s#]+/gi;
 
+/**
+ * The local list: {"<name or phrase>": "<what the board shows instead>"}. Without a usable list this throws, and the
+ * caller must not show text from private threads. The reason names the problem, never an entry.
+ */
 export async function loadTerms(file = TERMS_FILE) {
-  const raw = await readFile(file, 'utf8').catch(error => error.code === 'ENOENT' ? '[]' : Promise.reject(error));
-  const list = JSON.parse(raw);
-  if (!Array.isArray(list) || list.some(t => typeof t !== 'string' || !t.trim())) throw new Error('redact_terms_invalid');
-  return list.map(t => t.trim());
+  const raw = await readFile(file, 'utf8').catch(error => {
+    throw new Error(error.code === 'ENOENT' ? 'redact_terms_missing' : 'redact_terms_unreadable');
+  });
+  if (!raw.trim()) throw new Error('redact_terms_empty');
+  let list;
+  try { list = JSON.parse(raw); } catch { throw new Error('redact_terms_invalid'); }
+  if (!list || typeof list !== 'object' || Array.isArray(list)) throw new Error('redact_terms_invalid');
+  const entries = Object.entries(list).map(([term, shown]) => [term.normalize('NFC').trim(), typeof shown === 'string' ? shown.trim() : '']);
+  if (!entries.length) throw new Error('redact_terms_empty');
+  // Longest first, so a full name is replaced before a nickname inside it.
+  const terms = entries.sort(([a], [b]) => b.length - a.length).map(([term, shown]) => ({
+    shown, pattern: new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')}));
+  if (entries.some(([term, shown]) => !term || !shown || holdsTerm(shown, terms))) throw new Error('redact_terms_invalid');
+  return terms;
 }
+export const holdsTerm = (text, terms) => terms.some(({pattern}) => text.normalize('NFC').search(pattern) >= 0);
 
 export const redact = joinPoint('redact', (text, terms = []) => maskText(text, terms));
 function maskText(text, terms) {
   if (typeof text !== 'string') return text;
-  let out = text.replace(secretParam, `$1${MASK}`);
+  let out = text.normalize('NFC').replace(secretParam, `$1${MASK}`);
   for (const p of patterns) out = out.replace(p, MASK);
   out = out.replace(account, m => m.replace(/\D/g, '').length >= 10 ? MASK : m);
-  for (const term of terms) out = out.split(term).join(MASK);
+  for (const {pattern, shown} of terms) out = out.replace(pattern, () => shown);
   return out;
 }
+
+/** A Linear link without the title it carries. */
+export const bareLink = url => url?.replace(/(linear\.app\/[^/]+\/issue\/[A-Z]+-\d+)\/[^#?]*/, '$1') ?? null;
 
 // Applies redact to every string in a board item except identifiers and links the board needs to work.
 const keep = new Set(['kind', 'id', 'url', 'at', 'when', 'state', 'status', 'rec', 'chosen', 'key', 'src', 'private']);
