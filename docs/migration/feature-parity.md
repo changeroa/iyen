@@ -101,10 +101,10 @@
 | R47 | 팀 규칙 검토 글 올리기 | 검토할 것이 있을 때 글을 한 번만 올린다. 전송 결과가 불확실하면 다시 올리지 않는다<br>근거: [policy-review-gate.mjs](../../cron/lib/policy-review-gate.mjs), [policy-review-post.mjs](../../cron/lib/policy-review-post.mjs) | 작업별 예행 실행(보내기 금지)과 결과 비교 | pi에 연결 | 미검증 |
 | R48 | 소유자 결정 대기를 Linear 라벨로 관리한다 | 라벨이 붙은 이슈만 결정 대기로 보고, 조회가 실패하면 '없음'으로 처리하지 않는다<br>근거: [linear-decisions.mjs](../../runtime/linear-decisions.mjs)(라이브와 다름) | 기존 테스트 + 읽기 전용 실행 결과 비교<br>있는 테스트: [linear-decisions.test.mjs](../../runtime/linear-decisions.test.mjs) | 그대로 | 미검증 |
 | R49 | 결정 목록을 보드로 보낸다 | 열린 결정 목록이 보드와 같다<br>근거: [dui-decisions-sync.mjs](../../runtime/dui-decisions-sync.mjs)(라이브와 다름) | 기존 테스트 + 읽기 전용 실행 결과 비교 | 그대로 | 미검증 |
-| R50 | 지금 하는 일을 보드로 보낸다 | 지금 도는 작업만 보드에 보이고 민감한 내용은 가려진다<br>근거: [dui-now-sync.mjs](../../runtime/dui-now-sync.mjs)(라이브와 다름) | 기존 테스트 + 읽기 전용 실행 결과 비교 | 그대로 | 미검증 |
+| R50 | 지금 하는 일을 보드로 보낸다 | 지금 도는 작업만 보드에 보이고 민감한 내용은 가려진다. 개인 값은 `@역할` 이름으로 보인다(**의도한 차이**: 라이브는 그대로 보여 주지만 소유자 결정(2026-12-17)에 따라 가린다)<br>근거: [dui-now-sync.mjs](../../runtime/dui-now-sync.mjs)(라이브와 다름) | 기존 테스트 + 읽기 전용 실행 결과 비교 | 그대로 | 미검증 |
 | R51 | 보드에서 고른 답을 받는다 | 고른 답이 한 번만 기록되고, 기록에 실패하면 다음에 다시 시도한다<br>근거: [dui-answers-poll.mjs](../../runtime/dui-answers-poll.mjs) | 기존 테스트 + 읽기 전용 실행 결과 비교<br>있는 테스트: [dui-answers-poll.test.mjs](../../runtime/dui-answers-poll.test.mjs) | 그대로 | 미검증 |
 | R52 | 보드에 쓴 글을 받고 답한다 | 보드 글이 한 번만 들어오고 답은 원래 글 아래에 달린다<br>근거: [dui-messages.mjs](../../runtime/dui-messages.mjs) | 기존 테스트 + 읽기 전용 실행 결과 비교<br>있는 테스트: [dui-messages.test.mjs](../../runtime/dui-messages.test.mjs) | 그대로 | 미검증 |
-| R53 | 보드에 보일 글에서 민감한 내용을 가린다 | 비밀값, 연락처, 개인 식별 값이 보드에 나가지 않는다<br>근거: [dui-redact.mjs](../../runtime/dui-redact.mjs)(라이브와 다름) | 기존 테스트 + 읽기 전용 실행 결과 비교<br>있는 테스트: [dui-redact.test.mjs](../../runtime/dui-redact.test.mjs) | 그대로 | 미검증 |
+| R53 | 보드에 보일 글에서 민감한 내용을 가린다 | 비밀값, 연락처, 개인 식별 값이 보드에 나가지 않는다. 개인 값을 `@역할` 이름으로 바꾸는 것은 **의도한 차이**다<br>근거: [dui-redact.mjs](../../runtime/dui-redact.mjs)(라이브와 다름) | 기존 테스트 + 읽기 전용 실행 결과 비교<br>있는 테스트: [dui-redact.test.mjs](../../runtime/dui-redact.test.mjs) | 그대로 | 미검증 |
 | R54 | 리드를 보드에 등록한다 | 보드에 리드가 실제 실행 프로그램 이름으로 보인다<br>근거: [dui-connect.mjs](../../runtime/dui-connect.mjs) | 기존 테스트 + 읽기 전용 실행 결과 비교 | pi에 연결 | 미검증 |
 | R55 | 전체 규칙 문서 | 시작할 때 개인 구역까지 채워진 규칙 전문을 읽는다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | pi에 연결 | 미검증 |
 | R56 | 보고 말투와 Slack 서식, 호칭 | 정해진 말투, 서식, 호칭으로 보고한다<br>근거: [LEAD.md](../../runtime/LEAD.md)(라이브와 다름) | 시작 프롬프트에 규칙 전문이 들어갔는지 확인 + 그림자 답변 비교 | 그대로 | 미검증 |
