@@ -29,7 +29,7 @@ let list; try { list = JSON.parse(readFileSync(home + '/list.json', 'utf8')); } 
 const body = JSON.stringify({items: [${mask}].filter(Boolean)}), at = process.argv.indexOf('--dump');
 if (at > 0) writeFileSync(process.argv[at + 1], body); else appendFileSync(home + '/posts', body + '\\n');
 `;
-const NEW = sync(`list && Object.entries(list).reduce((t, [from, to]) => t.replaceAll(from, to), text).slice(0, 200)`);
+const NEW = sync(`list && !Array.isArray(list) && Object.entries(list).reduce((t, [from, to]) => t.replaceAll(from, to), text).slice(0, 200)`);
 const OLD = sync(`(() => { if (list && !Array.isArray(list)) throw new Error('redact_terms_invalid'); return (list ?? []).reduce((t, x) => t.replaceAll(x, '[가림]'), text.slice(0, 200)); })()`);
 
 async function setup(t, text = `${NAME}이 부탁한 일`) {
@@ -49,43 +49,60 @@ async function setup(t, text = `${NAME}이 부탁한 일`) {
   const env = {HOME: home, PATH: [at('bin'), process.env.PATH].join(delimiter)};
   const put = async code => { for (const script of Object.values(SCRIPT)) await writeFile(at('.dori/runtime/' + script), code); };
   await put(NEW);
+  const run = async labels => {
+    await writeFile(at('posts'), '');
+    // A sync that stops with an error has sent nothing.
+    for (const label of labels) await exec('bun', [at('.dori/runtime/' + SCRIPT[label])], {env}).catch(() => {});
+    return readFile(at('posts'), 'utf8');
+  };
   return {
     at, put,
     on: async () => (await readdir(at('launchd/loaded'))).sort(),
     disabled: async () => (await readdir(at('launchd/disabled'))).sort(),
     gate: (...args) => exec('bun', [GATE, ...args], {env, timeout: 60_000}).then(r => r.stdout.trim(), e => e.stderr.trim()),
-    /** launchd reaches the next run time: every job that is loaded runs. Returns what was sent since the last one. */
-    async scheduled() {
-      await writeFile(at('posts'), '');
-      for (const label of await readdir(at('launchd/loaded'))) await exec('bun', [at('.dori/runtime/' + SCRIPT[label])], {env}).catch(() => {});
-      return readFile(at('posts'), 'utf8');
-    },
+    /** launchd reaches the next run time: every job that is loaded runs. Returns what was sent. */
+    scheduled: async () => run(await readdir(at('launchd/loaded'))),
+    byHand: () => run(Object.keys(SCRIPT)),
   };
 }
 
-test('no scheduled run during the rollback sends anything, and the board returns only masked', async t => {
+test('during the rollback nothing is sent, and a run by hand never shows a name', async t => {
   const h = await setup(t);
   assert.match(await h.scheduled(), /@dev이 부탁한 일/);
 
   assert.equal(await h.gate('stop'), 'STOPPED');
   assert.deepEqual([await h.on(), await h.disabled()], [[], [DECISIONS, NOW]]);
-  const quiet = async step => assert.equal(await h.scheduled(), '', step);
+  const quiet = async step => {
+    assert.equal(await h.scheduled(), '', step);
+    assert.equal((await h.byHand()).includes(NAME), false, step);
+  };
   await quiet('stopped');
+  assert.equal(await h.gate('old-list', h.at('list.json')), 'OLD_LIST');
+  assert.deepEqual(JSON.parse(await readFile(h.at('list.approved.json'), 'utf8')), {[NAME]: '@dev'});
+  await quiet('list in the old form');
   await h.put(OLD);
   await quiet('old code back');
-  await rename(h.at('list.json'), h.at('approved.json'));
-  await quiet('list moved away');
 
-  assert.match(await h.gate('resume', '--terms', h.at('approved.json')), /^not_masked: dui-now-sync\.mjs, 1 texts$/);
-  await quiet('refused');
-  await writeFile(h.at('list.json'), JSON.stringify([NAME]));
-  await quiet('list in the old form');
-
-  assert.equal(await h.gate('resume', '--terms', h.at('approved.json')), 'RESUMED');
+  assert.equal(await h.gate('resume', '--terms', h.at('list.approved.json')), 'RESUMED');
   assert.deepEqual([await h.on(), await h.disabled()], [[DECISIONS, NOW], []]);
   const sent = await h.scheduled();
   assert.match(sent, /\[가림\]이 부탁한 일/);
   assert.equal(sent.includes(NAME), false);
+});
+
+test('the old code without its list is not switched on again', async t => {
+  const h = await setup(t);
+  await h.gate('stop');
+  await h.put(OLD);
+  await rename(h.at('list.json'), h.at('approved.json'));
+  assert.match(await h.gate('resume', '--terms', h.at('approved.json')), /^not_masked: dui-now-sync\.mjs, 1 texts$/);
+  assert.equal(await h.scheduled(), '');
+});
+
+test('the list is not touched while the board is on', async t => {
+  const h = await setup(t);
+  assert.match(await h.gate('old-list', h.at('list.json')), /^stop_first/);
+  assert.deepEqual(JSON.parse(await readFile(h.at('list.json'), 'utf8')), {[NAME]: '@dev'});
 });
 
 test('without the stop, a run between the steps would send the name', async t => {

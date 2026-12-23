@@ -31,8 +31,18 @@ const channel = /^slack:([A-Z0-9]+)\//.exec(thread)?.[1] ?? "";
 const want = SPACES[channel] ?? OTHER;
 
 type Ls = { spaces: { id: string; name: string; machine: string | null; active?: boolean; tabs: { terminals: { terminal: string }[] }[] }[] };
-const app = async (...args: string[]): Promise<string> =>
-  (await promisify(execFile)("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", AIR, ["$HOME/.local/bin/herdr-app", ...args.map((a) => `'${a.replaceAll("'", "'\\''")}'`)].join(" ")], { timeout: 15_000 })).stdout;
+// The launcher stops this script after three minutes (launch-record.ts). Waiting for the lock, moving the lane, undoing a
+// failed move and restoring the shown space each have their own share, so the last two always get to run.
+const LOCK_TRIES = 8; // five seconds each
+const SHARE_MS = { move: 40_000, undo: 60_000, restore: 30_000 };
+let deadline = 0;
+const begin = (step: keyof typeof SHARE_MS): number => (deadline = Date.now() + SHARE_MS[step]);
+
+const app = async (...args: string[]): Promise<string> => {
+  const left = deadline - Date.now();
+  if (left <= 0) throw new Error(`${terminal} took too long`);
+  return (await promisify(execFile)("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", AIR, ["$HOME/.local/bin/herdr-app", ...args.map((a) => `'${a.replaceAll("'", "'\\''")}'`)].join(" ")], { timeout: Math.min(15_000, left) })).stdout;
+};
 const ls = async (): Promise<Ls> => JSON.parse(await app("ls"));
 
 const holds = (space: Ls["spaces"][number]): boolean => space.tabs.some((t) => t.terminals.some((x) => x.terminal === terminal));
@@ -66,6 +76,7 @@ async function placeIn(name: string): Promise<void> {
 }
 
 async function show(): Promise<string> {
+  begin("move");
   const before = await ls();
   const shown = before.spaces.find((s) => s.active)?.id;
   const home = before.spaces.find(holds);
@@ -78,6 +89,7 @@ async function show(): Promise<string> {
     if (home) await leave(home.name);
     await placeIn(want);
   } catch (error) {
+    begin("undo");
     try {
       // The tab lands in whatever space is shown at that moment, which the owner may have just changed.
       const now = (await ls()).spaces.find(holds);
@@ -88,6 +100,7 @@ async function show(): Promise<string> {
     }
     throw error;
   } finally {
+    begin("restore");
     if ((await ls()).spaces.some((s) => s.id === shown)) await app("do", "space.select", "--id", shown as string);
   }
   return `SHOWN ${terminal} ${want}`;
@@ -101,7 +114,6 @@ for (let tries = 1; ; tries++) {
     if (line) console.log(line);
     break;
   } catch (error) {
-    // Each try waits five seconds.
-    if ((error as Error).message !== "sender_busy" || tries === 12) throw error;
+    if ((error as Error).message !== "sender_busy" || tries === LOCK_TRIES) throw error;
   }
 }

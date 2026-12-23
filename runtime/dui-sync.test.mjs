@@ -142,3 +142,33 @@ test('with a good list the private thread is shown with roles instead of names',
   assert.equal(body.items.find(item => item.id === 'demo').title, '비공개 대화에서 @dev이 부탁한 일');
   assert.equal(JSON.stringify(body).includes('홍길동'), false);
 });
+
+test('the decision list shows roles instead of names, also in links', async t => {
+  const raw = '홍길동에게 물음';
+  const asked = {...question, url: 'https://linear.app/iyen-team/issue/IYEN-1/홍길동-일#comment-c1', body: question.body.replace('배포를 승인할까요?', raw).replace('승인\n', `${raw}\n`).replace('영향이 없습니다.', raw)};
+  const {body} = await sync(t, 'dui-decisions-sync.mjs', {issues: page([{...issue(1, waiting.state, [LABEL], [asked]), title: raw}])}, {terms: {홍길동: '@dev'}});
+  assert.equal(JSON.stringify(body).includes('홍길동'), false);
+  const [row] = body.owner;
+  assert.deepEqual([row.title, row.question, row.rec, row.url.url],
+    ['@dev에게 물음', '@dev에게 물음', '1. @dev에게 물음', 'https://linear.app/iyen-team/issue/IYEN-1#comment-c1']);
+});
+
+test('without a list the hand-written explanation of a ticket is left out, since it may quote a private thread', async t => {
+  const explain = {'IYEN-2': {what: secret, why: {who: '회장님', when: at, quote: secret}, blocker: secret}};
+  const {body} = await sync(t, 'dui-now-sync.mjs', linear, {terms: unusable.missing, explain});
+  assert.equal(body.items.find(item => item.id === 'IYEN-2').explain.why, null);
+  assert.equal(JSON.stringify(body).includes('부탁한'), false);
+});
+
+test('a short phrase that only matches image data or an id does not stop the board', async t => {
+  const picture = join(await realpath(await mkdtemp(join(tmpdir(), 'dui-picture-'))), 'a.png');
+  t.after(() => rm(join(picture, '..'), {recursive: true, force: true}));
+  await writeFile(picture, Buffer.from('abcabcabc', 'base64'));
+  const decided = {id: 'IYEN-2:abc', question: '색을 바꿀까요?', status: 'decided', rec: '1', chosen: '1', options: [{key: '1', label: '네', pros: [], cons: [], imagePath: picture, caption: '화면'}],
+    link: {label: '질문', url: question.url}, evidence: []};
+  const {body} = await sync(t, 'dui-now-sync.mjs', linear, {terms: {abc: '내부 도구', 'q-c1': '일반'}, explain: {'IYEN-2': {decisions: [decided]}}});
+  const [past] = body.items.find(item => item.id === 'IYEN-2').explain.decisions;
+  assert.match(past.options[0].image.src, /abc/);
+  assert.match(past.id, /^decision-[0-9a-f]{12}$/);
+  assert.equal(body.items.find(item => item.id === 'IYEN-1').explain.decisions[0].id, 'IYEN-1:q-c1');
+});

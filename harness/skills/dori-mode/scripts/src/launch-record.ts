@@ -4,7 +4,8 @@ import type { Lane } from "./registry.ts";
 import { Reports } from "./reports.ts";
 import { iso } from "./run.ts";
 
-const HOOK_TIMEOUT_MS = 120_000;
+/** bin/show-lanes divides this time between its steps. */
+const HOOK_TIMEOUT_MS = 180_000;
 
 /** Registers a lane whose session exists and shows it to the owner. Returns a note for the startup line, or "". */
 export const recordLaunch = async (deps: FlowDeps, lane: Lane, pane: string): Promise<string> => {

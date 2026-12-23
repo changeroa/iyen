@@ -38,8 +38,9 @@ launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖�
    shasum ~/Library/LaunchAgents/com.iyen.dori.{stall-sweep,cron.fomodang-ig-reels}.plist >> /tmp/schedule-before.txt
    ```
 
-3. `~/.dori/private/identity/people.json`을 백업한 뒤 `po`(slack)와 `owner-air`(tailnet)를 넣습니다. 없으면 규칙 검토 글의 `@po`가 풀리지 않고, 새 작업 창 배치는 오류로 끝납니다.
-4. 보드에서 가릴 목록을 `~/.dori/state/dui-now/redact-terms.json`에 만듭니다. 권한은 본인만 읽기(`chmod 600`)입니다. PO가 정한 범위(2026-12-23)는 이렇습니다.
+3. `bin/board-gate stop`을 실행하고 `STOPPED`를 확인합니다. 여기부터 보드는 꺼져 있습니다.
+4. `~/.dori/private/identity/people.json`을 백업한 뒤 `po`(slack)와 `owner-air`(tailnet)를 넣습니다. 없으면 규칙 검토 글의 `@po`가 풀리지 않고, 새 작업 창 배치는 오류로 끝납니다.
+5. 보드에서 가릴 목록을 `~/.dori/state/dui-now/redact-terms.json`에 만듭니다. 권한은 본인만 읽기(`chmod 600`)입니다. PO가 정한 범위(2026-12-23)는 이렇습니다.
 
    | 넣을 것 | 보드에 대신 쓸 말 |
    |---|---|
@@ -51,15 +52,14 @@ launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖�
 
    **실제 목록은 이 비공개 파일에만 둡니다.** PR, Slack, 테스트, 로그에는 원문을 남기지 않습니다. 테스트는 지어낸 말만 씁니다.
 
-   **목록이 없거나, 비었거나, 형식이 틀리거나, 읽을 수 없으면** 비공개 스레드에서 온 요청과 레인은 보드에 올라가지 않습니다. 티켓과 공개 스레드는 그대로 올라갑니다. 역할표의 ID, 이메일, 전화번호, 토큰은 목록과 상관없이 가립니다. 목록에 없는 이름까지 안전하다는 뜻은 아니므로, 새 고객사나 코드명이 생기면 목록부터 고칩니다.
-5. 보드를 보내지 않고 만들어 확인합니다.
+   **목록이 없거나, 비었거나, 형식이 틀리거나, 읽을 수 없으면** 비공개 스레드에서 온 요청과 레인은 보드에 올라가지 않습니다. 티켓에 사람이 붙인 설명(`explain.json`)도 어느 대화에서 왔는지 알 수 없어 빠집니다. 티켓 자체와 공개 스레드는 그대로 올라갑니다. 역할표의 ID, 이메일, 전화번호, 토큰은 목록과 상관없이 가립니다. 목록에 없는 이름까지 안전하다는 뜻은 아니므로, 새 고객사나 코드명이 생기면 목록부터 고칩니다.
+6. 보드를 보내지 않고 만들어 확인합니다.
 
    ```sh
    umask 077; bun runtime/dui-now-sync.mjs --dry-run --dump /tmp/board.json
    ```
 
    이 명령은 저장소의 새 코드를 돌립니다. 요약의 `redactTerms`가 목록의 개수와 같고 `privateWithheld`가 0이어야 합니다. `null`이면 목록을 쓰지 못한 것입니다. 목록의 말이 하나라도 남으면 명령이 `redact_incomplete`로 멈추고 보내지 않습니다. 확인한 뒤 `/tmp/board.json`을 지웁니다.
-6. `bin/board-gate stop`을 실행하고 `STOPPED`를 확인한 다음 파일을 옮깁니다.
 
 ## 반영 뒤
 
@@ -71,23 +71,16 @@ launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖�
 
 ## 되돌리기
 
-**순서를 바꾸지 않습니다.** 예전 코드는 목록이 없으면 비공개 글의 이름을 그대로 보내므로, 1번이 끝나기 전에는 코드도 목록도 건드리지 않습니다.
+**순서를 바꾸지 않습니다.** 예전 코드는 목록이 없으면 비공개 글의 이름을 그대로 보냅니다. 그래서 1번이 끝나기 전에는 코드도 목록도 건드리지 않고, 코드보다 목록을 먼저 바꿉니다. 이 순서에서는 목록이 없는 순간이 없습니다.
 
-1. **보드 동기화를 끕니다.** `bin/board-gate stop`을 실행하고 `STOPPED`를 확인합니다. 실패하면 여기서 멈추고 되돌리기를 시작하지 않습니다.
-2. 사본에 있는 폴더만 제자리에 복사합니다. 예약 작업의 상태 폴더는 건드리지 않습니다.
-3. `people.json`을 백업으로 되돌립니다. `po`와 `owner-air`만 사라지고 기존 역할은 같아야 합니다.
-4. 가림 목록을 예전 코드가 읽는 형식(글 목록)으로 바꿉니다. 승인된 목록은 지우지 않고 옆에 둡니다. 5번 확인에 씁니다.
-
-   ```sh
-   cd ~/.dori/state/dui-now && umask 077
-   mv redact-terms.json redact-terms.approved.json
-   jq keys redact-terms.approved.json > redact-terms.json
-   ```
-
+1. **보드 동기화와 그 예약을 끕니다.** `bin/board-gate stop`을 실행하고 `STOPPED`를 확인합니다. 실패하면 여기서 멈추고 되돌리기를 시작하지 않습니다.
+2. **가림 목록을 예전 코드가 읽는 형식으로 바꿉니다.** `bin/board-gate old-list ~/.dori/state/dui-now/redact-terms.json`을 실행하고 `OLD_LIST`를 확인합니다. 한 번에 바꿔치기하고, 승인된 목록은 옆에 `redact-terms.approved.json`으로 남깁니다. 손으로 지우거나 옮기지 않습니다.
+3. 사본에 있는 폴더만 제자리에 복사합니다. 예약 작업의 상태 폴더는 건드리지 않습니다.
+4. `people.json`을 백업으로 되돌립니다. `po`와 `owner-air`만 사라지고 기존 역할은 같아야 합니다.
 5. **가려지는 것을 확인한 뒤에만 켭니다.** `bin/board-gate resume --terms ~/.dori/state/dui-now/redact-terms.approved.json`
    - `RESUMED`: 두 보드에 목록의 말이 없어 다시 켰습니다. 예전 코드는 이름을 `@역할` 대신 `[가림]`으로 보입니다.
-   - 그 밖의 말: 보드는 꺼진 채입니다. `not_masked`이면 예전 코드가 가리지 못한 글이 있는 것이므로, 새 코드를 다시 반영할 때까지 꺼 둡니다. 보드가 갱신되지 않을 뿐 다른 서비스에는 영향이 없습니다.
+   - `not_masked`를 비롯한 그 밖의 말: 보드는 꺼진 채입니다. `not_masked`는 예전 코드가 가리지 못한 글이 있는 것이므로, 새 코드를 다시 반영할 때까지 꺼 둡니다. 보드가 갱신되지 않을 뿐 다른 서비스에는 영향이 없습니다.
 
 `stall-sweep`과 릴스의 예약 등록은 바뀌지 않았으므로 따로 되돌릴 것이 없습니다.
 
-이 순서는 [board-gate.test.mjs](../runtime/board-gate.test.mjs)가 격리된 폴더에서 리허설합니다. 단계 사이마다 예약 실행을 끼워 넣고, 켜기 전까지 보낸 것이 없는지 확인합니다.
+이 순서는 [board-gate.test.mjs](../runtime/board-gate.test.mjs)가 격리된 폴더에서 리허설합니다. 단계 사이마다 예약 실행과 손 실행을 끼워 넣어, 예약으로는 아무것도 나가지 않고 손으로 돌려도 이름이 나가지 않는지 확인합니다.

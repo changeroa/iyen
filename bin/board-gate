@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 // Keeps the shared board still while the code or the redaction list behind it changes (docs/LIVE-ROLLOUT.md).
 //   board-gate stop                     both board jobs off, also after a reboot, and no run left behind
+//   board-gate old-list <file>          the approved list in the form the code before #113 reads, swapped in at one stroke
 //   board-gate resume --terms <file>    on again, only if the boards built now hold nothing from the approved list
 // Run it from a checkout: ~/.dori/runtime is what gets replaced. Entries of the list are never printed.
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -30,14 +31,30 @@ async function stop() {
     }
 }
 
+const plain = (text) => text.normalize("NFC").trim().toLowerCase();
+async function stopped() {
+  for (const [label, script] of Object.entries(JOBS)) if ((await loaded(label)) || (await running(script))) throw new Error(`stop_first: ${label}`);
+}
 async function approved(file) {
   const list = JSON.parse(await readFile(file, "utf8").catch(() => { throw new Error("terms_unreadable"); }));
   const terms = Object.keys(list);
   if (Array.isArray(list) || !terms.length || terms.some((t) => !t.trim())) throw new Error("terms_invalid");
-  return terms.map((t) => t.trim());
+  return terms;
 }
 
-const strings = (v) => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
+// There is never a moment without a list: the old code would send names as they are. It reads a plain list; the new code
+// refuses one and holds private threads back.
+async function oldList(file) {
+  await stopped();
+  const terms = (await approved(file)).sort((a, b) => b.length - a.length);
+  const next = `${file}.next`;
+  await writeFile(next, JSON.stringify(terms), { mode: 0o600 });
+  await copyFile(file, file.replace(/(\.json)?$/, ".approved$1"));
+  await rename(next, file);
+}
+
+// Compared as the masking compares them, without regard to case. Image data is not text.
+const strings = (v) => (typeof v === "string" ? (v.startsWith("data:image/") ? [] : [plain(v)]) : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
 // The code before #113 cuts long text first and masks afterwards, so a name can survive as its first letters.
 const CUT_AT_LEAST = 60;
 const cutName = (text, term) => text.length >= CUT_AT_LEAST && [...term].some((_, i) => i >= 2 && text.endsWith(term.slice(0, i)));
@@ -59,8 +76,8 @@ async function check(terms) {
 }
 
 async function resume(file) {
-  const terms = await approved(file);
-  for (const label of Object.keys(JOBS)) if (await loaded(label)) throw new Error(`stop_first: ${label}`);
+  const terms = (await approved(file)).map(plain);
+  await stopped();
   await check(terms);
   for (const label of Object.keys(JOBS)) {
     await exec("launchctl", ["enable", `${domain}/${label}`]);
@@ -69,11 +86,13 @@ async function resume(file) {
 }
 
 const [command, flag, file] = process.argv.slice(2);
+const SAID = { stop: "STOPPED", "old-list": "OLD_LIST", resume: "RESUMED" };
 try {
   if (command === "stop") await stop();
+  else if (command === "old-list" && flag && !file) await oldList(flag);
   else if (command === "resume" && flag === "--terms" && file) await resume(file);
-  else throw new Error("usage: board-gate stop | resume --terms <file>");
-  console.log(command === "stop" ? "STOPPED" : "RESUMED");
+  else throw new Error("usage: board-gate stop | old-list <file> | resume --terms <file>");
+  console.log(SAID[command]);
 } catch (e) {
   console.error(e.message.split("\n")[0]);
   process.exitCode = 1;

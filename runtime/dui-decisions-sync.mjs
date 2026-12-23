@@ -8,6 +8,8 @@
 import {readFile, writeFile, copyFile, mkdir} from 'node:fs/promises';
 import {decisionSnapshot} from './dui-contract/decisions.mjs';
 import {waits} from './linear-decisions.mjs';
+import {loadDuiConfig} from './dui-contract/config.mjs';
+import {bareLink, loadTerms, redact} from './dui-redact.mjs';
 
 const arg = k => process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : null;
 const SENT_DIR = '/Users/iyen/.dori/state/dui-decisions';
@@ -17,7 +19,11 @@ const INGEST = 'https://dui.iyen.dev/api/ingest/decisions';
 const dryRun = process.argv.includes('--dry-run');
 const kstDate = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit'});
 
-const clip = v => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 2000) : null);
+const dui = await loadDuiConfig(process.env.DUI_CONFIG ?? '/Users/iyen/.dori/dui.config.json');
+const listed = loadTerms(dui.paths.redactTerms);
+// Tickets are shown without a list too, as on the board (dui-now-sync.mjs).
+const terms = await listed.catch(error => { console.error(error.message); return []; });
+const clip = v => (typeof v === 'string' && v.trim() ? redact(v.trim(), terms).slice(0, 2000) : null);
 
 // Pre-send gate shared by sync and resend: qa rows must be a subset of owner rows, carry only QA_FIELDS, and come from shared sources.
 function gate(body, sharedValues) {
@@ -46,7 +52,12 @@ async function send(body, summary) {
 }
 
 if (arg('--resend')) {
-  const body = {...JSON.parse(await readFile(arg('--resend'), 'utf8')), observedAt: new Date().toISOString()};
+  // A backup may be older than the list or than the masking itself.
+  await listed;
+  const saved = JSON.parse(await readFile(arg('--resend'), 'utf8'));
+  const masked = row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k,
+    k === 'url' ? {...v, url: bareLink(v.url)} : k === 'options' ? v?.map(clip) ?? null : ['title', 'question', 'rec', 'reason', 'deadline', 'impact'].includes(k) ? clip(v) : v]));
+  const body = {...saved, owner: saved.owner.map(masked), qa: saved.qa.map(masked), observedAt: new Date().toISOString()};
   gate(body, new Set(body.qa.map(r => r.value)));
   await send(body, {observedAt: body.observedAt, owner: body.owner.length, qa: body.qa.length, resent: arg('--resend')});
   process.exit(0);
@@ -62,7 +73,7 @@ const owner = (await waits()).map(w => {
     rec: rec ? clip(`${rec.key}. ${rec.label}`) : null, reason: clip(q?.reason),
     options: q?.options.length ? q.options.map(o => clip(`${o.key}. ${o.label}`)) : null, deadline: null, impact: null,
     registeredOn: q ? kstDate.format(new Date(q.createdAt)) : null,
-    statusCategory: 'decision', statusEvidence: {basis: 'explicit', checkedAt: observedAt}, url: {state: 'open', url: q?.url ?? w.url},
+    statusCategory: 'decision', statusEvidence: {basis: 'explicit', checkedAt: observedAt}, url: {state: 'open', url: bareLink(q?.url ?? w.url)},
   };
 });
 const qa = owner.map(r => Object.fromEntries(QA_FIELDS.map(k => [k, r[k]])));

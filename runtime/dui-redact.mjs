@@ -59,6 +59,9 @@ function maskText(text, terms) {
   return out;
 }
 
+/** A Linear link without the title it carries. */
+export const bareLink = url => url?.replace(/(linear\.app\/[^/]+\/issue\/[A-Z]+-\d+)\/[^#?]*/, '$1') ?? null;
+
 // Applies redact to every string in a board item except identifiers and links the board needs to work.
 const keep = new Set(['kind', 'id', 'url', 'at', 'when', 'state', 'status', 'rec', 'chosen', 'key', 'src', 'private']);
 export function redactDeep(value, terms = [], name = '') {
