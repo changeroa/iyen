@@ -117,6 +117,31 @@ test('a reference link with a future plan does not stop the alerts', () => {
  ]) assert.deepEqual(alertsAfter(post(12, text)), {overdue: 1, noresult: true}, text);
 });
 
+const CI = '<https://github.com/changeroa/iyen/actions/runs/1|CI>';
+
+test('a status line with only reference links does not stop the alerts', () => {
+ for (const state of ['In Progress', 'In Review']) for (const links of [CI, SPEC, `${SPEC} · ${CI}`]) {
+  const text = `IYEN-129 ${state} ${LINEAR} · ${links}`;
+  assert.deepEqual(alertsAfter(post(12, text)), {overdue: 1, noresult: true}, text);
+ }
+});
+
+test('a status line with a submitted PR stops the alerts', () => {
+ for (const state of ['In Progress', 'In Review']) for (const links of [PR, `${CI} · ${PR}`]) {
+  const text = `IYEN-129 ${state} ${LINEAR} · ${links}`;
+  assert.deepEqual(alertsAfter(post(12, text)), {overdue: 0, noresult: false}, text);
+ }
+});
+
+test('a reference link is not an artifact by its label or by a completed sentence', () => {
+ for (const text of [
+  '<https://github.com/changeroa/iyen/actions/runs/1|PR #107 CI>가 통과했습니다.',
+  '<https://github.com/changeroa/iyen/pull/107/checks>가 통과했습니다.',
+  `테크 스펙 ${SPEC}를 등록했습니다.`,
+  `${LINEAR}의 테크 스펙 ${SPEC}를 등록했습니다.`,
+ ]) assert.deepEqual(alertsAfter(post(12, text)), {overdue: 1, noresult: true}, text);
+});
+
 test('a delivered artifact stops the alerts even when the post starts with progress', () => {
  for (const text of [
   `CI는 아직 실행 중입니다\n수정 PR을 제출했습니다: ${PR}`,
@@ -125,5 +150,7 @@ test('a delivered artifact stops the alerts even when the post starts with progr
   `${PR}에 집계 색인을 추가했습니다(5d64c2a). CI는 대기 중입니다. 이어서 화면을 연결하겠습니다.`,
   `${PR} 재리뷰는 *보완 요청*입니다. 수정 뒤 다시 확인하겠습니다.`,
   `선행 작업을 ${LINEAR}으로 등록했습니다. 병합 결정은 다시 받겠습니다.`,
+  '<https://linear.app/iyen-team/issue/IYEN-1#comment-1|Linear에 판정을 남겼습니다>. 티켓은 In Progress를 유지합니다.',
+  `${PR} 재검토 결과입니다.\n- **경로 보호 — 통과.** 상위 폴더도 보존됩니다.`,
  ]) assert.deepEqual(alertsAfter(post(12, text)), {overdue: 0, noresult: false}, text);
 });
