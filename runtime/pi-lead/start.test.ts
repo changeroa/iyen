@@ -9,7 +9,12 @@ import { fileURLToPath } from "node:url";
 const START = fileURLToPath(new URL("./start.ts", import.meta.url));
 const SUBSCRIBED = { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" };
 
-async function setup(t: TestContext, status: object, leadTransport = "pi") {
+const answer = (overageStatus?: string, result: object = { is_error: false, result: "OK" }) =>
+  [...(overageStatus ? [{ type: "rate_limit_event", rate_limit_info: { overageStatus } }] : []), { type: "result", ...result }]
+    .map((event) => JSON.stringify(event))
+    .join("\n");
+
+async function setup(t: TestContext, status: object, leadTransport = "pi", call = answer("rejected")) {
   const home = await mkdtemp(join(tmpdir(), "pi-start-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const put = async (path: string, text: string) => {
@@ -23,7 +28,9 @@ async function setup(t: TestContext, status: object, leadTransport = "pi") {
   await put(".dori/config.json", JSON.stringify({ leadTransport, leadMemory: join(home, "memory") }));
   for (const name of ["IDENTITY", "SOUL", "USER"]) await put(`.dori/memory/core/${name}.md`, name);
   await put("memory/system/persona.md", "persona");
-  await program("claude", `echo '${JSON.stringify(status)}'`);
+  await put("status.json", JSON.stringify(status));
+  await put("call.jsonl", call);
+  await program("claude", 'if [ "$1" = auth ]; then cat "$HOME/status.json"; else cat "$HOME/call.jsonl"; fi');
   await program("pi", 'env > "$HOME/pi.env"; echo "$@" > "$HOME/pi.args"; exit 7');
   const env = {
     HOME: home,
@@ -55,6 +62,18 @@ for (const [name, status, reason] of [
 ] as const)
   test(`${name} stops the start and records why`, async (t) => {
     const h = await setup(t, status);
+    assert.equal((await h.run()).code, 1);
+    await assert.rejects(h.read("pi.args"), { code: "ENOENT" });
+    assert.match(JSON.parse(await h.read(".dori/state/unified-inbox/lead-halt.json")).reason, reason);
+  });
+
+for (const [name, call, reason] of [
+  ["extra usage that is allowed", answer("allowed"), /extra usage is not confirmed off \(allowed\)/],
+  ["extra usage that is not reported", answer(), /not reported/],
+  ["a used-up plan", answer("rejected", { is_error: true, result: "You've hit your limit" }), /hit your limit/],
+] as const)
+  test(`${name} stops the start and records why`, async (t) => {
+    const h = await setup(t, SUBSCRIBED, "pi", call);
     assert.equal((await h.run()).code, 1);
     await assert.rejects(h.read("pi.args"), { code: "ENOENT" });
     assert.match(JSON.parse(await h.read(".dori/state/unified-inbox/lead-halt.json")).reason, reason);

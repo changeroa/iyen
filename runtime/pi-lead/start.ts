@@ -14,6 +14,13 @@ import { MODEL, PROVIDER, type Halt } from "./subscription.ts";
 const HERDR = join(homedir(), ".pi/agent/extensions/herdr-agent-state.ts");
 const BILLED = /^(ANTHROPIC_|CLAUDE_CODE_USE_|AWS_BEARER_TOKEN_BEDROCK$)/;
 
+/** The provider's catalog does not list this model yet, so its limits are given here. */
+const LIMITS = { contextWindow: 1_000_000, maxTokens: 128_000 };
+const TEST_CALL = [
+  ...["-p", "Reply with OK only.", "--model", MODEL, "--tools", "", "--setting-sources", "", "--strict-mcp-config"],
+  ...["--no-session-persistence", "--output-format", "stream-json", "--verbose"],
+];
+
 type AuthStatus = { loggedIn?: boolean; authMethod?: string; subscriptionType?: string | null };
 
 /** Any of these variables would move the calls off the subscription, so the lead never sees them. */
@@ -27,6 +34,16 @@ export function subscriptionProblem(status: AuthStatus): string | null {
   return null;
 }
 
+/** Claude Code reports with every call whether it could go on past the plan at extra cost. Only a firm no will do. */
+export function extraUsageProblem(output: string): string | null {
+  const events = output.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const result = events.find(({ type }) => type === "result");
+  if (!result || result.is_error) return `Claude refused a test call: ${result?.result ?? "no result"}`;
+  const limits = events.findLast(({ type }) => type === "rate_limit_event")?.rate_limit_info;
+  if (limits?.overageStatus === "rejected" && !limits.isUsingOverage) return null;
+  return `extra usage is not confirmed off (${limits?.overageStatus ?? "not reported"})`;
+}
+
 export function leadArgs(base: string): string[] {
   const extension = (name: string) => ["-e", fileURLToPath(new URL(name, import.meta.url))];
   return [
@@ -38,22 +55,24 @@ export function leadArgs(base: string): string[] {
   ];
 }
 
-function authStatus(env: NodeJS.ProcessEnv): Promise<AuthStatus> {
-  return new Promise((resolve, reject) =>
-    execFile("claude", ["auth", "status", "--json"], { env, timeout: 30_000 }, (error, stdout) => {
-      try {
-        resolve(JSON.parse(stdout));
-      } catch {
-        reject(error ?? new Error("claude auth status returned no JSON"));
-      }
-    }),
-  );
+function claude(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile("claude", args, { env, timeout: 60_000 }, (error, stdout) =>
+      stdout.trim() ? resolve(stdout) : reject(error ?? new Error("claude printed nothing")),
+    );
+    child.stdin?.on("error", () => {}).end();
+  });
+}
+
+async function billingProblem(env: NodeJS.ProcessEnv): Promise<string | null> {
+  const status: AuthStatus = JSON.parse(await claude(["auth", "status", "--json"], env));
+  return subscriptionProblem(status) ?? extraUsageProblem(await claude(TEST_CALL, env));
 }
 
 async function start(): Promise<number> {
   if (settings().leadTransport !== "pi") throw new Error("leadTransport is not pi: the pi lead is not enabled");
   const env = subscriptionEnv(process.env);
-  const problem = await authStatus(env).then(subscriptionProblem, (error: Error) => error.message);
+  const problem = await billingProblem(env).catch((error: Error) => error.message);
   if (problem) {
     const halt: Halt = { at: new Date().toISOString(), provider: PROVIDER, model: MODEL, reason: problem };
     await atomic(join(inboxDir(), "lead-halt.json"), halt);
@@ -63,6 +82,7 @@ async function start(): Promise<number> {
   const base = join(root, "pi-lead");
   await mkdir(join(base, "agent"), { recursive: true, mode: 0o700 });
   await atomic(join(base, "agent/settings.json"), { retry: { enabled: false } });
+  await atomic(join(base, "agent/models.json"), { providers: { [PROVIDER]: { modelOverrides: { [MODEL]: LIMITS } } } });
   const pi = spawn("pi", leadArgs(base), { cwd: root, env, stdio: "inherit" });
   return new Promise((resolve, reject) => pi.once("error", reject).once("exit", (code) => resolve(code ?? 1)));
 }
