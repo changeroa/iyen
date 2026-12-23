@@ -242,10 +242,11 @@ test('a report whose input is missing stays open, frees the queue and comes back
  const h=fixture(t),handed=()=>h.sent.filter(({line})=>line.startsWith('Read ')),prompt=()=>readFileSync(handed().at(-1).line.split(' ')[1],'utf8');
  h.put({source:'dori-watch',id:'promise',text:'LANE_NOT_DONE owed report'});
  await h.tick();
- await assert.rejects(command('owe','dori-watch-promise',h.dir,'draft.json'),/owe_requires_accept/);
+ await assert.rejects(command('owe','dori-watch-promise',h.dir,{missing:'draft.json'}),/owe_requires_accept/);
  await h.run('accept','dori-watch-promise');await h.tick();
  await assert.rejects(command('owe','dori-watch-promise',h.dir),/usage/);
- await command('owe','dori-watch-promise',h.dir,'draft.json');
+ await command('owe','dori-watch-promise',h.dir,{missing:'draft.json'});
+ await assert.rejects(h.run('finish','dori-watch-promise'),/still_owed/);
  h.now=Date.parse(readJson(join(h.dir,'receipts/dori-watch-promise.owe.json')).at);
  h.put({source:'slack',id:'next'});
  await h.tick();
@@ -258,8 +259,9 @@ test('a report whose input is missing stays open, frees the queue and comes back
  assert.equal(handed().length,3);
  assert.match(prompt(),/draft\.json/);
  await h.run('accept','dori-watch-promise');await h.tick();
- await h.run('finish','dori-watch-promise');await h.tick();
- assert.equal(h.get('dori-watch-promise').status,'handled');
+ await assert.rejects(h.run('finish','dori-watch-promise'),/still_owed/);
+ await command('finish','dori-watch-promise',h.dir,{settled:'thread 1.2'});await h.tick();
+ assert.deepEqual([h.get('dori-watch-promise').status,h.get('dori-watch-promise').settled],['handled','thread 1.2']);
  h.now+=OWED_RETRY_MS*20;await h.tick();
  assert.equal(handed().length,3);
 });

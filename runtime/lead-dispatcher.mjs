@@ -41,7 +41,7 @@ function reconcile(dir,e,epoch){
  const link=epoch!==undefined;
  const get=kind=>readJson(receipt(dir,e.eventId,kind));
  const finish=get('finish'),accept=get('accept');
- if(finish)return settle(dir,e,{status:'handled',handledAt:finish.at});
+ if(finish)return settle(dir,e,{status:'handled',handledAt:finish.at,settled:finish.settled});
  const owe=get('owe');
  if(owe){
   // Saved before the receipts go, so a crash in between repeats this instead of losing the debt.
@@ -78,7 +78,7 @@ function sentFor(e){
  return '\n이 항목으로 이미 보낸 글이에요. 같은 내용을 다시 보내지 말고, 남은 일이 없으면 finish만 해 주세요.\n'+
   sent.map(r=>'- '+(r.status==='delivered'?'보냄':'보냈는지 확실하지 않음, 대화를 먼저 읽고 판단')+' ('+r.at+'): '+(r.text??'').replaceAll('\n',' ')).join('\n');
 }
-const owedNote=e=>'\n아직 빚진 보고예요('+e.owed.count+'번째). 그때 없던 것: '+e.owed.missing+'. 지금은 있는지 다시 확인해 주세요. 있으면 보고한 뒤 finish하고, 여전히 없으면 같은 안내를 또 보내지 말고 inbox owe만 다시 실행해 주세요.';
+const owedNote=e=>'\n아직 빚진 보고예요('+e.owed.count+'번째). 그때 없던 것: '+e.owed.missing+'. 지금은 있는지 다시 확인해 주세요. 있으면 보고한 뒤 finish --settled "보고한 곳"으로 닫고, 여전히 없으면 같은 안내를 또 보내지 말고 inbox owe만 다시 실행해 주세요.';
 const past=e=>(e.owed?owedNote(e):'')+(e.restarted||e.owed?sentFor(e):'');
 const reminder=(e,path)=>'[QUEUE] '+e.eventId+' 아직 끝나지 않은 항목이에요. '+(e.restarted?'리드가 다시 시작됐어요. ':'')+path+' 의 지시를 이어서 처리해 주세요.'+(e.owed?owedNote(e):'')+sentFor(e);
 

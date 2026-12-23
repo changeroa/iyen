@@ -2,12 +2,12 @@ import {atomic} from './slack-common.mjs';
 import {assertLeadMay} from './lead-mode.mjs';
 import {inboxDir,lease,list,readEvent,readJson,receipt} from './inbox.mjs';
 
-export async function command(action,id,dir=inboxDir(),missing){
+export async function command(action,id,dir=inboxDir(),{missing,settled}={}){
  if(action==='list')return list(dir).filter(e=>id?e.eventId===id:e.status!=='handled')
   .map(({eventId,status,class:priority,at,steered,digestId,owed})=>({eventId,status,priority,at,steered,digestId,owed}));
  assertLeadMay(action,dir);
  if(!['accept','finish','ack','resend','owe'].includes(action)||!id||action==='owe'&&!missing?.trim())
-  throw new Error('usage: inbox accept|finish|ack|resend --event ID | owe --event ID --missing WHAT | list');
+  throw new Error('usage: inbox accept|finish|ack|resend --event ID [--settled WHERE] | owe --event ID --missing WHAT | list');
  const e=readEvent(dir,id);
  if(!e||e.eventId!==id)throw new Error('unknown_event');
  if(e.status==='handled'||readJson(receipt(dir,id,'finish')))return 'ALREADY_HANDLED '+id;
@@ -17,13 +17,16 @@ export async function command(action,id,dir=inboxDir(),missing){
  if(action==='resend'&&e.status!=='blocked')throw new Error('resend_requires_blocked_event');
  if(action==='owe'&&!readJson(receipt(dir,id,'accept')))throw new Error('owe_requires_accept');
  const kind=action==='ack'?'finish':action;
- await atomic(receipt(dir,id,kind),{id,at:new Date().toISOString(),action,missing});
+ // The dispatcher may not have moved the debt from its receipt to the item yet.
+ if(kind==='finish'&&(e.owed||readJson(receipt(dir,id,'owe')))&&!settled?.trim())
+  throw new Error('still_owed: finish --event '+id+' --settled "where the report was given, or why it is no longer owed"');
+ await atomic(receipt(dir,id,kind),{id,at:new Date().toISOString(),action,missing,settled});
  return ({accept:'ACCEPTED ',finish:'HANDLED ',resend:'RESEND_REQUESTED ',owe:'OWED '})[kind]+id;
 }
 if(import.meta.main){
  const [action,...args]=process.argv.slice(2),opt=k=>{const i=args.indexOf(k);return i<0?undefined:args[i+1];};
  try{
-  const out=await command(action,opt('--event'),undefined,opt('--missing'));
+  const out=await command(action,opt('--event'),undefined,{missing:opt('--missing'),settled:opt('--settled')});
   console.log(typeof out==='string'?out:JSON.stringify(out,null,2));
  }catch(e){console.error(e.message);process.exitCode=1;}
 }

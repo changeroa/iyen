@@ -308,7 +308,7 @@ test("an owed report survives a lead restart and returns as one reminder each ti
   const h = await setup(t);
   const owe = async () => {
     await command("accept", "slack-1", h.dir);
-    await command("owe", "slack-1", h.dir, "draft.json");
+    await command("owe", "slack-1", h.dir, { missing: "draft.json" });
   };
   await h.lead.start();
   h.add("1");
@@ -332,7 +332,7 @@ test("an owed report survives a lead restart and returns as one reminder each ti
   await h.at(later + 1);
   assert.deepEqual([h.status("1"), h.reminders("1")], ["submitted", 2]);
   await command("accept", "slack-1", h.dir);
-  await command("finish", "slack-1", h.dir);
+  await command("finish", "slack-1", h.dir, { settled: "thread 1.2" });
   await h.at(wait + 200);
   assert.equal(h.status("1"), "handled");
 });
