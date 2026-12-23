@@ -23,3 +23,7 @@ for(const [name,content] of [['a dead process',()=>String(deadPid())],['a proces
   const results=await Promise.allSettled([serviceLock(path),serviceLock(path)]);
   assert.deepEqual(results.map(r=>r.status).sort(),['fulfilled','rejected']);
  });
+test('the first start on a new machine creates the state directory',async t=>{
+ const path=join(file(t),'state/inbox/x.lock');
+ await (await serviceLock(path))();
+});

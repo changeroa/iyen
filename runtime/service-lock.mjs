@@ -1,4 +1,5 @@
-import {rm,writeFile} from 'node:fs/promises';
+import {mkdir,rm,writeFile} from 'node:fs/promises';
+import {dirname} from 'node:path';
 import {json,locked} from './slack-common.mjs';
 
 const alive=pid=>{
@@ -7,6 +8,7 @@ const alive=pid=>{
 };
 // One process per service. Taking over a dead one's file is serialized: two launchers must not remove each other's new lock.
 export async function serviceLock(path){
+ await mkdir(dirname(path),{recursive:true,mode:0o700});
  await locked(path,async()=>{
   // An empty file is left by a process that died while writing it.
   const pid=await json(path,null).catch(e=>{if(e instanceof SyntaxError)return null;throw e;});
