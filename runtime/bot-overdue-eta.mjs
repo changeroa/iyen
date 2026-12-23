@@ -20,6 +20,8 @@ const NOT_DELIVERY = /(?:(?:확인|파악|이해|검토|대조|비교|분석|조
 // 문장 앞부분에서 끝낸 일: "커밋을 올렸고 CI는 대기 중입니다", "스펙을 갱신하고 PR을 연결했습니다".
 const DELIVERED_CLAUSE = /(?:올렸|고쳤|남겼|(?:수정|제출|병합|배포|반영|구현|추가|보완|갱신|게시|공유|작성|등록|적용|기록)(?:을|를)?\s*했)(?:고|으며|지만)|(?:(?:수정|반영|구현|추가|보완|갱신|작성)(?:하고|해)|남기고)\s.*했습니다[.!]?$/;
 const SUBMITTING = /(?:제출|공유)합니다[.!]?$|완료(?:입니다)?[.!]?$/;
+// 티켓 발행은 그 티켓 자체가 산출물이다. 테크 스펙(GitHub 이슈) 등록은 구현 전 단계라 세지 않는다.
+const TICKET_ISSUED = /linear\.app\/.*(?:등록|발행|생성)했습니다[.!]?$/;
 // 다른 사람이 했을 수도 있는 일이라 산출물과 같은 문장에 있을 때만 센다.
 const OUTCOME = /(?:(?:병합|배포|반영|수정|게시)됐습니다|통과했습니다|merged)[.!]?$/i;
 // 검수 판정: 통과·보완 요청·보류, 또는 막을 결함이 없다는 결론.
@@ -55,6 +57,7 @@ export function isResult({text = '', files = []}) {
  if (status.some(s => SUBMITTED_STATUS.test(s.raw))) return true;
  const body = sentences.filter(s => !STATUS_LINE.test(s.plain) && !QUOTED.test(s.plain));
  if (body.some(s => s.artifact && (delivers(s) || (!EXISTING.test(s.plain) && OUTCOME.test(s.plain) && !RERUN.test(s.plain))))) return true;
+ if (body.some(s => TICKET_ISSUED.test(s.raw.trim()))) return true;
  // 전달 문장 바로 다음 문장에 산출물 링크만 따로 적기도 한다.
  if (body.some((s, i) => delivers(s) && body[i + 1]?.linked && !EXISTING.test(body[i + 1].plain) && !PLAN.test(body[i + 1].plain))) return true;
  if (body.some(s => s.artifact && !EXISTING.test(s.plain)) && body.some(s => VERDICT.test(s.plain))) return true;

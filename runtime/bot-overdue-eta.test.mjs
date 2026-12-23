@@ -113,6 +113,7 @@ test('a reference link with a future plan does not stop the alerts', () => {
   `기존 PR: ${PR}\n이제 구현하겠습니다.`,
   `${PR}을 확인했습니다. 곧 수정 커밋을 올리겠습니다.`,
   `수정 커밋은 아직 못 올렸습니다. ${PR}`,
+  `테크 스펙 ${SPEC}를 등록했습니다. 이제 구현하겠습니다.`,
  ]) assert.deepEqual(alertsAfter(post(12, text)), {overdue: 1, noresult: true}, text);
 });
 
@@ -123,5 +124,6 @@ test('a delivered artifact stops the alerts even when the post starts with progr
   `기존 PR ${PR}에 수정 커밋을 올렸습니다. 이어서 CI를 확인하겠습니다.`,
   `${PR}에 집계 색인을 추가했습니다(5d64c2a). CI는 대기 중입니다. 이어서 화면을 연결하겠습니다.`,
   `${PR} 재리뷰는 *보완 요청*입니다. 수정 뒤 다시 확인하겠습니다.`,
+  `선행 작업을 ${LINEAR}으로 등록했습니다. 병합 결정은 다시 받겠습니다.`,
  ]) assert.deepEqual(alertsAfter(post(12, text)), {overdue: 0, noresult: false}, text);
 });
