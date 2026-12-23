@@ -239,3 +239,29 @@ test('iyen launch starts an admitted pi with pi itself when the config names the
   assert.match(send.at(-1), /^exec pi '/);
   assert.ok(!send.at(-1).includes('omo'));
 });
+
+test('iyen launch starts an admitted omo by name when the config gives the lead\'s own path to it', t => {
+  const c = core(t, { value: { spaces: [] }, version: 1 });
+  const policy = join(c.dir, 'policy.json');
+  writeFileSync(policy, JSON.stringify({ version: 1, tasks: { coding: { jomarchy: ['omo', 'agy'] } }, machines: {
+    jomarchy: { minMemoryBytes: 1, minDiskBytes: 2 ** 30, maxLoad1: 4, maxSessions: 4, memoryMetric: 'linux-available',
+      diskChart: 'disk_space./' } } }));
+  const config = join(c.dir, 'config.json');
+  writeFileSync(config, JSON.stringify({ agentCommand: ['/Users/someone/.local/bin/omo', '--model', '{model}', '{prompt}'] }));
+  const brief = join(c.dir, 'omo-a.md');
+  writeFileSync(brief, 'brief of omo-a\n');
+  const launch = agent => spawnSync(cli, ['launch', `${agent}-a`, '--task', 'coding', '--machine', 'jomarchy', '--agent', agent,
+    '--title', 'Check', '--brief', brief, '--done', 'merged o/r#1', '--cwd', '/tmp'], { encoding: 'utf8', timeout: 12000,
+    env: { ...c.env, DORI_CONFIG: config, IYEN_HC_BIN: join(c.dir, 'hc'), IYEN_LAUNCH_HUB: 'oracle-1', IYEN_SPAWN_POLICY: policy } });
+
+  const other = launch('agy');
+  assert.equal(other.status, 1);
+  assert.match(other.stderr, /does not match the admitted agent/);
+  assert.ok(!c.calls().some(([command]) => command === 'run'));
+
+  const result = launch('omo');
+  assert.equal(result.status, 3, result.stderr);
+  const send = c.calls().find(([command]) => command === 'send');
+  assert.match(send.at(-1), /^exec omo '?--model'? /);
+  assert.ok(!send.at(-1).includes('/Users/someone'));
+});

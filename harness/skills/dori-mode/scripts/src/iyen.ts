@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { HcRuntime } from "../../../../src/runtime/hc/index.ts";
 import { admitWorker, AdmissionError } from "../../../../../runtime/launch/admission.mjs";
@@ -133,8 +133,13 @@ async function main(args: string[]) {
     if (remote && cwd === undefined)
       throw new AdmissionError("PLACEMENT_UNAVAILABLE", "A remote launch needs --cwd on the target machine", evidence);
     // The production config names the lead's own agent (omo). pi is started with its own command, so an admitted pi
-    // worker needs no config of its own; any other agent must still be the configured command.
-    const worker = agent === "pi" ? { ...config, agentCommand: ["pi", "{prompt}"] } : config;
+    // worker needs no config of its own; any other agent must still be the configured command. The config may give that
+    // command by a path that only the lead's machine has, so the worker is started by name from the target's login shell.
+    const [configured = "", ...agentArgs] = config.agentCommand;
+    const worker = {
+      ...config,
+      agentCommand: agent === "pi" ? ["pi", "{prompt}"] : [basename(configured), ...agentArgs],
+    };
     if (agent !== worker.agentCommand[0])
       throw new AdmissionError(
         "PLACEMENT_UNAVAILABLE",
