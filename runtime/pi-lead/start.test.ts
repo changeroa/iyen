@@ -20,8 +20,9 @@ async function setup(t: TestContext, status: object, leadTransport = "pi") {
     await put(`bin/${name}`, `#!/bin/sh\n${body}\n`);
     await chmod(join(home, "bin", name), 0o755);
   };
-  await put(".dori/config.json", JSON.stringify({ leadTransport }));
+  await put(".dori/config.json", JSON.stringify({ leadTransport, leadMemory: join(home, "memory") }));
   for (const name of ["IDENTITY", "SOUL", "USER"]) await put(`.dori/memory/core/${name}.md`, name);
+  await put("memory/system/persona.md", "persona");
   await program("claude", `echo '${JSON.stringify(status)}'`);
   await program("pi", 'env > "$HOME/pi.env"; echo "$@" > "$HOME/pi.args"; exit 7');
   const env = {

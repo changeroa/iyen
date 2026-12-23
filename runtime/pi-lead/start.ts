@@ -30,7 +30,7 @@ export function leadArgs(base: string): string[] {
   return [
     ...["--agent-dir", join(base, "agent"), "--session-dir", join(base, "sessions"), "--continue"],
     ...["--no-extensions", "-e", join(base, "node_modules/pi-claude-subscription/src/index.ts")],
-    ...["./extension.ts", "./guardrail.ts", "./prompt.ts", "./wake.ts"].flatMap(extension),
+    ...["./extension.ts", "./guardrail.ts", "./prompt.ts", "./wake.ts", "./memory.ts"].flatMap(extension),
     ...["--provider", PROVIDER, "--model", MODEL],
   ];
 }
