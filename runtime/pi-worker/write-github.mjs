@@ -1,4 +1,4 @@
-import { parseDocumentEdits } from './write-request.mjs';
+import { parseDocumentEdits, parseWriteRequest } from './write-request.mjs';
 
 const sha = /^[0-9a-f]{40}$/;
 const checkedSha = (value) => {
@@ -7,7 +7,9 @@ const checkedSha = (value) => {
 };
 const safeText = (text) => !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text);
 
-export function githubWrite(scope, token, fetcher = fetch) {
+export function githubWrite(approvedScope, token, fetcher = fetch) {
+  // Bind credentialed operations to a validated snapshot, not caller-owned mutable data.
+  const scope = parseWriteRequest(approvedScope);
   const { repo, base, baseCommit, branch } = scope;
   const url = `https://github.com/${repo}`;
   async function api(path, body, { missing = false } = {}) {

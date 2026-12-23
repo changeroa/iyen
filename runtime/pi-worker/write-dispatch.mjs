@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { enqueue, inboxDir, readEvent, root, save } from '../inbox.mjs';
-import { authorizeWrite, parseDocumentEdits } from './write-request.mjs';
+import { authorizeWrite, parseDocumentEdits, WriteDenial } from './write-request.mjs';
 import { githubWrite } from './write-github.mjs';
 
 import { runHerdr, workerFrame } from './herdr.mjs';
@@ -52,7 +52,7 @@ function deliver(dir, result, revision) {
 async function propose(machine, scope, sources) {
   const source = await readFile(new URL('./write-worker.mjs', import.meta.url), 'utf8');
   const { id, instruction } = scope;
-  const payload = JSON.stringify({ id, instruction, sources, sessionId: randomUUID() });
+  const payload = JSON.stringify({ id, instruction, sources });
   if (Buffer.byteLength(payload) > 100 * 1024) throw new Error('Document prompt too large');
   const env = Object.fromEntries(['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'TERM', 'XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR', 'SSH_AUTH_SOCK']
     .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
@@ -73,22 +73,25 @@ const stages = {
 export async function dispatchWrite(id, request, {
   dir = inboxDir(), configDir = join(root, 'pi-write'), proposeEdits = propose, connect = githubWrite,
 } = {}) {
-  if (!uuid.test(id)) throw new Error('Expected a task UUID');
+  if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Expected a task UUID');
   let scope, config;
   try {
-    if (request?.id !== id) throw new Error('Task ID mismatch');
+    if (request?.id !== id) throw new WriteDenial('invalid_request');
     await privateDir(configDir);
     await privateDir(join(configDir, 'approvals'));
     config = await privateJson(join(configDir, 'config.json'));
-    const approval = await privateJson(join(configDir, 'approvals', `${id}.json`));
+    let approval;
+    try { approval = await privateJson(join(configDir, 'approvals', `${id}.json`)); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
     scope = authorizeWrite(request, approval, new Map(Object.entries(config.repositories)));
     if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(config.machine ?? '') ||
         typeof config.token !== 'string' || !/^[A-Za-z0-9_]+$/.test(config.token)) throw new Error('Invalid write configuration');
-  } catch {
-    const result = { id, status: 'blocked', stage: 'authorization', reason: 'No valid local approval and policy for this exact write request.',
+  } catch (error) {
+    const denial = error instanceof WriteDenial ? error : new WriteDenial('write_configuration');
+    const result = { id, status: 'blocked', stage: 'authorization', code: denial.code, reason: denial.message,
       resume: 'Confirm the requested operation and scope with the lead before retrying.' };
     // Separate rejected requests from the approved task's result, even when IDs match.
-    enqueue({ source: 'lane', id: `pi-${id}-denied`, taskId: id, taskMode: 'write', result, kind: 'blocker', text: result.reason }, dir);
+    enqueue({ source: 'lane', id: `pi-${id}-denied-${denial.code}`, taskId: id, taskMode: 'write', result, kind: 'blocker', text: result.reason }, dir);
     return result;
   }
 

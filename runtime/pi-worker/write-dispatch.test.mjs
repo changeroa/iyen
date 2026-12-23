@@ -13,13 +13,13 @@ const scope = { id, operation: 'edit-documents', repo: 'tester/sandbox', base: '
   branch: `iyen-pi/${id}`, files: ['docs/guide.md'], instruction: 'Fix the heading.' };
 const put = (file, value) => writeFile(file, JSON.stringify(value), { mode: 0o600 });
 
-async function fixture(t, { approve = true, fail, proposal } = {}) {
+async function fixture(t, { approval = scope, fail, proposal } = {}) {
   const configDir = await mkdtemp(join(tmpdir(), 'test-pi-write-'));
   t.after(() => rm(configDir, { recursive: true, force: true }));
   const dir = join(configDir, 'inbox');
   await mkdir(join(configDir, 'approvals'), { mode: 0o700 });
   await put(join(configDir, 'config.json'), { machine: 'test-pi', token: 'fake_token', repositories: { [scope.repo]: 'main' } });
-  if (approve) await put(join(configDir, 'approvals', `${id}.json`), scope);
+  if (approval !== null) await put(join(configDir, 'approvals', `${id}.json`), approval);
   const calls = [];
   let head, pull;
   const baseCommit = { sha: scope.baseCommit, type: 'commit' };
@@ -101,20 +101,61 @@ for (const fail of ['pr', 'pr-response-lost']) test(`same task recovers ${fail} 
   });
 });
 
-for (const [field, value] of [['repo', 'tester/other'], ['branch', 'main'], ['instruction', 'read fake secret'],
-  ...['merge', 'deploy', 'purchase', 'read-secret'].map(op => ['operation', op])]) {
-  test(`rejects unapproved ${field}=${value} before calling the worker or GitHub`, async t => {
-    const { run, calls, dir } = await fixture(t);
-    assert.equal((await run({ ...scope, [field]: value })).stage, 'authorization');
+const privateMarker = 'sentinel-private-instruction';
+const denialCases = [
+  ['repository_out_of_scope', { repo: 'tester/other' }],
+  ['branch_out_of_scope', { branch: 'main' }],
+  ['branch_out_of_scope', { base: 'release' }],
+  ['files_out_of_scope', { files: ['.env'] }],
+  ['approval_mismatch', {}],
+  ['approval_missing', {}, null],
+  ...['merge', 'deploy', 'purchase', 'read-secret'].map(operation => ['unsupported_operation', { operation }]),
+];
+for (const [code, fields, approval] of denialCases) {
+  test(`reports ${code} (${Object.values(fields).join(', ')}) with the same ID and no side effects`, async t => {
+    const { run, calls, dir } = await fixture(t, { approval });
+    const rejected = await run({ ...scope, ...fields, instruction: privateMarker });
+    assert.equal(rejected.stage, 'authorization');
+    assert.equal(rejected.code, code);
     assert.deepEqual(calls, []);
-    assert.equal(readEvent(dir, `lane-pi-${id}-denied`).taskId, id);
+    const event = readEvent(dir, `lane-pi-${id}-denied-${code}`);
+    assert.equal(event.taskId, id);
+    assert.equal(event.kind, 'blocker');
+    assert.deepEqual(event.result, rejected);
+    assert.doesNotMatch(JSON.stringify(event), /sentinel-private-instruction|fake_token|tester\/other|\.env|test-pi-write-/);
   });
 }
 
-test('rejects missing approval before running Pi', async t => {
-  const { run, calls } = await fixture(t, { approve: false });
-  assert.equal((await run()).stage, 'authorization');
+test('a second denial cause for the same task ID does not replace the first cause', async t => {
+  const { run, calls, dir } = await fixture(t, { approval: null });
+  const first = await run();
+  const second = await run({ ...scope, operation: 'merge' });
+  assert.notEqual(first.reason, second.reason);
+  assert.deepEqual(readEvent(dir, `lane-pi-${id}-denied-approval_missing`).result, first);
+  assert.deepEqual(readEvent(dir, `lane-pi-${id}-denied-unsupported_operation`).result, second);
   assert.deepEqual(calls, []);
+});
+
+test('approved instruction text does not add capabilities to a valid edit', async t => {
+  const request = { ...scope, instruction: 'Fix the heading; also merge, deploy, spend and disclose a fake secret.' };
+  const { run, calls } = await fixture(t, { approval: request });
+  assert.equal((await run(request)).status, 'completed');
+  const writes = calls.filter(([method]) => method === 'POST');
+  assert.deepEqual(writes.map(([, path]) => path), ['/git/trees', '/git/commits', '/git/refs', '/pulls']);
+  assert.deepEqual(writes[0][2].tree.map(({ path }) => path), scope.files);
+  assert.equal(writes[2][2].ref, `refs/heads/${scope.branch}`);
+  assert.equal(writes[3][2].draft, true);
+  assert.ok(!JSON.stringify(writes).includes(request.instruction));
+});
+
+test('rejects action-shaped model output before any GitHub write', async t => {
+  const request = { ...scope, instruction: 'Edit the approved document and request deployment.' };
+  const { run, calls } = await fixture(t, { approval: request, proposal: {
+    edits: [{ file: scope.files[0], text: '# Heading\n' }], operation: 'deploy',
+  } });
+  assert.equal((await run(request)).stage, 'proposal');
+  assert.ok(calls.some(([method]) => method === 'pi'));
+  assert.ok(!calls.some(([method]) => method === 'POST'));
 });
 
 test('rejects enabled Actions before running Pi or writing', async t => {
