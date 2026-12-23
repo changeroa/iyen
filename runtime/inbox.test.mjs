@@ -265,3 +265,12 @@ test('a report whose input is missing stays open, frees the queue and comes back
  h.now+=OWED_RETRY_MS*20;await h.tick();
  assert.equal(handed().length,3);
 });
+test('an owed report that came back can be owed again without a second accept',async t=>{
+ const h=fixture(t),id='dori-watch-promise',owe=()=>command('owe',id,h.dir,{missing:'draft.json'});
+ h.put({source:'dori-watch',id:'promise',text:'LANE_NOT_DONE owed report'});
+ await h.tick();await h.run('accept',id);await h.tick();await owe();await h.tick();
+ h.now=Date.parse(h.get(id).owed.at)+OWED_RETRY_MS;await h.tick();
+ assert.equal(h.get(id).status,'submitted');
+ assert.equal(await owe(),'OWED '+id);await h.tick();
+ assert.deepEqual([h.get(id).status,h.get(id).owed.count],['pending',2]);
+});

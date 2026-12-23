@@ -15,7 +15,7 @@ export async function command(action,id,dir=inboxDir(),{missing,settled}={}){
  const late=e.status==='pending'&&(e.redispatchCount>0||e.restarted===true||e.owed!==undefined);
  if(!late&&!lease(dir,id).length)throw new Error('event_lease_mismatch');
  if(action==='resend'&&e.status!=='blocked')throw new Error('resend_requires_blocked_event');
- if(action==='owe'&&!readJson(receipt(dir,id,'accept')))throw new Error('owe_requires_accept');
+ if(action==='owe'&&!e.owed&&!readJson(receipt(dir,id,'accept')))throw new Error('owe_requires_accept');
  const kind=action==='ack'?'finish':action;
  // The dispatcher may not have moved the debt from its receipt to the item yet.
  if(kind==='finish'&&(e.owed||readJson(receipt(dir,id,'owe')))&&!settled?.trim())
