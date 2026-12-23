@@ -31,3 +31,11 @@ test('a second send starts only after the first one and its follow-up are done',
  assert.equal(steps[0][0],steps[1][0]);
  assert.equal(steps[2][0],steps[3][0]);
 });
+test('a repeated message is held back, an edit back to an earlier text is not',async t=>{
+ const h=setup(t);let sent=0;
+ const send=async()=>{sent++;return {};},edit={fields:{eventId:'e1',channel:'C1',edit:'1.2'},send};
+ for(const text of ['A','B','A'])await h.put({...edit,text});
+ assert.equal(sent,3);
+ for(let i=0;i<2;i++)await h.put({send});
+ assert.equal(sent,4);
+});

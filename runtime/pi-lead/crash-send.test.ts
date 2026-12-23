@@ -129,7 +129,7 @@ test("a lead killed before it answered is told that nothing went out", async (t)
   await h.crash();
   await h.start();
   await h.tick();
-  assert.match(h.log.at(-1) ?? "", /이 항목으로 보낸 글은 없어요/);
+  assert.match(h.log.at(-1) ?? "", /이 항목으로 보낸 기록은 없어요[^\n]*대화를 먼저 확인/);
   h.accept();
   assert.equal(h.send("네, 끝났어요.").out, "SENT 9.9");
   assert.equal(h.send("하나 더 있어요.").out, "SENT 9.9");

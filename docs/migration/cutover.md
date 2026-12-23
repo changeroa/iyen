@@ -68,7 +68,7 @@ OmO와 pi를 동시에 리드로 켜지 않습니다. 순서를 지키면 그 �
 1. dispatcher를 멈춥니다(전환 3번 명령).
 2. pi 리드를 끝냅니다. 뒤에서 돌던 명령은 계속 돌고, 결과는 수신함으로 옵니다. 필요 없는 것은 끝내기 전에 취소합니다.
 3. `config.json`에서 `leadTransport`를 지웁니다. 나머지는 그대로 둡니다.
-4. `launchctl bootout gui/$(id -u)/com.iyen.dori.bot-overdue`로 새 서비스를 끕니다.
+4. 새로 켠 것을 끕니다: `launchctl bootout gui/$(id -u)/com.iyen.dori.bot-overdue`, 그리고 전환 7번에서 예약한 `lead-memory-nightly`. 밤 정리를 남겨 두면 OmO의 기억 정리와 같은 저장소를 함께 고칩니다.
 5. OmO 리드를 전과 같은 창에서 켜고, dispatcher를 다시 켭니다(전환 5번 명령).
 6. OmO 리드가 `bot-overdue` 감시와 적어 둔 알림을 다시 겁니다. pi에서 걸어 둔 알림은 dispatcher가 pi 방식일 때만 울리므로 옮겨 적습니다.
 7. `inbox list`에 남은 항목이 모두 다시 전달되는지 봅니다. 10분이 지나도 `blocked`인 항목은 `inbox resend --event ID`로 다시 보냅니다.

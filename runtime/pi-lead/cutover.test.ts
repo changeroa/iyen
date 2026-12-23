@@ -6,7 +6,7 @@ import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { enqueue, readEvent } from "../inbox.mjs";
+import { enqueue, readEvent, save } from "../inbox.mjs";
 import { command } from "../inbox-command.mjs";
 import { createDispatcher } from "../lead-dispatcher.mjs";
 import { claimLease } from "./lease.ts";
@@ -47,6 +47,8 @@ async function setup(t: TestContext) {
     status: (id: string) => readEvent(inbox, `slack-${id}`).status,
     answered: (id: string, text: string) =>
       writeFileSync(join(dir, `state/outbound/${id}.1.json`), JSON.stringify({ eventId: id, status: "delivered", text, at: new Date(now).toISOString() })),
+    /** What the dispatcher does after ten minutes without an accept. */
+    unaccepted: (id: string) => save(inbox, { ...readEvent(inbox, `slack-${id}`), status: "pending", redispatchCount: 1 }),
     busy: (value: boolean) => (busy = value),
     async ticks(count = 1) {
       for (let i = 0; i < count; i++) {
@@ -76,6 +78,7 @@ test("items open under OmO reach the pi lead once", async (t) => {
   h.add("b");
   await h.ticks(2);
   assert.deepEqual([h.status("a"), h.status("b")], ["processing", "submitted"]);
+  h.answered("a", "보고 있어요.");
   await h.toPi();
   await h.ticks(3);
   assert.equal(h.got.pi("b").length, 1);
@@ -83,6 +86,7 @@ test("items open under OmO reach the pi lead once", async (t) => {
   await h.run("finish", "b");
   await h.ticks(3);
   assert.equal(h.got.pi("a").length, 1);
+  assert.match(h.got.pi("a")[0], /이미 보낸 글[\s\S]*보고 있어요\./);
   await h.run("accept", "a");
   await h.run("finish", "a");
   await h.ticks();
@@ -114,8 +118,24 @@ test("rolling back hands every item the pi lead held to OmO, and says what was a
   await h.ticks();
   for (const id of ["steered", "waiting", "working"]) assert.equal(h.status(id), "handled", id);
   assert.match(h.got.omo("working")[0], /이미 보낸 글[\s\S]*확인했어요\. 처리 중이에요\./);
-  assert.match(h.got.omo("steered")[0], /보낸 글은 없어요/);
-  assert.doesNotMatch(h.got.omo("waiting")[0], /보낸 글/);
+  assert.match(h.got.omo("steered")[0], /보낸 기록은 없어요/);
+  assert.doesNotMatch(h.got.omo("waiting")[0], /보낸 (글|기록)/);
+});
+
+test("an item the pi lead never accepted reaches OmO once after a rollback", async (t) => {
+  const h = await setup(t);
+  await h.toPi();
+  h.add("a");
+  await h.ticks();
+  h.unaccepted("a");
+  await h.toOmo();
+  await h.ticks(2);
+  await h.run("accept", "a");
+  await h.ticks(3);
+  await h.run("finish", "a");
+  await h.ticks();
+  assert.equal(h.got.omo("a").length, 1);
+  assert.equal(h.status("a"), "handled");
 });
 
 test("work the pi lead finished just before the rollback stays finished", async (t) => {

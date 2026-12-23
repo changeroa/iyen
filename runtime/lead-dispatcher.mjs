@@ -61,7 +61,8 @@ async function push(dir,link,text){
 function sentFor(e){
  const {stateDir}=e.config?readJson(e.config,{}):{};
  const sent=stateDir?receiptsOf(stateDir,e.id):[];
- if(!sent.length)return ' 이 항목으로 보낸 글은 없어요.';
+ // Lane replies, file uploads and board answers leave no receipt under the item.
+ if(!sent.length)return ' 이 항목으로 보낸 기록은 없어요. 파일, 레인 스레드 답, DUI 답은 여기에 남지 않으니 답하기 전에 대화를 먼저 확인해 주세요.';
  return '\n이 항목으로 이미 보낸 글이에요. 같은 내용을 다시 보내지 말고, 남은 일이 없으면 finish만 해 주세요.\n'+
   sent.map(r=>'- '+(r.status==='delivered'?'보냄':'보냈는지 확실하지 않음, 대화를 먼저 읽고 판단')+' ('+r.at+'): '+(r.text??'').replaceAll('\n',' ')).join('\n');
 }
@@ -93,7 +94,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  }
  // A pi lead answers from its session log. Until the log holds the item it stays 'dispatching' and is asked again.
  async function hand(e,others,now,held=[]){
-  const holder=await readLease(dir),path=itemPath(dir,e.eventId),prompt=path+'.prompt.txt',text=instructions(e,path);
+  const holder=await readLease(dir),path=itemPath(dir,e.eventId),prompt=path+'.prompt.txt',text=instructions(e,path)+(e.restarted?sentFor(e):'');
   await writeFile(prompt,text,{mode:0o600});
   const attempt=e.redispatchCount??0;
   const sending={...e,status:'dispatching',steered:e.steered||others.length>0,epoch:holder?.epoch,alertedAt:undefined,blockedAlertedAt:undefined};
@@ -130,7 +131,8 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  async function requeue(){
   const holder=link?await readLease(dir):{};
   if(!holder)return null;
-  for(const e of list(dir).filter(active)){
+  // On the pane, an item a pi lead never accepted may be waiting with that lead's epoch.
+  for(const e of list(dir).filter(e=>active(e)||(!link&&e.status==='pending'&&e.epoch))){
    if(e.epoch===holder.epoch||readJson(receipt(dir,e.eventId,'finish')))continue;
    await rm(receipt(dir,e.eventId,'accept'),{force:true});
    settle(dir,e,{status:'pending',restarted:true,redispatchCount:0,nudgeCount:0,nudgedAt:undefined,epoch:undefined});
