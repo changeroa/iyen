@@ -23,11 +23,12 @@ test("the copy holds each item as it arrived, once, and nothing the live lead di
   enqueue({ source: "slack", id: "old", owner: true, text: "before", at: at(0) }, live);
   enqueue({ source: "slack", id: "1", owner: true, text: "hello", threadTs: "1.0", at: at(5) }, live);
   enqueue({ source: "lane", id: "2", kind: "done", text: "done", at: at(6) }, live);
-  save(live, { ...readEvent(live, "slack-1"), status: "handled", handledAt: at(7), acceptedAt: at(6) });
+  save(live, { ...readEvent(live, "slack-1"), status: "handled", handledAt: at(7), acceptedAt: at(6), owed: { missing: "x", at: at(6), count: 1 }, settled: "y" });
   save(live, { id: "digest-1", eventId: "digest-1", source: "digest", status: "handled", at: at(6), members: ["lane-2"] }, true);
   const lines = (await exportItems(live, at(5), thread)).map((item) => JSON.stringify(item)).join("\n");
   assert.equal(receive(copy, lines), 2);
   assert.equal(receive(copy, lines), 0);
+  assert.doesNotMatch(lines, /owed|settled/);
   const items = list(copy) as { eventId: string; status: string; handledAt?: string; class: string; thread?: object[] }[];
   assert.deepEqual(
     items.map((item) => [item.eventId, item.status, item.class, item.handledAt, item.thread?.length]).sort(),

@@ -9,7 +9,7 @@ import {SHADOW_COPY} from '../lead-mode.mjs';
 import {api,config,secret} from '../slack-common.mjs';
 
 const HANDLING=new Set(['config','eventId','class','status','steered','epoch','restarted','reason','submittedAt','acceptedAt','handledAt','digestId',
- 'redispatchCount','nudgeCount','nudgedAt','alertedAt','blockedAlertedAt']);
+ 'redispatchCount','nudgeCount','nudgedAt','alertedAt','blockedAlertedAt','owed','settled']);
 /** What an item was when it arrived: nothing of what the live lead did with it. */
 export const asReceived=item=>Object.fromEntries(Object.entries(item).filter(([key])=>!HANDLING.has(key)));
 

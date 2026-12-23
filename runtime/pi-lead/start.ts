@@ -1,7 +1,7 @@
 // Starts the pi lead in this terminal:  node runtime/pi-lead/start.ts
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,10 +85,18 @@ async function forgetLostTranscripts(): Promise<void> {
   const file = join(homedir(), ".pi/agent/claude-sdk/anchors.jsonl");
   if (!existsSync(file)) return;
   const projects = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
-  const kept = new Set(existsSync(projects) ? (await readdir(projects, { recursive: true })).map((path) => basename(path, ".jsonl")) : []);
+  const kept = new Set(existsSync(projects) ? (await readdir(projects, { recursive: true })).filter((path) => path.endsWith(".jsonl")).map((path) => basename(path, ".jsonl")) : []);
   const lines = (await readFile(file, "utf8")).split("\n").filter(Boolean);
-  const usable = lines.filter((line) => kept.has(JSON.parse(line).s));
-  if (usable.length < lines.length) await writeFile(file, usable.map((line) => `${line}\n`).join(""));
+  const usable = lines.filter((line) => {
+    try {
+      return kept.has(JSON.parse(line).s);
+    } catch {
+      return false; // cut off while it was written; it is only a hint for resuming
+    }
+  });
+  if (usable.length === lines.length) return;
+  await writeFile(`${file}.next`, usable.map((line) => `${line}\n`).join(""));
+  await rename(`${file}.next`, file);
 }
 
 async function start(): Promise<number> {

@@ -65,7 +65,8 @@ test("a conversation whose Claude transcript is gone is not resumed, the others 
   const anchors = ".pi/agent/claude-sdk/anchors.jsonl";
   const kept = JSON.stringify({ k: "a", s: "here", m: "msg_1", c: "/work" });
   await h.put(".claude/projects/-work/here.jsonl", "{}\n");
-  await h.put(anchors, `${kept}\n${JSON.stringify({ k: "b", s: "gone", m: "msg_2", c: "/work" })}\n`);
+  await h.put(anchors, `${kept}\n${JSON.stringify({ k: "b", s: "gone", m: "msg_2", c: "/work" })}\n{"k":"c","s":"ke`);
+  await h.put(".claude/projects/-work/gone/tool.txt", "");
   assert.equal((await h.run()).code, 7);
   assert.equal(await h.read(anchors), `${kept}\n`);
   await h.put(anchors, "");

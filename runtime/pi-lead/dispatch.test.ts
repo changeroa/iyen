@@ -336,3 +336,17 @@ test("an owed report survives a lead restart and returns as one reminder each ti
   await h.at(wait + 200);
   assert.equal(h.status("1"), "handled");
 });
+
+test("an owed report reaches the lead that owes it, however soon it accepted the item", async (t) => {
+  const h = await setup(t);
+  await h.lead.start();
+  h.add("1");
+  await h.at(0);
+  await command("accept", "slack-1", h.dir);
+  await h.at(1);
+  await command("owe", "slack-1", h.dir, { missing: "draft.json" });
+  await h.at(2);
+  await h.at((Date.now() - T0 + OWED_RETRY_MS) / MIN + 1);
+  assert.deepEqual([h.count("1"), h.reminders("1")], [1, 1]);
+  assert.match(h.log.at(-1) ?? "", /draft\.json/);
+});
