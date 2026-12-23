@@ -63,14 +63,14 @@ Slack·Telegram·Discord·보드·감시  →  통합 수신함  →  dispatcher
 
 | 관심사 | 지금 | 모을 곳 |
 |---|---|---|
-| 서비스 하나만 실행 | Slack·Telegram·Discord·카카오·dispatcher가 PID 잠금을 각자 구현(5곳) | `service-lock` 하나 |
-| 보내기 전후 영수증 | 메신저 명령 4개가 각자 구현 | `outbound` 하나 |
-| 외부 명령 실행과 시간 제한 | `slack-common`, `discord-common`, `kakao-common`, `linear-decisions` | `run` 하나 |
+| 서비스 하나만 실행 | Slack·Telegram·Discord·카카오·dispatcher가 PID 잠금을 각자 구현(5곳) | `service-lock`. 합침 |
+| 보내기 전후 영수증 | 메신저 명령 4개가 각자 구현 | `outbound`. 합침 |
+| 외부 명령 실행과 시간 제한 | `slack-common`, `discord-common`, `kakao-common`, `linear-decisions` | `slack-common`의 `run`. 합침 |
 | oracle-1 읽기 | `oracle-read`가 있는데 `stall-sweep`은 따로 접속 | `oracle-read` |
 | 티켓의 스레드·보류 기한 찾기 | `ticket-thread`와 `stall-sweep`에 같은 코드 | `ticket-thread` |
-| Slack 호출 | `slack-common`, `slack-file`, `lead-helpers`, 예약 작업의 최근 글 읽기 | `slack-common` |
-| 한국 시간 표기 | 파일 4개에 한 줄씩 | 합치지 않음. 형식이 서로 달라 함께 쓸 코드가 없음 |
-| 다시 연결 | 메신저 서비스마다 다른 간격 | 간격은 두고 계산만 하나로 |
+| Slack 호출 | `slack-common`, `slack-file`, `lead-helpers`, 예약 작업의 최근 글 읽기 | `slack-common`의 `api`. 합침 |
+| 한국 날짜 | 파일 3개가 각자 형식을 만듦 | `kst`. 합침. DUI 답변의 월·일·시각 표기는 한 곳에서만 쓰므로 그대로 둠 |
+| 다시 연결 | 메신저 서비스마다 다른 간격과 이어받기 규칙 | 합치지 않음. 규칙이 플랫폼마다 달라 공통으로 남는 계산이 한 줄뿐 |
 | 개인 값 가리기 | `aspects/personal` | 그대로 |
 | 레인 기록 잠금 | `checkpoint-lock`으로 합침 | 완료(#110, #111) |
 
