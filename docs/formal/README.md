@@ -2,9 +2,9 @@
 
 | Model | What it pins down | Applies to |
 |---|---|---|
-| `LeadDelivery.tla` | accept/finish lease, one lead, no lost or doubled message, operator draft untouched | inbox dispatcher and the pi lead extension (extension not written yet) |
-| `WakeAlarm.tla` | a durable alarm rings once, never early, and survives a crash | wake store (not written yet) |
-| `LaneLifecycle.tla` | launch, done claim, objection, close; blockers reach the inbox | dori lane registry and watcher (today's watcher behaves like `broken/LaneLifecycle-no-cas.cfg`) |
+| `LeadDelivery.tla` | accept/finish lease, one lead, no lost or doubled message, operator draft untouched | inbox dispatcher and the pi lead extension (`runtime/pi-lead/lease.ts`, `mailbox.ts`; not wired to a live lead yet) |
+| `WakeAlarm.tla` | a durable alarm rings once, never early, and survives a crash | `runtime/pi-lead/wake-store.ts` (not wired to a live lead yet) |
+| `LaneLifecycle.tla` | launch, done claim, objection, close; blockers reach the inbox | dori lane registry and watcher (`harness/skills/dori-mode/scripts/src/registry.ts`) |
 
 Each `.cfg` next to a model must pass. Each one under `broken/` removes a single safeguard and must fail, which shows
 the invariant can catch that defect.
@@ -15,3 +15,9 @@ java -cp tla2tools.jar tlc2.TLC -config broken/LeadDelivery-no-dedup.cfg LeadDel
 ```
 
 The models cover small bounds (two events, two leads, two crashes), not every size.
+
+The same invariants run against the code in `runtime/pi-lead/invariants.test.ts` and
+`harness/skills/dori-mode/scripts/test/lane-invariants.test.ts`.
+
+One gap between model and code: `LaneLifecycle` closes a lane in a single step, while `closeLane` first ends the session
+and then writes the record. An objection made after `verified-done` and before that write arrives too late.
