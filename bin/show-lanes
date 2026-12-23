@@ -1,0 +1,121 @@
+#!/usr/bin/env bun
+// Give a Mac mini lane's hc terminal a tab in the owner's Herdr app (on the Air), in the space for its kind of work.
+// dori's hooks.laneLaunched runs it as: show-lanes <terminal> <thread>. The space is picked from the lane's Slack
+// channel, created on first use, and the owner's shown space is put back afterwards. A terminal already in the right
+// space is left alone; one in another space is moved. Prints "SHOWN <terminal> <space>".
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { idOf } from "../runtime/aspects/personal.mjs";
+import { locked } from "../runtime/slack-common.mjs";
+
+const AIR = idOf("owner-air", "tailnet");
+const SPACES = Object.fromEntries(
+  Object.entries({
+    "fomodang-channel": "포모당",
+    "skillar-channel": "skillar",
+    "agent-team-channel": "에이전트팀",
+    "iyen-channel": "iyen 앱",
+    "dui-channel": "DUI",
+  }).map(([role, space]) => [idOf(role, "slack"), space]),
+);
+const OTHER = "회장님 요청";
+
+const [terminalArg, thread = ""] = process.argv.slice(2);
+if (!terminalArg) {
+  console.error("usage: show-lanes <terminal> [slack:<channel>/<ts>]");
+  process.exit(2);
+}
+if (!AIR) throw new Error("people.json has no owner-air tailnet address");
+const terminal = `macmini/${terminalArg}`;
+const channel = /^slack:([A-Z0-9]+)\//.exec(thread)?.[1] ?? "";
+const want = SPACES[channel] ?? OTHER;
+
+type Ls = { spaces: { id: string; name: string; machine: string | null; active?: boolean; tabs: { terminals: { terminal: string }[] }[] }[] };
+// The launcher stops this script after three minutes (launch-record.ts). Waiting for the lock, moving the lane, undoing a
+// failed move and restoring the shown space each have their own share, so the last two always get to run.
+const LOCK_TRIES = 8; // five seconds each
+const SHARE_MS = { move: 40_000, undo: 45_000, restore: 30_000 };
+const CLOSE_MS = 10_000; // on top of a share that ran out, twice at most
+let deadline = 0;
+const begin = (step: keyof typeof SHARE_MS): number => (deadline = Date.now() + SHARE_MS[step]);
+
+const app = async (...args: string[]): Promise<string> => {
+  const left = deadline - Date.now();
+  if (left <= 0) throw new Error(`${terminal} took too long`);
+  return (await promisify(execFile)("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", AIR, ["$HOME/.local/bin/herdr-app", ...args.map((a) => `'${a.replaceAll("'", "'\\''")}'`)].join(" ")], { timeout: Math.min(15_000, left) })).stdout;
+};
+const ls = async (): Promise<Ls> => JSON.parse(await app("ls"));
+
+const holds = (space: Ls["spaces"][number]): boolean => space.tabs.some((t) => t.terminals.some((x) => x.terminal === terminal));
+
+// The app answers before it has added or removed a tab, and a space disappears with its last tab. So each change is
+// read back before the next one.
+async function until(done: (spaces: Ls["spaces"]) => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    if (done((await ls()).spaces)) return;
+    await Bun.sleep(250);
+  }
+  throw new Error(`${terminal} ${what}`);
+}
+
+async function placeIn(name: string): Promise<void> {
+  let id = (await ls()).spaces.find((s) => s.machine === "macmini" && s.name === name)?.id;
+  let placeholder: string | undefined;
+  if (!id) {
+    // A new space always starts with a shell tab; it is closed once the lane's tab is in.
+    const made = JSON.parse(await app("do", "space.new", "--name", name, "--machine", "macmini", "--focus", "false"));
+    id = made.space as string;
+    placeholder = made.tab as string;
+  }
+  try {
+    await app("do", "space.select", "--id", id);
+    await app("do", "terminal.keep", "--terminal", terminal);
+    await until((spaces) => spaces.some((s) => s.id === id && holds(s)), `did not appear in ${name}`);
+  } finally {
+    deadline = Math.max(deadline, Date.now() + CLOSE_MS);
+    if (placeholder) await app("do", "tab.close", "--id", placeholder, "--confirmed", "true");
+  }
+}
+
+async function show(): Promise<string> {
+  begin("move");
+  const before = await ls();
+  const shown = before.spaces.find((s) => s.active)?.id;
+  const home = before.spaces.find(holds);
+  if (home?.name === want) return "";
+  const leave = async (space: string): Promise<void> => {
+    await app("do", "terminal.park", "--terminal", terminal);
+    await until((spaces) => !spaces.some(holds), `did not leave ${space}`);
+  };
+  try {
+    if (home) await leave(home.name);
+    await placeIn(want);
+  } catch (error) {
+    begin("undo");
+    try {
+      // The tab lands in whatever space is shown at that moment, which the owner may have just changed.
+      const now = (await ls()).spaces.find(holds);
+      if (now && now.name !== home?.name) await leave(now.name);
+      if (home && now?.name !== home.name) await placeIn(home.name);
+    } catch (again) {
+      console.error(`${terminal} was not put back: ${again}`);
+    }
+    throw error;
+  } finally {
+    begin("restore");
+    if ((await ls()).spaces.some((s) => s.id === shown)) await app("do", "space.select", "--id", shown as string);
+  }
+  return `SHOWN ${terminal} ${want}`;
+}
+
+// Launches can run at once; without a lock one run reads another's temporary space switch as the owner's view
+// and "restores" the wrong space.
+for (let tries = 1; ; tries++) {
+  try {
+    const line = await locked("/tmp/show-lanes.lock", show);
+    if (line) console.log(line);
+    break;
+  } catch (error) {
+    if ((error as Error).message !== "sender_busy" || tries === LOCK_TRIES) throw error;
+  }
+}

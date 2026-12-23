@@ -6,6 +6,6 @@ globalThis.fetch = async (url, init) => {
   const {host, pathname} = new URL(url);
   appendFileSync(process.env.TEST_CALLS, `${host}${pathname}\n`);
   if (host === 'api.linear.app') return Response.json({data: linear});
-  if (host === 'slack.com' && pathname === '/api/conversations.info') return Response.json({ok: true, channel: {is_private: false}});
+  if (host === 'slack.com' && pathname === '/api/conversations.info') return Response.json({ok: true, channel: {is_private: process.env.TEST_PRIVATE === '1'}});
   throw new Error(`unexpected request: ${init?.method ?? 'GET'} ${host}${pathname}`);
 };

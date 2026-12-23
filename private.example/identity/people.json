@@ -164,6 +164,9 @@
     },
     "mac-mini": {
       "tailnet": "test-host.tailnet.example"
+    },
+    "owner-air": {
+      "tailnet": "owner@owner-air.tailnet.example"
     }
   }
 }

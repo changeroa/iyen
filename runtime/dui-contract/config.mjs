@@ -7,6 +7,7 @@ const duiConfigSchema = z.object({
   linear: z.object({ teamKey: z.string().min(1), waitLabelId: z.string().uuid() }),
   paths: z.object({
     lanes: z.string().min(1), explain: z.string().min(1), worklog: z.string().min(1), ingestToken: z.string().min(1),
+    redactTerms: z.string().min(1).optional(),
   }),
   asksOwnerPattern: z.string().min(1),
 }).strict();
