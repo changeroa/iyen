@@ -24,7 +24,7 @@ try{
   const external=cfg.dispatch==='external',active=external?null:await json(cfg.stateDir+'/active-event.json',{});
   const event=external?activeContext('telegram',configPath(),opt('event')):active.id?await json(cfg.stateDir+'/inbox/'+active.id+'.json',null):null;
   if(!event||event.status==='handled'||(!external&&await json(cfg.stateDir+'/receipts/'+event.id+'.finish.json',null)))throw new Error('event_context_required');
-  await outbound({stateDir:cfg.stateDir,service:'telegram',fields:{eventId:event.id,chat:to},send:async()=>{
+  await outbound({stateDir:cfg.stateDir,service:'telegram',fields:{eventId:event.id,chat:to},text,again:args.includes('--again'),send:async()=>{
    const r=await run(['/Users/iyen/.bun/bin/dori','send','telegram','--to',to,'--text',text],{DORI_TELEGRAM_TOKEN:await token(cfg)});
    if(r.code!==0)throw new Error('telegram_send_unconfirmed');
    return {result:r.out.trim()};

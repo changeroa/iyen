@@ -13,6 +13,7 @@ import {leadLink} from './pi-lead/link.ts';
 import {serviceLock} from './service-lock.mjs';
 import {tickWakes} from './pi-lead/wake.ts';
 import {haltPath} from './pi-lead/subscription.ts';
+import {receiptsOf} from './outbound.mjs';
 
 // The digest manifest is published first. Replay membership before selecting pending work,
 // and settle children before the parent so a crash cannot orphan a notice.
@@ -56,7 +57,15 @@ async function push(dir,link,text){
  const answer=holder?await link.deliver({eventId:'nudge-'+randomUUID(),epoch:holder.epoch,text}):'missing';
  return answer==='queued'||answer==='persisted'?'queued':'failed';
 }
-const reminder=(e,path)=>'[QUEUE] '+e.eventId+' 아직 끝나지 않은 항목이에요. '+(e.restarted?'리드가 다시 시작됐어요. 이미 보낸 답이 있는지 먼저 확인하고 ':'')+path+' 의 지시를 이어서 처리해 주세요.';
+// A restarted lead may have answered without closing the item. It is told what went out, so it closes instead of answering again.
+function sentFor(e){
+ const {stateDir}=e.config?readJson(e.config,{}):{};
+ const sent=stateDir?receiptsOf(stateDir,e.id):[];
+ if(!sent.length)return ' 이 항목으로 보낸 글은 없어요.';
+ return '\n이 항목으로 이미 보낸 글이에요. 같은 내용을 다시 보내지 말고, 남은 일이 없으면 finish만 해 주세요.\n'+
+  sent.map(r=>'- '+(r.status==='delivered'?'보냄':'보냈는지 확실하지 않음, 대화를 먼저 읽고 판단')+' ('+r.at+'): '+(r.text??'').replaceAll('\n',' ')).join('\n');
+}
+const reminder=(e,path)=>'[QUEUE] '+e.eventId+' 아직 끝나지 않은 항목이에요. '+(e.restarted?'리드가 다시 시작됐어요. ':'')+path+' 의 지시를 이어서 처리해 주세요.'+sentFor(e);
 
 export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date.now,
  link=cfg.leadTransport==='pi'?leadLink(dir):null,

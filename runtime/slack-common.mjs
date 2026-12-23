@@ -17,6 +17,7 @@ async function abandoned(dir){
 }
 export async function locked(path,fn){
  const dir=path+'.d',token=randomUUID();let acquired=false;
+ await mkdir(path.slice(0,path.lastIndexOf('/')),{recursive:true,mode:0o700});
  for(let i=0;i<50&&!acquired;i++){try{await mkdir(dir,{mode:0o700});await atomic(dir+'/owner.json',{pid:process.pid,token});acquired=true;}catch(e){if(e.code!=='EEXIST')throw e;if(await abandoned(dir)){const stale=dir+'.stale.'+randomUUID();try{await rename(dir,stale);await rm(stale,{recursive:true});}catch{}continue;}await new Promise(r=>setTimeout(r,100));}}
  if(!acquired)throw new Error('sender_busy');try{return await fn();}finally{const owner=await json(dir+'/owner.json',null);if(owner?.token===token)await rm(dir,{recursive:true});}
 }
