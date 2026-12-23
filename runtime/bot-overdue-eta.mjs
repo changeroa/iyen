@@ -35,7 +35,8 @@ const VERDICT = new RegExp('(?:' + [
  '(?:판정|검수|수용)\\S*\\s(?:.*\\s)?미확인입니다',
  '검수를 보류합니다',
  '(?:수정|보완|재검토)(?:이|가)? 필요합니다',
- '(?:검토|검수|리뷰) 결과\\S*\\s.*(?:통과|충족|보류|필요).*',
+ '(?:검토|검수|리뷰) 결과\\S*\\s(?:.*\\s)?(?:병합|배포)\\S* 보류(?:합니다|해 주세요)',
+ '(?:검토|검수|리뷰) 결과\\S*\\s(?:최종\\s|모두\\s)*통과(?:합니다|했습니다)',
  '(?:병합|검수)\\S* 보류를 유지합니다',
  '(?:판정|결론)[을를] 유지합니다',
  '수용 기준[을를]\\s(?:.*\\s)?충족(?:합니다|했습니다|하지 (?:않습니다|못했습니다|못합니다))',
@@ -43,6 +44,11 @@ const VERDICT = new RegExp('(?:' + [
 ].join('|') + ')[.!]?$');
 // CI 통과는 상태다. 검수·리뷰·수용 기준을 통과했다는 마지막 절만 판정으로 본다.
 const REVIEW_PASSED = /(?:검수|검토|리뷰|기준)(?!.*(?:CI|검사)).*통과했습니다[.!]?$/;
+// 결론 뒤에 CI 상태를 덧붙인 문장: "수용 기준을 충족하며 CI도 통과했습니다".
+const CONCLUDED_CLAUSE = /수용 기준[을를]\s(?:\S+\s)?충족(?:하며|했고|했으며),?\s/;
+// "검토 결과"라고 적었어도 CI·테스트가 통과했다는 마지막 절은 상태이고, 최종 판정을 미룬 문장은 판정이 아니다.
+const CHECK_PASSED = /(?:CI|빌드|테스트|검사|체크)(?:\s(?:실행|결과))?(?:은|는|이|가|만|도|까지)?\s(?:—\s)?(?:(?:모두|전부|\d+개)\s)*통과\S*$/;
+const DEFERRED = /(?:판정|판단|결론)[은는을]\s(?:.*\s)?(?:미룹니다|미뤘습니다|미루겠습니다|보류(?:합니다|했습니다|입니다)|미확인입니다|(?:내일|나중에|추후|다음에|이후)\s.*)[.!]?$/;
 const RERUN = /재실행|다시 실행/;
 const PLAN = /(?:겠습니다|게요|예정입니다|(?:구현|수정|진행|시작|작성|검증|착수)합니다)[.!]?$/;
 const QUOTED = /^(?:&gt;|참고|앞서|이전에)/;
@@ -62,7 +68,12 @@ function readSentence(raw) {
 
 const delivers = ({plain}) => !STATUS_NOTE.test(plain) && ((FINISHED.test(plain) && !NOT_DELIVERY.test(plain)) || DELIVERED_CLAUSE.test(plain) || SUBMITTING.test(plain));
 
-const isVerdict = ({plain}) => VERDICT.test(plain) || REVIEW_PASSED.test(plain.split(/(?<=[고며만]),\s/).at(-1));
+function isVerdict({plain}) {
+ if (DEFERRED.test(plain)) return false;
+ if (CONCLUDED_CLAUSE.test(plain)) return true;
+ const last = plain.split(/(?<=[고며만]),\s|(?<=[했이]고|으며|지만)\s/).at(-1);
+ return !CHECK_PASSED.test(last) && (VERDICT.test(plain) || REVIEW_PASSED.test(last));
+}
 
 export function isResult({text = '', files = []}) {
  if (files.length) return true;

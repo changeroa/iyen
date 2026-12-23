@@ -150,13 +150,29 @@ test('a passed CI with a request keeps the alerts, a review conclusion with evid
  ]) assert.deepEqual(alertsAfter(post(12, text)), expected, text);
 });
 
+test('a review result counts only by its final conclusion, not by a passed CI or a deferred verdict', () => {
+ for (const [text, expected] of [
+  ['PR #107 검토 결과, CI만 통과했고 최종 판정은 내일로 미룹니다.', {overdue: 1, noresult: true}],
+  [`${PR} 검토 결과, 회귀 테스트와 재생 기록을 대조했고 최종 판정은 통과입니다.`, {overdue: 0, noresult: false}],
+  ['PR #107 검토 결과, 최종 판정은 내일로 미루고 CI만 통과했습니다.', {overdue: 1, noresult: true}],
+  [`${PR} 검토 결과, 수용 기준을 충족하며 CI도 통과했습니다.`, {overdue: 0, noresult: false}],
+  ['PR #107 검토 결과, 최종 판정은 보류입니다.', {overdue: 1, noresult: true}],
+  [`${PR} 검토 결과, 회귀 테스트가 실패해 보완이 필요합니다.`, {overdue: 0, noresult: false}],
+  ['PR #107 CI는 통과입니다.', {overdue: 1, noresult: true}],
+  [`${PR} 검토 결과, 회귀 테스트를 근거로 통과입니다.`, {overdue: 0, noresult: false}],
+ ]) assert.deepEqual(alertsAfter(post(12, text)), expected, text);
+});
+
 test('the classifier agrees with the hand labels on real posts, except the justified ones', t => {
- const {posts, disagreements} = JSON.parse(readFileSync(new URL('./fixtures/bot-overdue-posts.json', import.meta.url), 'utf8'));
+ const {posts, synthetic, disagreements} = JSON.parse(readFileSync(new URL('./fixtures/bot-overdue-posts.json', import.meta.url), 'utf8'));
  const judged = posts.map(p => ({...p, judged: isResult({text: p.text, files: Array(p.files).fill({})})}));
  const count = (result, verdict) => judged.filter(p => p.result === result && p.judged === verdict).length;
  const hit = count(true, true), falseAlarm = count(false, true), missed = count(true, false);
  t.diagnostic(`posts ${posts.length}, precision ${hit}/${hit + falseAlarm}, recall ${hit}/${hit + missed}`);
  assert.deepEqual(judged.filter(p => p.result !== p.judged).map(p => String(p.id)), Object.keys(disagreements));
+ const wrong = synthetic.filter(p => isResult(p) !== p.result);
+ t.diagnostic(`synthetic ${synthetic.length - wrong.length}/${synthetic.length}`);
+ assert.deepEqual(wrong, []);
 });
 
 test('a delivered artifact stops the alerts even when the post starts with progress', () => {
