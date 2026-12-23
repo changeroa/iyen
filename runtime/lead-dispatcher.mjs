@@ -125,9 +125,10 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   }
   return true;
  }
- // Items another lead process was holding go out again; their accept no longer counts, a finish still does.
+ // Items another lead process was holding go out again; their accept no longer counts, a finish still does. Back on the
+ // pane transport that is every item a pi lead had taken.
  async function requeue(){
-  const holder=await readLease(dir);
+  const holder=link?await readLease(dir):{};
   if(!holder)return null;
   for(const e of list(dir).filter(active)){
    if(e.epoch===holder.epoch||readJson(receipt(dir,e.eventId,'finish')))continue;
@@ -139,7 +140,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  async function submit(e,others,now,held=[]){
   if(link)return hand(e,others,now,held);
   const path=itemPath(dir,e.eventId),prompt=path+'.prompt.txt';
-  await writeFile(prompt,instructions(e,path),{mode:0o600});
+  await writeFile(prompt,instructions(e,path)+(e.restarted?sentFor(e):''),{mode:0o600});
   const sending={...e,status:'dispatching',steered:others.length>0,alertedAt:undefined,blockedAlertedAt:undefined};
   save(dir,sending);
   await publish([...held,...others,sending]);
@@ -161,7 +162,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   else trackers.delete(e.eventId);
  }
  async function cycle(now){
-  const epoch=link?await requeue():undefined;
+  const epoch=await requeue();
   const all=list(dir).filter(e=>!e.digestId&&e.status!=='handled');
   const reserved=new Set(all.filter(e=>e.source==='digest').flatMap(e=>e.members));
   const entries=all.filter(e=>!reserved.has(e.eventId)).map(e=>active(e)||e.members||e.redispatchCount||e.restarted?reconcile(dir,e,epoch):e);
