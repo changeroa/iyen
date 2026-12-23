@@ -27,7 +27,7 @@ export function checkCommand(shell: string, cwd: string, env: NodeJS.ProcessEnv 
 
 export default function guardrail(pi: Pick<ExtensionAPI, "on">): void {
   pi.on("tool_call", (event, ctx) => {
-    if (event.toolName !== "bash") return;
+    if (event.toolName !== "bash" && event.toolName !== "background") return;
     const verdict = checkCommand(event.input.command as string, ctx.cwd);
     if (!verdict) return;
     if ("block" in verdict) return verdict;

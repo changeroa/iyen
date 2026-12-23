@@ -10,6 +10,7 @@ import {notify,PROCESSING_ALERT_MS,recover,track} from './slack-stuck.mjs';
 import * as pane from './lead-pane.mjs';
 import {readLease} from './pi-lead/lease.ts';
 import {leadLink} from './pi-lead/link.ts';
+import {tickWakes} from './pi-lead/wake.ts';
 
 // The digest manifest is published first. Replay membership before selecting pending work,
 // and settle children before the parent so a crash cannot orphan a notice.
@@ -167,6 +168,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
    const now=clock();
    await atomic(join(dir,'dispatcher-health.json'),{pid:process.pid,heartbeatAt:new Date(now).toISOString(),leadPane:paneId});
    if(slack?.dispatch==='external')await ingestWatch(slack,{readFile,json,atomic,configFile,dir,now});
+   if(link)await tickWakes(dir,clock).catch(e=>console.error('wakes_failed',e.message));
    await cycle(now);
   }finally{running=false;}
  };
