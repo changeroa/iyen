@@ -81,6 +81,20 @@ launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖�
    - `RESUMED`: 두 보드에 목록의 말이 없어 다시 켰습니다. 예전 코드는 이름을 `@역할` 대신 `[가림]`으로 보입니다.
    - `not_masked`를 비롯한 그 밖의 말: 보드는 꺼진 채입니다. `not_masked`는 예전 코드가 가리지 못한 글이 있는 것이므로, 새 코드를 다시 반영할 때까지 꺼 둡니다. 보드가 갱신되지 않을 뿐 다른 서비스에는 영향이 없습니다.
 
+### 예전 코드를 손으로 돌리기 전 확인
+
+**남은 한계:** 예약은 막혀 있어도, 누군가 목록을 손으로 지운 뒤 예전 코드의 보드 동기화를 직접 돌리면 비공개 글의 이름이 그대로 나갑니다. 예전 코드에는 이를 막는 장치가 없습니다. 그래서 되돌리기 3번부터 새 코드를 다시 반영할 때까지, `dui-now-sync.mjs`를 손으로 돌리기 **직전마다** 아래를 실행합니다.
+
+```sh
+L=~/.dori/state/dui-now/redact-terms.json
+A=~/.dori/state/dui-now/redact-terms.approved.json
+if jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and test("\\S"))' "$L" >/dev/null 2>&1 &&
+   jq -e --slurpfile l "$L" '(keys | map(gsub("^\\s+|\\s+$"; "")) | sort) == ($l[0] | map(gsub("^\\s+|\\s+$"; "")) | sort)' "$A" >/dev/null 2>&1
+then echo LIST_OK; else echo DO_NOT_RUN; fi
+```
+
+`LIST_OK`가 아니면 돌리지 않습니다. 목록이 없음, 빔, 형식 오류, 새 형식 그대로, 승인된 목록보다 적음이 모두 `DO_NOT_RUN`입니다. 목록의 말은 출력하지 않습니다. 이 확인은 사람이 지키는 절차이지 코드로 막는 것이 아닙니다. 가능하면 손으로 돌리지 말고 `board-gate resume`을 씁니다.
+
 `stall-sweep`과 릴스의 예약 등록은 바뀌지 않았으므로 따로 되돌릴 것이 없습니다.
 
 이 순서는 [board-gate.test.mjs](../runtime/board-gate.test.mjs)가 격리된 폴더에서 리허설합니다. 단계 사이마다 예약 실행과 손 실행을 끼워 넣어, 예약으로는 아무것도 나가지 않고 손으로 돌려도 이름이 나가지 않는지 확인합니다.
