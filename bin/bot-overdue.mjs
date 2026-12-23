@@ -2,27 +2,30 @@ import * as S from '../runtime/slack-common.mjs';
 import {idOf} from '../runtime/aspects/personal.mjs';
 import {recheckHeldHandoff, reportHandoffs, unresolvedHandoff} from '../runtime/bot-overdue-handoff.mjs';
 import {canCheckHandoff, parseTurnStates, turnStateCommand} from '../runtime/bridge-turn-state.mjs';
+import {readOracle} from '../runtime/oracle-read.mjs';
 const users=Object.fromEntries(["po","pm","plan","design","dev"].map(role=>[role,idOf(`bot-${role}`,"slack")]).filter(([,id])=>id));
-const p=Bun.spawn(["ssh","-o","BatchMode=yes","oracle-1","cat ~/roles/metrics/running-*.json 2>/dev/null | sed 's/}{/}\\n{/g'; echo"],{stdout:"pipe"});
-const rows=(await new Response(p.stdout).text()).split("\n").filter(Boolean).map(l=>JSON.parse(l));
+const p=await readOracle("cat ~/roles/metrics/running-*.json 2>/dev/null | sed 's/}{/}\\n{/g'; echo");
+const rows=p.stdout.split("\n").filter(Boolean).map(l=>JSON.parse(l));
 const seenF='/Users/iyen/.dori/state/bot-overdue-seen.json';let seen={};try{seen=JSON.parse(await Bun.file(seenF).text())}catch{}const say=(k,l)=>{if(seen[k])return;seen[k]=1;console.log(l)};
 const cfg=await S.config();const tok=await S.secret(cfg,cfg.userSecret);
 // BOT_OVERDUE_NOW(초)·BOT_OVERDUE_DRYRUN=1: 과거 시점으로 다시 돌려 판정을 확인할 때만 쓴다(seen 파일을 쓰지 않음).
 const now=+(process.env.BOT_OVERDUE_NOW||Date.now()/1000);const dry=process.env.BOT_OVERDUE_DRYRUN==='1';
+// 자기 착수 글만 약속으로 본다. 남의 예상 시간을 인용한 글과, 이미 답한 뒤 이어진 대기열(running 표시는 첫 요청 기준)은 세지 않는다.
+const START=/^\s*(?:<@\w+>\s*)?착수[^\n]*예상\s*(\d+)\s*분/;
 for(const r of rows){const d=await S.api(tok,"conversations.replies",{channel:r.channel,ts:r.thread,oldest:String(r.startedAt/1000-5),limit:50});
- let eta=null;for(const m of d.messages||[]){if(m.user!==users[r.role]||+m.ts<r.startedAt/1000-5)continue;const x=(m.text||"").match(/예상\s*(\d+)\s*분/);if(x)eta={ts:+m.ts,min:+x[1]};}
+ let eta=null;for(const m of d.messages||[]){if(m.user!==users[r.role]||+m.ts<r.startedAt/1000-5)continue;const x=(m.text||"").match(START);if(x)eta={ts:+m.ts,min:+x[1]};else if(eta)eta.done=true;}
  const ran=Math.floor(now-r.startedAt/1000);
- if(eta&&now>eta.ts+eta.min*60)say(`O${r.role}${r.startedAt}`,`OVERDUE ${r.role} ${r.channel}/${r.thread} 예상 ${eta.min}분, 실제 ${Math.floor(ran/60)}분째`);
+ if(eta&&!eta.done&&now>eta.ts+eta.min*60)say(`O${r.role}${r.startedAt}`,`OVERDUE ${r.role} ${r.channel}/${r.thread} 예상 ${eta.min}분, 실제 ${Math.floor(ran/60)}분째`);
  else if(!eta&&ran>600)say(`N${r.role}${r.startedAt}`,`NOETA ${r.role} ${r.channel}/${r.thread} ${Math.floor(ran/60)}분째 착수 알림 없음`);}
 
-const q=Bun.spawn(["ssh","-o","BatchMode=yes","oracle-1","tail -n 200 ~/roles/metrics/turns.jsonl 2>/dev/null"],{stdout:"pipe"});for(const l of (await new Response(q.stdout).text()).split("\n").filter(Boolean)){let t;try{t=JSON.parse(l)}catch{continue}if(t.outcome==="failed"&&Date.now()-t.endedAt<3600e3)say("F"+t.role+t.receivedAt,`FAILED ${t.role} ${t.key} ${(t.error||"").slice(0,120)}`);}
+const q=await readOracle("tail -n 200 ~/roles/metrics/turns.jsonl 2>/dev/null");for(const l of q.stdout.split("\n").filter(Boolean)){let t;try{t=JSON.parse(l)}catch{continue}if(t.outcome==="failed"&&Date.now()-t.endedAt<3600e3)say("F"+t.role+t.receivedAt,`FAILED ${t.role} ${t.key} ${(t.error||"").slice(0,120)}`);}
 // 브리지 스레드 턴 상한(capped) 알림: bridge.mjs가 metrics/alerts.jsonl에 남긴다(2026-12-13 policy-runtime). 이연이가 원인을 고치고 봇을 다시 부른다.
-const aq=Bun.spawn(["ssh","-o","BatchMode=yes","oracle-1","tail -n 100 ~/roles/metrics/alerts.jsonl 2>/dev/null"],{stdout:"pipe"});for(const l of (await new Response(aq.stdout).text()).split("\n").filter(Boolean)){let a;try{a=JSON.parse(l)}catch{continue}if(a.to==="iyen"&&a.kind==="capped"&&Date.now()-a.ts<6*3600e3)say("C"+a.role+a.key,`CAPPED ${a.role} ${a.key} 스레드 턴 상한에 걸려 그 봇이 더 답하지 않음`);}
+const aq=await readOracle("tail -n 100 ~/roles/metrics/alerts.jsonl 2>/dev/null");for(const l of aq.stdout.split("\n").filter(Boolean)){let a;try{a=JSON.parse(l)}catch{continue}if(a.to==="iyen"&&a.kind==="capped"&&Date.now()-a.ts<6*3600e3)say("C"+a.role+a.key,`CAPPED ${a.role} ${a.key} 스레드 턴 상한에 걸려 그 봇이 더 답하지 않음`);}
 // 착수(예상 N분) 뒤 그 스레드에 같은 봇의 다음 글이 없으면 NORESULT (회장님 2026-12-08: "예상 시간 지나면 ㅇㅇ" 이연이가 확인)
 const keys=new Set(rows.map(r=>`${r.channel}/${r.thread}`));
 const turnsByKey=new Map();
-const tq=Bun.spawn(["ssh","-o","BatchMode=yes","oracle-1","tail -n 400 ~/roles/metrics/turns.jsonl 2>/dev/null"],{stdout:"pipe"});
-for(const l of (await new Response(tq.stdout).text()).split("\n").filter(Boolean)){
+const tq=await readOracle("tail -n 400 ~/roles/metrics/turns.jsonl 2>/dev/null");
+for(const l of tq.stdout.split("\n").filter(Boolean)){
  let t;try{t=JSON.parse(l)}catch{continue}
  if(!t.key||!(Date.now()-(t.endedAt||t.receivedAt)<6*3600e3))continue;
  keys.add(t.key);
@@ -48,7 +51,7 @@ for(const key of keys){const d=await readReplies(key);const last={};
   const hit=unresolvedHandoff({key,messages:d.messages??[],turns:turnsByKey.get(key)??[],nowMs:now*1000,users,owners});
   if(hit&&!seen[`H${key}/${hit.ts}`])candidates.set(key,hit);
  }
- for(const m of d.messages||[]){if(!roleOf[m.user])continue;const x=(m.text||"").match(/착수[\s\S]*예상\s*(\d+)\s*분/);if(x)last[m.user]={ts:+m.ts,min:+x[1],done:false};else if(last[m.user])last[m.user].done=true;}
+ for(const m of d.messages||[]){if(!roleOf[m.user])continue;const x=(m.text||"").match(START);if(x)last[m.user]={ts:+m.ts,min:+x[1],done:false};else if(last[m.user])last[m.user].done=true;}
  for(const [u,e] of Object.entries(last))if(!e.done&&now>e.ts+e.min*60+120)say(`R${u}${e.ts}`,`NORESULT ${roleOf[u]} ${key} 예상 ${e.min}분 지남, 착수 뒤 그 스레드에 결과 없음`);
  // 이연이에게 조치를 요청한 멘션(IYEN-64, 2026-12-21 PO 기준): 10분 넘게 이연이 답이 없으면 미접수, 30분 넘게 접수 답만 있고 결과·링크가 없으면 미완료.
  for(const m of d.messages||[]){const ts=+m.ts;if(!IYEN||ts>now||!(roleOf[m.user]||m.user===OWNER)||!(m.text||'').includes(`<@${IYEN}>`)||now-ts>86400)continue;
@@ -56,10 +59,9 @@ for(const key of keys){const d=await readReplies(key);const last={};
   if(!after.length){if(now-ts>600)say(`MU${key}${m.ts}`,`MENTION_UNACKED ${roleOf[m.user]||'owner'} ${key} ${m.ts} 이연이 멘션 ${Math.floor((now-ts)/60)}분째 답 없음`);continue;}
   if(now-ts>1800&&!after.some(x=>done(x,m)))say(`MR${key}${m.ts}`,`MENTION_NORESULT ${roleOf[m.user]||'owner'} ${key} ${m.ts} 접수 답만 있고 결과·링크 없음`);}}
 // The optional Linear lookup must not interrupt existing alerts or their dedupe state.
-if(await tq.exited===0&&(candidates.size||heldKeys.size)){
- const sq=Bun.spawn(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=5','oracle-1',turnStateCommand],{stdout:'pipe'});
- const raw=await new Response(sq.stdout).text();
- const states=await sq.exited===0?parseTurnStates(raw,Date.now()):new Map();
+if(tq.ok&&(candidates.size||heldKeys.size)){
+ const sq=await readOracle(turnStateCommand);
+ const states=sq.ok?parseTurnStates(sq.stdout,Date.now()):new Map();
  for(const key of candidates.keys())if(!canCheckHandoff(states,key))candidates.delete(key);
  const recheck=async(key,pending)=>{
   if(!canCheckHandoff(states,key))return 'retry';
