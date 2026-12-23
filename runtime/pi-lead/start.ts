@@ -46,9 +46,9 @@ export function extraUsageProblem(output: string): string | null {
 
 const BASE = join(root, "pi-lead");
 
-/** pi with this directory's settings and only the subscription provider. */
+/** pi with this directory's settings and only the subscription provider. Without --no-approve it may stop to ask for trust. */
 export const piArgs = (): string[] => [
-  ...["--agent-dir", join(BASE, "agent"), "--no-extensions"],
+  ...["--agent-dir", join(BASE, "agent"), "--no-extensions", "--no-approve"],
   ...["-e", join(BASE, "node_modules/pi-claude-subscription/src/index.ts")],
 ];
 
