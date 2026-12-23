@@ -1,5 +1,6 @@
 import * as S from '../runtime/slack-common.mjs';
 import {idOf} from '../runtime/aspects/personal.mjs';
+import {isPastDue, latestEtas} from '../runtime/bot-overdue-eta.mjs';
 import {recheckHeldHandoff, reportHandoffs, unresolvedHandoff} from '../runtime/bot-overdue-handoff.mjs';
 import {canCheckHandoff, parseTurnStates, turnStateCommand} from '../runtime/bridge-turn-state.mjs';
 import {readOracle} from '../runtime/oracle-read.mjs';
@@ -10,12 +11,11 @@ const seenF='/Users/iyen/.dori/state/bot-overdue-seen.json';let seen={};try{seen
 const cfg=await S.config();const tok=await S.secret(cfg,cfg.userSecret);
 // BOT_OVERDUE_NOW(초)·BOT_OVERDUE_DRYRUN=1: 과거 시점으로 다시 돌려 판정을 확인할 때만 쓴다(seen 파일을 쓰지 않음).
 const now=+(process.env.BOT_OVERDUE_NOW||Date.now()/1000);const dry=process.env.BOT_OVERDUE_DRYRUN==='1';
-// 자기 착수 글만 약속으로 본다. 남의 예상 시간을 인용한 글과, 이미 답한 뒤 이어진 대기열(running 표시는 첫 요청 기준)은 세지 않는다.
-const START=/^\s*(?:<@\w+>\s*)?착수[^\n]*예상\s*(\d+)\s*분/;
+// 이미 답한 뒤 이어진 대기열(running 표시는 첫 요청 기준)은 OVERDUE로 세지 않는다. 중복 억제는 약속 글마다 따로 해서, 지연 알림의 새 기한이 지나면 다시 알린다.
 for(const r of rows){const d=await S.api(tok,"conversations.replies",{channel:r.channel,ts:r.thread,oldest:String(r.startedAt/1000-5),limit:50});
- let eta=null;for(const m of d.messages||[]){if(m.user!==users[r.role]||+m.ts<r.startedAt/1000-5)continue;const x=(m.text||"").match(START);if(x)eta={ts:+m.ts,min:+x[1]};else if(eta)eta.done=true;}
+ const eta=latestEtas(d.messages,r.startedAt/1000-5)[users[r.role]];
  const ran=Math.floor(now-r.startedAt/1000);
- if(eta&&!eta.done&&now>eta.ts+eta.min*60)say(`O${r.role}${r.startedAt}`,`OVERDUE ${r.role} ${r.channel}/${r.thread} 예상 ${eta.min}분, 실제 ${Math.floor(ran/60)}분째`);
+ if(eta&&isPastDue(eta,now))say(`O${r.role}${eta.ts}`,`OVERDUE ${r.role} ${r.channel}/${r.thread} 예상 ${eta.min}분, 실제 ${Math.floor(ran/60)}분째`);
  else if(!eta&&ran>600)say(`N${r.role}${r.startedAt}`,`NOETA ${r.role} ${r.channel}/${r.thread} ${Math.floor(ran/60)}분째 착수 알림 없음`);}
 
 const q=await readOracle("tail -n 200 ~/roles/metrics/turns.jsonl 2>/dev/null");for(const l of q.stdout.split("\n").filter(Boolean)){let t;try{t=JSON.parse(l)}catch{continue}if(t.outcome==="failed"&&Date.now()-t.endedAt<3600e3)say("F"+t.role+t.receivedAt,`FAILED ${t.role} ${t.key} ${(t.error||"").slice(0,120)}`);}
@@ -45,14 +45,13 @@ const heldKeys=new Set(Object.values(held).map(x=>x.key));
 const heldReplies=new Map();
 const readReplies=key=>{const [channel,ts]=key.split('/');return S.api(tok,'conversations.replies',{channel,ts,limit:200});};
 const owners=new Set([...Object.values(users),...(cfg.trustedBotUserIds??[]),IYEN,OWNER,cfg.selfUserId,...(cfg.ownerUserIds??[])]);
-for(const key of keys){const d=await readReplies(key);const last={};
+for(const key of keys){const d=await readReplies(key);
  if(heldKeys.has(key))heldReplies.set(key,d);
  if(!d.has_more&&!d.response_metadata?.next_cursor){
   const hit=unresolvedHandoff({key,messages:d.messages??[],turns:turnsByKey.get(key)??[],nowMs:now*1000,users,owners});
   if(hit&&!seen[`H${key}/${hit.ts}`])candidates.set(key,hit);
  }
- for(const m of d.messages||[]){if(!roleOf[m.user])continue;const x=(m.text||"").match(START);if(x)last[m.user]={ts:+m.ts,min:+x[1],done:false};else if(last[m.user])last[m.user].done=true;}
- for(const [u,e] of Object.entries(last))if(!e.done&&now>e.ts+e.min*60+120)say(`R${u}${e.ts}`,`NORESULT ${roleOf[u]} ${key} 예상 ${e.min}분 지남, 착수 뒤 그 스레드에 결과 없음`);
+ for(const [u,e] of Object.entries(latestEtas(d.messages)))if(roleOf[u]&&isPastDue(e,now,120))say(`R${u}${e.ts}`,`NORESULT ${roleOf[u]} ${key} 예상 ${e.min}분 지남, 착수 뒤 그 스레드에 결과 없음`);
  // 이연이에게 조치를 요청한 멘션(IYEN-64, 2026-12-21 PO 기준): 10분 넘게 이연이 답이 없으면 미접수, 30분 넘게 접수 답만 있고 결과·링크가 없으면 미완료.
  for(const m of d.messages||[]){const ts=+m.ts;if(!IYEN||ts>now||!(roleOf[m.user]||m.user===OWNER)||!(m.text||'').includes(`<@${IYEN}>`)||now-ts>86400)continue;
   const after=(d.messages||[]).filter(x=>x.user===IYEN&&+x.ts>ts&&+x.ts<=now);
