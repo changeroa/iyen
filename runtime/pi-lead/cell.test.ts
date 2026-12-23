@@ -18,7 +18,7 @@ async function setup(t: TestContext) {
     cells.stop();
     await rm(dir, { recursive: true, force: true });
   });
-  return { dir, run: (code: string, timeoutMs = 20_000, signal?: AbortSignal) => cells.run(code, timeoutMs, signal) };
+  return { dir, cells, run: (code: string, timeoutMs = 20_000, signal?: AbortSignal) => cells.run(code, timeoutMs, signal) };
 }
 
 test("values and functions stay for the next cell, and a name can be declared again", async (t) => {
@@ -82,10 +82,9 @@ test("cells run under Node also when the program that starts them is not Node", 
 });
 
 test("a process that ended between two cells is replaced, and the next cell says so once", async (t) => {
-  const { run } = await setup(t);
-  const pid = Number(await run("globalThis.kept = 1; setImmediate(() => { throw new Error('left behind'); }); process.pid"));
-  await t.waitFor(() => assert.match(stateOf(pid), /^(Z|$)/), { timeout: 10_000 });
-  await new Promise((resolve) => setImmediate(resolve));
+  const { cells, run } = await setup(t);
+  await run("globalThis.kept = 1; setImmediate(() => { throw new Error('left behind'); });");
+  await t.waitFor(() => assert.equal(cells["child"], undefined), { timeout: 10_000 });
   assert.match(await run("typeof kept"), /ended after the last cell.*\nundefined$/);
   assert.equal(await run("1 + 1"), "2");
 });
