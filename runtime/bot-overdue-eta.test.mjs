@@ -99,3 +99,29 @@ test('a result post stops the alerts', () => {
   assert.deepEqual(sweep({}, [start, delay, message], 31), [], message.text);
  }
 });
+
+const SPEC = '<https://github.com/changeroa/iyen/issues/92|#92>';
+const alertsAfter = message => ({
+ overdue: sweep({}, [start, delay, message], 31).length,
+ noresult: isPastDue(eta(start, delay, message), T0 + 31 * 60, 120),
+});
+
+test('a reference link with a future plan does not stop the alerts', () => {
+ for (const text of [
+  `기존 테크 스펙: ${SPEC}\n이제 구현하겠습니다`,
+  `기존 테크 스펙: ${SPEC} / 이제 구현하겠습니다`,
+  `기존 PR: ${PR}\n이제 구현하겠습니다.`,
+  `${PR}을 확인했습니다. 곧 수정 커밋을 올리겠습니다.`,
+  `수정 커밋은 아직 못 올렸습니다. ${PR}`,
+ ]) assert.deepEqual(alertsAfter(post(12, text)), {overdue: 1, noresult: true}, text);
+});
+
+test('a delivered artifact stops the alerts even when the post starts with progress', () => {
+ for (const text of [
+  `CI는 아직 실행 중입니다\n수정 PR을 제출했습니다: ${PR}`,
+  `CI는 아직 실행 중입니다.\n수정 PR을 제출했습니다. ${PR}`,
+  `기존 PR ${PR}에 수정 커밋을 올렸습니다. 이어서 CI를 확인하겠습니다.`,
+  `${PR}에 집계 색인을 추가했습니다(5d64c2a). CI는 대기 중입니다. 이어서 화면을 연결하겠습니다.`,
+  `${PR} 재리뷰는 *보완 요청*입니다. 수정 뒤 다시 확인하겠습니다.`,
+ ]) assert.deepEqual(alertsAfter(post(12, text)), {overdue: 0, noresult: false}, text);
+});

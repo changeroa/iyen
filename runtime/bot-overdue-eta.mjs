@@ -7,24 +7,61 @@ const PAST = /[었았였됐했]어요|[었았였됐했]습니다|완료|merged/i
 // 과거형 보고가 있는지 본다. 접수·사과 문장은 빼고 센다(IYEN-64).
 export const reportsPast = text => PAST.test(withoutAck(text));
 
-// 올렸·고쳤·마쳤처럼 받침이 ㅆ인 과거형을 모두 센다(현재형 '있', 예정형 '겠' 제외).
-const SS_FINAL = Array.from({length: 399}, (_, i) => String.fromCharCode(0xAC00 + i * 28 + 20)).filter(c => c !== '있' && c !== '겠').join('');
-const FINISHED = new RegExp(`[${SS_FINAL}](?:습니다|어요)|완료|merged`, 'i');
-const URL_TOKEN = /<?https?:\/\/[^\s>]+>?/g;
-// 상태 줄이 In Progress이고 뒤에 산출물 링크(` · <링크>`)가 없으면 작업을 시작했다는 공지다.
-const STARTED_LINE = /^IYEN-\d+ In Progress <[^>\n]+>[\t ]*$/m;
-const ONGOING = /(?:중|중입니다|중이에요|중이고|중이며)[.!]?$/;
-// 결과가 아닌 문장: 진행 중, 예정, 아직 안 됨, 다시 돌리거나 시작했다는 보고, 확인했다는 답.
-const NOT_RESULT = /(?:겠습니다|게요|예정입니다|(?:않았|못했|남았)(?:습니다|어요)|(?:재실행|다시 실행|재시도|시작|착수)(?:을|를)?\s*했(?:습니다|어요)|^(?:네,?\s*)?확인했(?:습니다|어요))[.!]?$/;
+// 결과 글 판정: 문장마다 "끝낸 일"과 "산출물"을 함께 본다. 진행 문장이 섞여 있어도 산출물을 전달한 문장이 하나 있으면 결과다.
+const LINK = /<(https?:\/\/[^\s|>]+)(?:\|([^>]*))?>|(https?:\/\/[^\s>|]+)/g;
+// 이슈·테크 스펙·CI 실행·Slack 대화 링크는 산출물이 아니라 참고 링크다. 이슈에 남긴 댓글은 산출물이다.
+const REFERENCE_LINK = /\/issues\/\d+(?!\d|#issuecomment)|\/actions\/|linear\.app\/|slack\.com\/archives\//;
+const ARTIFACT_NAME = /PR(?:\s*#\d+|[을를에]|\s*(?:본문|댓글))|커밋|\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/;
+// 올렸·고쳤·마쳤처럼 받침이 ㅆ인 과거형을 센다. '있'·'겠'과, 상태만 말하는 '였'·'됐'·'었'은 뺀다.
+const PAST_SYLLABLE = Array.from({length: 399}, (_, i) => String.fromCharCode(0xAC00 + i * 28 + 20)).filter(c => !'있겠였됐었'.includes(c)).join('');
+const FINISHED = new RegExp('(?:[' + PAST_SYLLABLE + ']|만들었|열었|줄었|넣었)(?:습니다|어요)[.!]?$');
+// 끝난 말투여도 전달이 아닌 일: 확인·검토·연결·착수·재실행·요청, 하지 않은 일.
+const NOT_DELIVERY = /(?:(?:확인|파악|이해|검토|대조|비교|분석|조사|점검|참고|접수|연결|시작|착수|실행|재실행|재시도|재현|요청|호출|통과|실패|발견|보류|유지|못)(?:을|를)?\s*했|않았|남았|받았|봤|(?:못|안)\s+\S+)(?:습니다|어요)[.!]?$/;
+// 문장 앞부분에서 끝낸 일: "커밋을 올렸고 CI는 대기 중입니다", "스펙을 갱신하고 PR을 연결했습니다".
+const DELIVERED_CLAUSE = /(?:올렸|고쳤|남겼|(?:수정|제출|병합|배포|반영|구현|추가|보완|갱신|게시|공유|작성|등록|적용|기록)(?:을|를)?\s*했)(?:고|으며|지만)|(?:(?:수정|반영|구현|추가|보완|갱신|작성)(?:하고|해)|남기고)\s.*했습니다[.!]?$/;
+const SUBMITTING = /(?:제출|공유)합니다[.!]?$|완료(?:입니다)?[.!]?$/;
+// 다른 사람이 했을 수도 있는 일이라 산출물과 같은 문장에 있을 때만 센다.
+const OUTCOME = /(?:(?:병합|배포|반영|수정|게시)됐습니다|통과했습니다|merged)[.!]?$/i;
+// 검수 판정: 통과·보완 요청·보류, 또는 막을 결함이 없다는 결론.
+const VERDICT = new RegExp('(?:' + [
+ '(?:통과|보완 요청|수정 필요|보류)입니다',
+ '통과로 (?:판단합니다|볼 수 없습니다)',
+ '(?:수정|보완|재검토)(?:이|가)? 필요합니다',
+ '(?:판정|검수|수용)\\S*\\s(?:.*\\s)?(?:보류합니다|미확인입니다)',
+ '(?:보류|판정|결론)[을를] 유지합니다',
+ '결함[은이]\\s.*(?:없습니다|못했습니다|않았습니다)',
+].join('|') + ')[.!]?$');
+const RERUN = /재실행|다시 실행/;
+const PLAN = /(?:겠습니다|게요|예정입니다|(?:구현|수정|진행|시작|작성|검증|착수)합니다)[.!]?$/;
+const QUOTED = /^(?:&gt;|참고|앞서|이전에)/;
+const EXISTING = /^(?:기존|이전|지난)/;
+// 상태 줄(IYEN-1 In Progress <티켓> · <산출물>)은 산출물을 붙였을 때만 제출이다.
+const STATUS_LINE = /^IYEN-\d+ In (?:Progress|Review)\b/;
+const SUBMITTED_STATUS = /> · <?https?:/;
 
-// 결과 글: 파일, 산출물 링크, 끝난 일을 알리는 문장 중 하나가 있다. 진행 상황만 전하는 글은 결과가 아니다.
+function readSentence(raw) {
+ const links = [...raw.matchAll(LINK)].map(m => m[1] ?? m[3]);
+ const plain = raw.replace(LINK, (_, _url, label) => label ?? '').replace(/\*/g, '').replace(/^[\s\-•]+/, '').replace(/\s*\([^()]*\)(?=[.!]?\s*$)/, '').replace(/\s*:?\s*$/, '');
+ const linked = links.some(url => !REFERENCE_LINK.test(url));
+ return {raw, plain, linked, artifact: linked || ARTIFACT_NAME.test(raw.replace(LINK, (_, _url, label) => label ?? ''))};
+}
+
+const delivers = ({plain}) => (FINISHED.test(plain) && !NOT_DELIVERY.test(plain)) || DELIVERED_CLAUSE.test(plain) || SUBMITTING.test(plain);
+
 export function isResult({text = '', files = []}) {
  if (files.length) return true;
- if (STARTED_LINE.test(text)) return false;
- const sentences = text.split(/(?<=[.!?])\s+|\n+/).map(raw => ({raw, plain: raw.replace(URL_TOKEN, '').trim()})).filter(s => s.raw.trim());
- if (!sentences.length || ONGOING.test(sentences[0].plain)) return false; // 첫 문장이 진행 중이면 글 전체가 진행 보고다.
- return sentences.some(({raw, plain}) => !ONGOING.test(plain) && !NOT_RESULT.test(plain)
-  && (FINISHED.test(withoutAck(plain)) || (raw.match(URL_TOKEN) ?? []).some(url => !url.includes('/actions/runs/'))));
+ const sentences = text.split(/(?<=[.!?]\*?)\s+|\n+/).filter(raw => raw.trim()).map(readSentence);
+ const status = sentences.filter(s => STATUS_LINE.test(s.plain));
+ if (status.some(s => SUBMITTED_STATUS.test(s.raw))) return true;
+ const body = sentences.filter(s => !STATUS_LINE.test(s.plain) && !QUOTED.test(s.plain));
+ if (body.some(s => s.artifact && (delivers(s) || (!EXISTING.test(s.plain) && OUTCOME.test(s.plain) && !RERUN.test(s.plain))))) return true;
+ // 전달 문장 바로 다음 문장에 산출물 링크만 따로 적기도 한다.
+ if (body.some((s, i) => delivers(s) && body[i + 1]?.linked && !EXISTING.test(body[i + 1].plain) && !PLAN.test(body[i + 1].plain))) return true;
+ if (body.some(s => s.artifact && !EXISTING.test(s.plain)) && body.some(s => VERDICT.test(s.plain))) return true;
+ if (status.length) return false;
+ // 산출물 링크만 올린 글, 또는 앞으로 할 일 없이 끝낸 일만 알린 글도 결과다.
+ if (body.length && body.every(s => s.linked && !s.plain)) return true;
+ return body.some(delivers) && !body.some(s => PLAN.test(s.plain));
 }
 
 // 봇별 마지막 약속. 약속 뒤에 같은 봇의 결과 글이 올라오면 답한 것으로 본다(done).
