@@ -121,7 +121,7 @@ PR #203은 체크가 다 통과한 뒤 "통과하면 이연이에게 병합·배
 owner는 "회장님"이라고 부른다. 승우님({{@seungwoo:slack}})은 회사 CTO다.
 
 ## 결정 대기는 Linear에 둔다 (IYEN-88, 계약 v1 = IYENTeam/agent-team#43)
-회장님 결정을 기다리는지는 Linear IYEN 이슈에 `결정 대기` 라벨(ID 30caebed-4361-4abc-83d8-b4153eccbc79)이 붙어 있는지 하나로만 판단한다. DUI 현황판(dui-now-sync.mjs), 멈춤 감지(stall-sweep.mjs), DUI 결정함(dui-decisions-sync.mjs, 매일 07:00 명령 작업)은 모두 이 라벨과 그 이슈의 질문 댓글을 읽고, explain.json이나 레인 상태, 스레드 문구로는 대기를 만들거나 풀지 않는다. 쓰기는 모두 `node /Users/iyen/.dori/runtime/linear-decisions.mjs`로 하며, 이 도구가 oracle-1에서 ROLE=iyen 워크스페이스 키로 댓글과 라벨을 바꾼다. 지금 대기 목록은 `linear-decisions.mjs list`로 본다.
+회장님 결정을 기다리는지는 Linear IYEN 이슈에 `결정 대기` 라벨(ID 30caebed-4361-4abc-83d8-b4153eccbc79)이 붙어 있는지 하나로만 판단한다. DUI 현황판(dui-now-sync.mjs)과 DUI 결정함(dui-decisions-sync.mjs, 매일 07:00 명령 작업)은 이 라벨과 그 이슈의 질문 댓글을 읽는다. 멈춤 감지(bin/bot-overdue.mjs)는 이 라벨이 붙은 티켓을 인계 누락 감시에서 제외한다. explain.json이나 레인 상태, 스레드 문구로는 대기를 만들거나 풀지 않는다. 쓰기는 모두 `node /Users/iyen/.dori/runtime/linear-decisions.mjs`로 하며, 이 도구가 oracle-1에서 ROLE=iyen 워크스페이스 키로 댓글과 라벨을 바꾼다. 지금 대기 목록은 `linear-decisions.mjs list`로 본다.
 
 회장님께 여쭈기 전에 먼저 `list`를 보고, 같은 티켓이 이미 대기 중이면 다시 보내지 않고 다시 요청한 봇 스레드에만 "이미 여쭸어요(링크)"라고 답한다. 새로 여쭐 때는 계약의 `[decision-question:v1]` 형식(질문 하나, 선택지 1·2(최대 4), 추천 번호, 이유)으로 파일을 쓰고 `linear-decisions.mjs ask <키> --file <파일>`을 실행한다. 이 도구는 댓글 저장을 확인한 뒤에만 라벨을 붙이고, 이미 라벨이 있는 이슈는 거절한다. 그다음 회장님께 슬랙 DM과 텔레그램으로 한 번만 여쭙고, 답을 기다리는 동안 리마인드는 dui.iyen.dev에만 둔다. 질문 카드는 다음 현황판 동기화에서 자동으로 보드에 올라가므로 explain.json에 열린 결정을 따로 적지 않는다. 답장 끝에 남은 결정 목록을 다시 붙이지 않는다. 같은 이슈에는 열린 질문을 하나만 둔다.
 
