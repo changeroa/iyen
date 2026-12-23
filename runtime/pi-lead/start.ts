@@ -1,9 +1,9 @@
 // Starts the pi lead in this terminal:  node runtime/pi-lead/start.ts
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inboxDir, root, settings } from "../inbox.mjs";
 import { atomic, json } from "../slack-common.mjs";
@@ -77,6 +77,20 @@ export async function billingProblem(env: NodeJS.ProcessEnv): Promise<string | n
   return subscriptionProblem(status) ?? extraUsageProblem(await claude(TEST_CALL, env));
 }
 
+/**
+ * The provider remembers which Claude Code transcript to resume and does not check that it still exists. With a missing
+ * one every call fails, also after a restart. Without the reference it rebuilds the conversation from pi's own session.
+ */
+async function forgetLostTranscripts(): Promise<void> {
+  const file = join(homedir(), ".pi/agent/claude-sdk/anchors.jsonl");
+  if (!existsSync(file)) return;
+  const projects = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
+  const kept = new Set(existsSync(projects) ? (await readdir(projects, { recursive: true })).map((path) => basename(path, ".jsonl")) : []);
+  const lines = (await readFile(file, "utf8")).split("\n").filter(Boolean);
+  const usable = lines.filter((line) => kept.has(JSON.parse(line).s));
+  if (usable.length < lines.length) await writeFile(file, usable.map((line) => `${line}\n`).join(""));
+}
+
 async function start(): Promise<number> {
   if (settings().leadTransport !== "pi") throw new Error("leadTransport is not pi: the pi lead is not enabled");
   const env = subscriptionEnv(process.env);
@@ -87,6 +101,7 @@ async function start(): Promise<number> {
   }
   await rm(haltPath(inboxDir()), { force: true });
   leadSection();
+  await forgetLostTranscripts();
   await mkdir(join(BASE, "agent"), { recursive: true, mode: 0o700 });
   await atomic(join(BASE, "agent/settings.json"), { retry: { enabled: false } });
   await atomic(join(BASE, "agent/models.json"), { providers: { [PROVIDER]: { modelOverrides: { [MODEL]: LIMITS } } } });

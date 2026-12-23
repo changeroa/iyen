@@ -39,6 +39,7 @@ async function setup(t: TestContext, status: object, leadTransport = "pi", call 
     CLAUDE_CODE_USE_BEDROCK: "1",
   };
   return {
+    put,
     read: (path: string) => readFile(join(home, path), "utf8"),
     run: () =>
       new Promise<{ code: unknown; stderr: string }>((resolve) =>
@@ -57,6 +58,19 @@ test("a subscribed lead starts without any billed credential and passes on pi's 
   assert.match(args, /--provider claude-sdk --model claude-opus-5-6/);
   assert.match(args, /--no-approve/);
   assert.deepEqual(JSON.parse(await h.read(".dori/pi-lead/agent/settings.json")), { retry: { enabled: false } });
+});
+
+test("a conversation whose Claude transcript is gone is not resumed, the others are", async (t) => {
+  const h = await setup(t, SUBSCRIBED);
+  const anchors = ".pi/agent/claude-sdk/anchors.jsonl";
+  const kept = JSON.stringify({ k: "a", s: "here", m: "msg_1", c: "/work" });
+  await h.put(".claude/projects/-work/here.jsonl", "{}\n");
+  await h.put(anchors, `${kept}\n${JSON.stringify({ k: "b", s: "gone", m: "msg_2", c: "/work" })}\n`);
+  assert.equal((await h.run()).code, 7);
+  assert.equal(await h.read(anchors), `${kept}\n`);
+  await h.put(anchors, "");
+  await h.run();
+  assert.equal(await h.read(anchors), "");
 });
 
 for (const [name, status, reason] of [
