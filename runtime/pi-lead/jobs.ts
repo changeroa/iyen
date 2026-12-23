@@ -5,9 +5,9 @@ import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { enqueue } from "../inbox.mjs";
 import { atomic, json, locked } from "../slack-common.mjs";
 import { nodePath } from "./node-path.ts";
+import { enqueueWake } from "./wake-store.ts";
 
 export type Job = {
   id: string;
@@ -85,9 +85,14 @@ export class JobStore {
     }
   }
 
+  /** The runner names itself, so it is known even if whoever launched it stopped before writing that down. */
+  begin(id: string, pid: number): Promise<Job | null> {
+    return this.update(id, (job) => (job.state === "running" ? { ...job, pid } : null));
+  }
+
   report(job: Job, part: string, text: string): void {
     const body = `${job.note}\n$ ${job.command}\n${text}`;
-    enqueue({ source: "wake", id: `${job.id}-${job.run}-${part}`, text: body, log: this.logPath(job.id) }, this.dir);
+    enqueueWake({ id: `${job.id}-${job.run}-${part}`, text: body, log: this.logPath(job.id) }, this.dir);
   }
 
   /** The report goes in before the mark: stopping between them repeats a report the inbox already holds and refuses. */
@@ -128,8 +133,8 @@ export class JobStore {
 
 async function run(dir: string, id: string): Promise<void> {
   const store = new JobStore(dir);
-  const job = await store.read(id);
-  if (job?.state !== "running") return;
+  const job = await store.begin(id, process.pid);
+  if (!job) return;
   const log = createWriteStream(store.logPath(id), { flags: "a", mode: 0o600 });
   const filter = job.filter ? new RegExp(job.filter) : null;
   let tail = "";

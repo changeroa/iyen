@@ -72,7 +72,7 @@ function claude(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
   });
 }
 
-async function billingProblem(env: NodeJS.ProcessEnv): Promise<string | null> {
+export async function billingProblem(env: NodeJS.ProcessEnv): Promise<string | null> {
   const status: AuthStatus = JSON.parse(await claude(["auth", "status", "--json"], env));
   return subscriptionProblem(status) ?? extraUsageProblem(await claude(TEST_CALL, env));
 }

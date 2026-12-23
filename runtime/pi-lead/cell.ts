@@ -15,6 +15,7 @@ const KEEP = 50_000;
 /** A Node process that keeps values and functions from one cell to the next, until it is stopped or a cell hangs. */
 export class Cells {
   private child?: ChildProcess;
+  private ended = false;
   private last: Promise<unknown> = Promise.resolve();
   private readonly cwd: string;
   constructor(cwd: string) {
@@ -33,16 +34,28 @@ export class Cells {
     this.child = undefined;
   }
 
+  private start(): ChildProcess {
+    this.ended = false;
+    const child = fork(fileURLToPath(import.meta.url), { cwd: this.cwd, execPath: nodePath(), stdio: "ignore" });
+    // Work a cell left behind can end the process between two cells.
+    const gone = () => {
+      if (this.child !== child) return;
+      this.child = undefined;
+      this.ended = true;
+    };
+    return child.on("exit", gone).on("error", gone);
+  }
+
   private evaluate(code: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
     signal?.throwIfAborted();
-    this.child ??= fork(fileURLToPath(import.meta.url), { cwd: this.cwd, execPath: nodePath(), stdio: "ignore" });
-    const child = this.child;
+    const note = this.ended ? "The cell process ended after the last cell. Values from earlier cells are gone.\n" : "";
+    const child = (this.child ??= this.start());
     return new Promise((resolve, reject) => {
-      let output = "";
+      let output = note;
       const finish = (end: string, error?: string) => {
         clearTimeout(timer);
         signal?.removeEventListener("abort", abort);
-        child.off("message", receive).off("exit", exit);
+        child.off("message", receive).off("exit", exit).off("error", exit);
         const text = [output.slice(-KEEP).trimEnd(), error ?? end].filter(Boolean).join("\n");
         if (error === undefined) resolve(text);
         else reject(new Error(text));
@@ -54,13 +67,14 @@ export class Cells {
       };
       const lost = (why: string) => {
         this.stop();
+        this.ended = false;
         finish("", `${why}. Values from earlier cells are gone.`);
       };
       const exit = () => lost("The cell process ended");
       const abort = () => lost("Cancelled");
       const timer = setTimeout(() => lost(`No result in ${timeoutMs / 1000} s`), timeoutMs);
       signal?.addEventListener("abort", abort);
-      child.on("message", receive).on("exit", exit).send(code);
+      child.on("message", receive).on("exit", exit).on("error", exit).send(code);
     });
   }
 }
@@ -74,7 +88,7 @@ export default function cell(pi: Pick<ExtensionAPI, "on" | "registerTool">): voi
     description:
       "Run JavaScript in a Node process that stays alive: variables and functions of one call are there in the next. " +
       "Top-level await works. Use require(...) for modules, fetch for the network and sh(command) for a shell command, " +
-      "which resolves to {code, out, err}. console.log and the last value are returned.",
+      "which resolves to {code, out, err}; sh(command, ms) limits its time. console.log and the last value are returned.",
     promptSnippet: "Run JavaScript with state kept between calls",
     promptGuidelines: ["Use js with Promise.all to run several commands or requests at once."],
     parameters: {
@@ -102,7 +116,7 @@ function serveCells(): void {
   process.stderr.write = write;
   Object.assign(globalThis, {
     require: createRequire(join(process.cwd(), "cell.js")),
-    sh: (command: string, timeoutMs = 30_000) => run(["/bin/bash", "-c", command], {}, timeoutMs),
+    sh: (command: string, timeoutMs = 600_000) => run(["/bin/bash", "-c", command], {}, timeoutMs),
   });
   const session = new Session();
   session.connect();

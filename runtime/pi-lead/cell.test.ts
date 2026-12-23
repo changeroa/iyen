@@ -76,3 +76,12 @@ test("cells run under Node also when the program that starts them is not Node", 
   const { run } = await setup(t);
   assert.equal(await run("process.versions.node === '" + process.versions.node + "'"), "true");
 });
+
+test("a process that ended between two cells is replaced, and the next cell says so once", async (t) => {
+  const { run } = await setup(t);
+  const pid = Number(await run("globalThis.kept = 1; setImmediate(() => { throw new Error('left behind'); }); process.pid"));
+  await t.waitFor(() => assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(await run("typeof kept"), /ended after the last cell.*\nundefined$/);
+  assert.equal(await run("1 + 1"), "2");
+});

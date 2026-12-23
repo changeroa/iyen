@@ -1,5 +1,5 @@
 import { rm } from "node:fs/promises";
-import { createConnection, createServer, type Server } from "node:net";
+import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Delivery, Receipt } from "./mailbox.ts";
@@ -16,7 +16,7 @@ export async function serveLead(dir: string, handlers: Handlers): Promise<Server
   await rm(path, { force: true });
   const server = createServer((socket) => {
     socket.on("error", () => socket.destroy());
-    createInterface({ input: socket }).on("line", (line) => {
+    linesOf(socket).on("line", (line) => {
       const request = JSON.parse(line) as Request;
       const answer = "deliver" in request ? handlers.deliver(request.deliver) : handlers.state();
       socket.end(`${JSON.stringify(answer)}\n`);
@@ -31,24 +31,32 @@ export async function serveLead(dir: string, handlers: Handlers): Promise<Server
   return server;
 }
 
-/** The dispatcher's side. "missing" means no answer; the request may still have arrived, so it is asked again. */
-function ask<T>(dir: string, request: Request, timeoutMs: number): Promise<T | "missing"> {
+/** readline reports the socket's errors a second time; the socket's own handler already deals with them. */
+const linesOf = (socket: Socket) => createInterface({ input: socket }).on("error", () => {});
+
+/** The dispatcher's side. "missing" means no lead is there. `unanswered` is the result once the request was sent. */
+function ask<T extends string>(dir: string, request: Request, timeoutMs: number, unanswered: T | "missing"): Promise<T | "missing"> {
   return new Promise((resolve) => {
     const socket = createConnection(socketPath(dir));
     const finish = (answer: T | "missing") => {
       socket.destroy();
       resolve(answer);
     };
-    socket.setTimeout(timeoutMs, () => finish("missing"));
-    socket.on("error", () => finish("missing"));
-    socket.on("close", () => finish("missing"));
-    socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
-    createInterface({ input: socket }).on("line", (line) => finish(JSON.parse(line) as T));
+    let sent = false;
+    const silent = () => finish(sent ? unanswered : "missing");
+    socket.setTimeout(timeoutMs, silent);
+    socket.on("error", silent);
+    socket.on("close", silent);
+    socket.on("connect", () => {
+      sent = true;
+      socket.write(`${JSON.stringify(request)}\n`);
+    });
+    linesOf(socket).on("line", (line) => finish(JSON.parse(line) as T));
   });
 }
 
 export const leadLink = (dir: string, timeoutMs = 5_000) => ({
-  deliver: (deliver: Delivery) => ask<Receipt>(dir, { deliver }, timeoutMs),
-  state: () => ask<LeadState>(dir, { state: true }, timeoutMs),
+  deliver: (deliver: Delivery) => ask<Receipt>(dir, { deliver }, timeoutMs, "queued"),
+  state: () => ask<LeadState>(dir, { state: true }, timeoutMs, "missing"),
 });
 export type LeadLink = ReturnType<typeof leadLink>;

@@ -1,11 +1,11 @@
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { enqueue, inboxDir } from "../inbox.mjs";
+import { inboxDir } from "../inbox.mjs";
 import { JobStore } from "./jobs.ts";
-import { WakeStore } from "./wake-store.ts";
+import { enqueueWake, WakeStore } from "./wake-store.ts";
 
 const alarms = (dir: string, now?: () => number): WakeStore =>
-  new WakeStore({ dir: join(dir, "alarms"), enqueue: (event) => enqueue(event, dir), now });
+  new WakeStore({ dir: join(dir, "alarms"), enqueue: (event) => enqueueWake(event, dir), now });
 
 /** Run by the dispatcher, so alarms ring and lost commands are noticed while no lead is running. */
 export async function tickWakes(dir: string, now: () => number): Promise<void> {

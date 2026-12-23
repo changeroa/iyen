@@ -128,3 +128,11 @@ test("a command runs under Node also when the program that starts it is not Node
   await h.settled(job.id);
   assert.match(h.items()[0].text, /종료 코드 0/);
 });
+
+test("a runner is known from its own record, and starts only while its job runs", async (t) => {
+  const h = await setup(t);
+  const job = await h.start("sleep 60");
+  assert.equal((await h.store.begin(job.id, job.pid as number))?.pid, job.pid);
+  await h.store.cancel(job.id);
+  assert.equal(await h.store.begin(job.id, 1), null);
+});

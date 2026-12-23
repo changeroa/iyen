@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { atomic, json, locked } from "../slack-common.mjs";
+import { enqueue } from "../inbox.mjs";
+import { atomic, json, locked, selectedConfigPath } from "../slack-common.mjs";
 
 export type Alarm = {
   id: string;
@@ -12,6 +13,10 @@ export type Alarm = {
   settledAt?: string;
 };
 export type WakeEvent = { source: "wake"; id: string; text: string; at: string };
+
+/** The lead set it itself, so it may act on it in Slack, as on the other monitor events. */
+export const enqueueWake = (event: Omit<WakeEvent, "source" | "at"> & { at?: string; log?: string }, dir: string): boolean =>
+  enqueue({ ...event, source: "wake", owner: true, config: selectedConfigPath() }, dir);
 
 /** Alarms on disk. `enqueue` must refuse an id it already holds: that is what makes a repeated fire harmless. */
 export class WakeStore {

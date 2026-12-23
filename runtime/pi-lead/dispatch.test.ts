@@ -1,7 +1,7 @@
 // The dispatcher, the socket and the mailbox together, with a stand-in for the pi session.
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
-import type { Server } from "node:net";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -9,7 +9,7 @@ import { enqueue, readEvent } from "../inbox.mjs";
 import { command } from "../inbox-command.mjs";
 import { createDispatcher } from "../lead-dispatcher.mjs";
 import { claimLease } from "./lease.ts";
-import { serveLead } from "./link.ts";
+import { serveLead, socketPath } from "./link.ts";
 import { LeadMailbox } from "./mailbox.ts";
 
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
@@ -18,7 +18,9 @@ const MIN = 60_000;
 async function setup(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "pi-dispatch-"));
   const log: string[] = [];
+  const alerts: string[] = [];
   let queue: string[] = [];
+
   let server: Server | undefined;
   let busy = false;
   let pid = 1000;
@@ -30,18 +32,19 @@ async function setup(t: TestContext) {
   const clock = { now: T0 };
   const tick = createDispatcher({
     dir,
-    cfg: { leadPane: "lead", leadTransport: "pi", alertsEnabled: false },
+    cfg: { leadPane: "lead", leadTransport: "pi", alertsEnabled: true },
     clock: () => clock.now,
-    alert: async () => {},
+    alert: async (info: { id: string; reason: string }) => void alerts.push(`${info.reason} ${info.id}`),
   });
   return {
     dir,
     log,
+    alerts,
     lead: {
       async start() {
-        const lease = await claimLease(dir, { pid: ++pid, sessionId: "s" }, { alive: () => false });
+        const lease = await claimLease(dir, { pid: ++pid, sessionId: "s" }, { started: async () => null });
         const send = (text: string) => (busy ? queue : log).push(text);
-        const mailbox = new LeadMailbox({ epoch: lease.epoch, send, userTexts: () => log });
+        const mailbox = new LeadMailbox({ epoch: lease.epoch, send, userTexts: () => log, idle: () => !busy });
         server = await serveLead(dir, {
           deliver: (delivery) => mailbox.receive(delivery),
           state: () => (busy ? "busy" : "idle"),
@@ -51,6 +54,11 @@ async function setup(t: TestContext) {
         queue = [];
         busy = false;
         await stop();
+      },
+      /** Escape in the lead's window: the current turn ends and pi's memory queue is emptied. */
+      escape: () => {
+        queue = [];
+        busy = false;
       },
       work: () => {
         busy = true;
@@ -186,4 +194,68 @@ test("an item the lead never accepted is brought up again after ten minutes, not
   h.add("1");
   for (const minute of [0, 0.1, 10.1, 10.2, 10.3]) await h.at(minute);
   assert.deepEqual([h.count("1"), h.reminders("1")], [1, 1]);
+});
+
+test("a message that Escape removed from pi's queue is sent again, once", async (t) => {
+  const h = await setup(t);
+  await h.lead.start();
+  h.lead.work();
+  h.add("1");
+  await h.at(0);
+  h.lead.escape();
+  for (const minute of [1, 2, 3, 4]) await h.at(minute);
+  assert.equal(h.status("1"), "submitted");
+  assert.equal(h.count("1"), 1);
+});
+
+test("a message that waits behind a long tool run raises one alert", async (t) => {
+  const h = await setup(t);
+  await h.lead.start();
+  h.lead.work();
+  h.add("1");
+  for (const minute of [0, 1, 12, 13]) await h.at(minute);
+  assert.deepEqual(h.alerts, ["dispatching slack-1"]);
+});
+
+test("an item waits while the lead is down, also when the socket file is gone", async (t) => {
+  const h = await setup(t);
+  await h.lead.start();
+  await h.lead.crash();
+  h.add("1");
+  await h.at(0);
+  assert.equal(h.status("1"), "pending");
+});
+
+test("a new lead may take up work it still sees in its session before it is handed out again", async (t) => {
+  const h = await setup(t);
+  await h.lead.start();
+  h.add("1", false);
+  await h.at(0);
+  await command("accept", "slack-1", h.dir);
+  h.add("2");
+  await h.at(1);
+  await command("accept", "slack-2", h.dir);
+  await h.at(2);
+  await h.lead.crash();
+  await h.lead.start();
+  h.lead.work();
+  await h.at(3);
+  assert.equal(h.status("1"), "pending");
+  await command("accept", "slack-1", h.dir);
+  await h.at(4);
+  await h.at(5);
+  assert.equal(h.status("1"), "processing");
+  assert.equal(h.reminders("1"), 0);
+});
+
+test("a request the lead took without answering keeps the item with it", async (t) => {
+  const h = await setup(t);
+  await claimLease(h.dir, { pid: 1, sessionId: "s" }, { started: async () => null });
+  const silent = createServer((socket) => socket.on("data", () => socket.destroy())).listen(socketPath(h.dir));
+  t.after(() => silent.close());
+  await new Promise((resolve) => silent.once("listening", resolve));
+  h.add("1");
+  await h.at(0);
+  assert.equal(h.status("1"), "dispatching");
+  assert.equal(await command("accept", "slack-1", h.dir), "ACCEPTED slack-1");
 });

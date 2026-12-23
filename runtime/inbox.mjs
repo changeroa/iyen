@@ -64,7 +64,7 @@ export const slackSource=file=>file.endsWith('/slack-dat-runtime.json')?'slack-d
 export function activeContext(source,file,eventId){
  const matches=lease(inboxDir(),eventId).filter(e=>e.config===resolve(file)&&(e.source===source||
   (e.source==='bot-notice'&&['slack','slack-dat'].includes(source))||
-  (source==='slack'&&['watch','stall','dui','dori-watch','automation-health'].includes(e.source))));
+  (source==='slack'&&['watch','stall','dui','dori-watch','automation-health','overdue','wake'].includes(e.source))));
  if(matches.length!==1)throw new Error('event_context_required');
  return matches[0];
 }

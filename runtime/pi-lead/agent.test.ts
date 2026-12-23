@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, watch } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,23 +11,35 @@ import failLoudly, { jobArgs } from "./agent.ts";
 
 const AGENT = fileURLToPath(new URL("./agent.ts", import.meta.url));
 
-async function runAgent(t: TestContext, args: string[]) {
+const MODEL = "anthropic-subscription/claude-opus-5-5";
+const CLAUDE = (overageStatus: string) =>
+  `#!/bin/sh\nif [ "$1" = auth ]; then echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}'
+else echo '{"type":"rate_limit_event","rate_limit_info":{"overageStatus":"${overageStatus}"}}'; echo '{"type":"result","result":"OK"}'; fi\n`;
+
+async function setup(t: TestContext, { pi = "exit 3", overage = "rejected" } = {}) {
   const home = await mkdtemp(join(tmpdir(), "pi-agent-"));
   t.after(() => rm(home, { recursive: true, force: true }));
-  await writeFile(join(home, "pi"), '#!/bin/sh\nenv > "$HOME/env"; printf "%s\\n" "$@" > "$HOME/args"; exit 3\n');
-  await chmod(join(home, "pi"), 0o755);
+  await writeFile(join(home, "pi"), `#!/bin/sh\nenv > "$HOME/env"; printf "%s\\n" "$@" > "$HOME/args"; echo $$ > "$HOME/pid"; ${pi}\n`);
+  await writeFile(join(home, "claude"), CLAUDE(overage));
+  for (const name of ["pi", "claude"]) await chmod(join(home, name), 0o755);
   const env = { HOME: home, PATH: `${home}:/usr/bin:/bin`, ANTHROPIC_API_KEY: "billed" };
+  return { home, env, read: (name: string) => readFile(join(home, name), "utf8") };
+}
+
+async function runAgent(t: TestContext, args: string[], options = {}) {
+  const { env, read } = await setup(t, options);
   const [code, stderr] = await new Promise<[unknown, string]>((resolve) =>
     execFile(process.execPath, [AGENT, ...args], { env }, (error, _out, err) => resolve([error?.code ?? 0, err])),
   );
-  return { code, stderr, read: (name: string) => readFile(join(home, name), "utf8") };
+  return { code, stderr, read };
 }
 
 test("a job keeps its arguments, runs on the subscription and passes on pi's exit code", async (t) => {
-  const model = "anthropic-subscription/claude-opus-5-5";
-  const h = await runAgent(t, ["-p", "--session-dir", "/s", "--model", model, "--no-model-fallback", "do it\nnow"]);
+  const h = await runAgent(t, ["-p", "--session-dir", "/s", "--model", MODEL, "--no-model-fallback", "do it\nnow"]);
   assert.equal(h.code, 3, h.stderr);
   assert.match(await h.read("args"), /\n-p\n--session-dir\n\/s\n--model\nclaude-sdk\/claude-opus-5-5\ndo it\nnow\n$/);
+  assert.match(await h.read("args"), /guardrail\.ts/);
+  assert.match(await h.read("env"), /GUARDRAIL_SUBJECT=lane:cron/);
   assert.doesNotMatch(await h.read("env"), /ANTHROPIC_/);
 });
 
@@ -55,4 +68,25 @@ test("a failed request ends the job with its reason", (t) => {
   assert.equal(exit.mock.callCount(), 0);
   handler({ message: { role: "assistant", stopReason: "error", errorMessage: "You've hit your limit" } });
   assert.deepEqual([exit.mock.calls[0].arguments, error.mock.calls[0].arguments], [[1], ["You've hit your limit"]]);
+});
+
+test("a job does not start while extra usage could be charged", async (t) => {
+  const h = await runAgent(t, ["-p", "--model", MODEL, "hi"], { overage: "allowed" });
+  assert.equal(h.code, 1);
+  assert.match(h.stderr, /extra usage is not confirmed off/);
+  await assert.rejects(h.read("args"), { code: "ENOENT" });
+});
+
+test("a job stopped for taking too long takes its pi with it", async (t) => {
+  const { home, env, read } = await setup(t, { pi: "exec sleep 60" });
+  const started = new Promise<void>((resolve) => {
+    const watcher = watch(home, () => existsSync(join(home, "pid")) && (watcher.close(), resolve()));
+  });
+  const job = spawn(process.execPath, [AGENT, "-p", "--model", MODEL, "hi"], { env, stdio: "ignore" });
+  const ended = new Promise((resolve) => job.once("exit", resolve));
+  await started;
+  job.kill("SIGALRM");
+  assert.equal(await ended, 142);
+  const pid = Number(await read("pid"));
+  await t.waitFor(() => assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }));
 });

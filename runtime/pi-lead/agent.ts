@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Runs one scheduled agent job on pi. cron/bin/run-job calls it in place of omo:  DORI_OMO_BIN=.../runtime/pi-lead/agent.ts
 import { spawn } from "node:child_process";
+import { constants } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { piArgs, subscriptionEnv } from "./start.ts";
+import { billingProblem, piArgs, subscriptionEnv } from "./start.ts";
 import { PROVIDER } from "./subscription.ts";
 
 const OMO_ONLY = new Set(["--no-model-fallback", "--no-recommended-models", "--no-ask-user"]);
@@ -25,18 +26,25 @@ export default function failLoudly(pi: Pick<ExtensionAPI, "on">): void {
   });
 }
 
-if (import.meta.main) {
-  try {
-    const self = ["-e", fileURLToPath(import.meta.url)];
-    const args = [...piArgs(), ...self, ...jobArgs(process.argv.slice(2))];
-    const pi = spawn("pi", args, { env: subscriptionEnv(process.env), stdio: "inherit" });
-    pi.once("error", (error) => {
-      console.error(error.message);
-      process.exitCode = 1;
+async function runJob(args: string[]): Promise<void> {
+  const self = fileURLToPath(import.meta.url);
+  const guardrail = fileURLToPath(new URL("./guardrail.ts", import.meta.url));
+  const all = [...piArgs(), "-e", guardrail, "-e", self, ...jobArgs(args)];
+  const env: NodeJS.ProcessEnv = { GUARDRAIL_SUBJECT: "lane:cron", ...subscriptionEnv(process.env) };
+  const problem = await billingProblem(env);
+  if (problem) throw new Error(problem);
+  const pi = spawn("pi", all, { env, stdio: "inherit" });
+  // run-job stops a job that takes too long with SIGALRM, which reaches only this process.
+  for (const signal of ["SIGALRM", "SIGTERM", "SIGINT", "SIGHUP"] as const)
+    process.once(signal, () => {
+      pi.kill("SIGKILL");
+      process.exit(128 + constants.signals[signal]);
     });
-    pi.once("exit", (code) => (process.exitCode = code ?? 1));
-  } catch (error) {
-    console.error((error as Error).message);
-    process.exitCode = 1;
-  }
+  process.exitCode = await new Promise((resolve, reject) => pi.once("error", reject).once("exit", (code) => resolve(code ?? 1)));
 }
+
+if (import.meta.main)
+  runJob(process.argv.slice(2)).catch((error: Error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });

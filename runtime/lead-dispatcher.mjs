@@ -33,11 +33,13 @@ function digest(dir,notices,now){
   if(save(dir,entry,true))return settle(dir,entry);
  }
 }
-function reconcile(dir,e,link){
+// With a pi lead the item remembers which lead took it (epoch), or requeue would take it for a dead lead's.
+function reconcile(dir,e,epoch){
+ const link=epoch!==undefined;
  const get=kind=>readJson(receipt(dir,e.eventId,kind));
  const finish=get('finish'),accept=get('accept');
  if(finish)return settle(dir,e,{status:'handled',handledAt:finish.at});
- if(accept&&e.status!=='processing')return settle(dir,e,{status:'processing',acceptedAt:accept.at});
+ if(accept&&e.status!=='processing')return settle(dir,e,{status:'processing',acceptedAt:accept.at,...(epoch?{epoch}:{})});
  if(e.status==='blocked'&&get('resend')){
   unlinkSync(receipt(dir,e.eventId,'resend'));
   return settle(dir,e,{status:'pending',reason:undefined,alertedAt:undefined});
@@ -91,18 +93,19 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   save(dir,next);
   await publish([...held,...others,next]);
   if(next.status==='pending')await stuck(next,'lead_missing',now);
-  else trackers.delete(e.eventId);
+  else if(next.status==='submitted')trackers.delete(e.eventId);
   return next;
  }
  // Items another lead process was holding go out again; their accept no longer counts, a finish still does.
  async function requeue(){
   const holder=await readLease(dir);
-  if(!holder)return;
+  if(!holder)return null;
   for(const e of list(dir).filter(active)){
    if(e.epoch===holder.epoch||readJson(receipt(dir,e.eventId,'finish')))continue;
    await rm(receipt(dir,e.eventId,'accept'),{force:true});
    settle(dir,e,{status:'pending',restarted:true,redispatchCount:0,nudgeCount:0,nudgedAt:undefined,epoch:undefined});
   }
+  return holder.epoch;
  }
  async function submit(e,others,now,held=[]){
   if(link)return hand(e,others,now,held);
@@ -129,10 +132,10 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   else trackers.delete(e.eventId);
  }
  async function cycle(now){
-  if(link)await requeue();
+  const epoch=link?await requeue():undefined;
   const all=list(dir).filter(e=>!e.digestId&&e.status!=='handled');
   const reserved=new Set(all.filter(e=>e.source==='digest').flatMap(e=>e.members));
-  const entries=all.filter(e=>!reserved.has(e.eventId)).map(e=>active(e)||e.members||e.redispatchCount||e.restarted?reconcile(dir,e,link):e);
+  const entries=all.filter(e=>!reserved.has(e.eventId)).map(e=>active(e)||e.members||e.redispatchCount||e.restarted?reconcile(dir,e,epoch):e);
   const current=entries.filter(active),pending=entries.filter(e=>e.status==='pending');
   await publish(current);
   for(const e of entries)if(e.status==='handled')trackers.delete(e.eventId);

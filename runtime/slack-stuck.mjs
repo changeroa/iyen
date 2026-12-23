@@ -70,6 +70,7 @@ const labels={
  lead_missing:'이연이 창을 찾을 수 없음',
  lead_failed:'이연이 창 상태 확인 실패',
  submitted:'전달했지만 접수되지 않음',
+ dispatching:'건넸지만 아직 대화에 들어가지 않음',
  blocked:'전달 실패',
  processing:'접수했지만 완료되지 않음'
 };

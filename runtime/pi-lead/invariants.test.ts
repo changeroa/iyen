@@ -24,7 +24,7 @@ function fakeSession() {
   let queue: string[] = [];
   return {
     log,
-    mailbox: (epoch: number) => new LeadMailbox({ epoch, send: (text) => queue.push(text), userTexts: () => log }),
+    mailbox: (epoch: number) => new LeadMailbox({ epoch, send: (text) => queue.push(text), userTexts: () => log, idle: () => false }),
     toolsFinish: () => log.push(...queue.splice(0)),
     crash: () => {
       queue = [];
@@ -76,9 +76,9 @@ test("a request for an earlier lead is refused and leaves nothing in the session
 
 test("only one of several leads starting together gets the lease", async (t) => {
   const dir = await tempDir(t);
-  const alive = () => true;
+  const started = async () => "t0";
   const claims = await Promise.allSettled(
-    [101, 102, 103].map((pid) => claimLease(dir, { pid, sessionId: `s${pid}` }, { alive })),
+    [101, 102, 103].map((pid) => claimLease(dir, { pid, sessionId: `s${pid}` }, { started })),
   );
   const winners = claims.filter((claim) => claim.status === "fulfilled");
   assert.equal(winners.length, 1);
@@ -88,7 +88,7 @@ test("only one of several leads starting together gets the lease", async (t) => 
 test("a dead lead's lease passes on with a higher epoch", async (t) => {
   const dir = await tempDir(t);
   await claimLease(dir, { pid: 101, sessionId: "a" });
-  const next = await claimLease(dir, { pid: 102, sessionId: "a" }, { alive: () => false });
+  const next = await claimLease(dir, { pid: 102, sessionId: "a" }, { started: async () => null });
   assert.equal(next.epoch, 2);
 });
 
@@ -143,4 +143,12 @@ test("a cancelled alarm stays silent and a fired one cannot be cancelled", async
   await store.tick();
   assert.equal(await store.cancel(fired.id), false);
   assert.deepEqual((await readdir(inbox)).filter((name) => name.endsWith(".json")), [`wake-${fired.id}.json`]);
+});
+
+test("a pid that a later process got does not keep the next lead out", async (t) => {
+  const dir = await tempDir(t);
+  await claimLease(dir, { pid: 101, sessionId: "old" }, { started: async () => "Mon" });
+  const next = { pid: 102, sessionId: "new" };
+  await assert.rejects(claimLease(dir, next, { started: async () => "Mon" }), /lead_already_running:101/);
+  assert.equal((await claimLease(dir, next, { started: async (pid) => (pid === 101 ? "Tue" : "Wed") })).epoch, 2);
 });

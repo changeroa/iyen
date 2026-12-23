@@ -8,6 +8,7 @@
 import {readFile} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {readJson,root} from './inbox.mjs';
+import {assertLeadMay} from './lead-mode.mjs';
 
 // The `결정 대기` label id is team-specific; dui.config.json overrides the IYEN default.
 export const WAIT_LABEL_ID=readJson(process.env.DUI_CONFIG??root+'/dui.config.json')?.linear.waitLabelId??'30caebed-4361-4abc-83d8-b4153eccbc79';
@@ -121,6 +122,7 @@ export async function recordDecision({key,questionId,decision,decidedAt,source,r
 
 if(import.meta.main??process.argv[1]?.endsWith('linear-decisions.mjs')){
  const [cmd,key,...rest]=process.argv.slice(2);
+ assertLeadMay(cmd);
  const flag=n=>{const i=rest.indexOf(n);return i>=0?rest[i+1]:undefined;};
  let out;
  if(cmd==='list')out=await waits();

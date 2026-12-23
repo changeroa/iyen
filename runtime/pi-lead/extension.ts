@@ -24,14 +24,16 @@ export default function lead(pi: ExtensionAPI): void {
   recordSubscriptionFailures(pi, join(dir, "lead-halt.json"));
   pi.on("session_start", async (_event, ctx) => {
     const lease = await claimLease(dir, { pid: process.pid, sessionId: ctx.sessionManager.getSessionId() });
+    const idle = () => ctx.isIdle() && !ctx.hasPendingMessages();
     const mailbox = new LeadMailbox({
       epoch: lease.epoch,
       send: (text) => pi.sendUserMessage(text, { deliverAs: "steer" }),
       userTexts: () => userTexts(ctx.sessionManager.getEntries()),
+      idle,
     });
     server = await serveLead(dir, {
       deliver: (delivery) => mailbox.receive(delivery),
-      state: () => (ctx.isIdle() && !ctx.hasPendingMessages() ? "idle" : "busy"),
+      state: () => (idle() ? "idle" : "busy"),
     });
   });
   pi.on("session_shutdown", () => {

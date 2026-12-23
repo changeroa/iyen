@@ -16,17 +16,28 @@ const reminderMarker = (eventId: string, epoch: number, attempt: number): string
  *
  * An event the log already holds is never sent again, but a restarted lead, or one that never accepted it, needs a push
  * to go on. For those the dispatcher adds `reminder`, sent once per attempt.
+ *
+ * Escape in the lead's window empties pi's memory queue. A message that is still not in the log on the second ask
+ * while pi has nothing left to do was lost that way and is sent again.
  */
 export class LeadMailbox {
   readonly epoch: number;
   private readonly send: (text: string) => void;
   private readonly userTexts: () => Iterable<string>;
-  private readonly queued = new Set<string>();
+  private readonly idle: () => boolean;
+  /** Marks sent but not in the log yet, with how often pi was asked about them while it was idle. */
+  private readonly queued = new Map<string, number>();
 
-  constructor(options: { epoch: number; send: (text: string) => void; userTexts: () => Iterable<string> }) {
+  constructor(options: {
+    epoch: number;
+    send: (text: string) => void;
+    userTexts: () => Iterable<string>;
+    idle: () => boolean;
+  }) {
     this.epoch = options.epoch;
     this.send = options.send;
     this.userTexts = options.userTexts;
+    this.idle = options.idle;
   }
 
   receive({ eventId, epoch, text, reminder }: Delivery): Receipt {
@@ -41,10 +52,11 @@ export class LeadMailbox {
       this.queued.delete(mark);
       return "persisted";
     }
-    if (!this.queued.has(mark)) {
+    const idleAsks = this.queued.get(mark);
+    if (idleAsks === undefined || (idleAsks > 0 && this.idle())) {
+      this.queued.set(mark, 0);
       this.send(`${mark}\n${text}`);
-      this.queued.add(mark);
-    }
+    } else this.queued.set(mark, this.idle() ? 1 : 0);
     return "queued";
   }
 

@@ -104,6 +104,8 @@ const commands = [
   ["telegram-command.mjs", "send", "--to", "1", "--text", "hi"],
   ["discord-command.mjs", "send", "--to", "1", "--text", "hi"],
   ["kakao-command.mjs", "send", "--text", "hi"],
+  ["linear-decisions.mjs", "decide", "IYEN-1"],
+  ["decision-box.mjs", "post", "items.json"],
   ["../cron/lib/deliver.mjs", "C1", "message.txt"],
 ];
 for (const [file, ...args] of commands)
