@@ -16,24 +16,33 @@ const ARTIFACT_NAME = /PR(?:\s*#\d+|[을를에]|\s*(?:본문|댓글))|커밋|\b(
 const PAST_SYLLABLE = Array.from({length: 399}, (_, i) => String.fromCharCode(0xAC00 + i * 28 + 20)).filter(c => !'있겠였됐었'.includes(c)).join('');
 const FINISHED = new RegExp('(?:[' + PAST_SYLLABLE + ']|만들었|열었|줄었|넣었)(?:습니다|어요)[.!]?$');
 // 끝난 말투여도 전달이 아닌 일: 확인·검토·연결·착수·재실행·요청, 하지 않은 일.
-const NOT_DELIVERY = /(?:(?:확인|파악|이해|검토|대조|비교|분석|조사|점검|참고|접수|연결|시작|착수|실행|재실행|재시도|재현|요청|호출|통과|실패|발견|보류|유지|못)(?:을|를)?\s*했|않았|남았|받았|봤|(?:못|안)\s+\S+)(?:습니다|어요)[.!]?$/;
+const NOT_DELIVERY = /(?:(?:확인|파악|이해|검토|대조|비교|분석|조사|점검|참고|접수|연결|시작|착수|실행|재실행|재시도|재현|요청|호출|통과|실패|발견|보류|유지|지목|일치|충족|미달|종료|못)(?:을|를)?\s*했|않았|남았|받았|봤|달랐|멈췄|옮겼|태그를 (?:올렸|만들었)|(?:못|안)\s+\S+)(?:습니다|어요)[.!]?$/;
 // 문장 앞부분에서 끝낸 일: "커밋을 올렸고 CI는 대기 중입니다", "스펙을 갱신하고 PR을 연결했습니다".
-const DELIVERED_CLAUSE = /(?:올렸|고쳤|남겼|(?:수정|제출|병합|배포|반영|구현|추가|보완|갱신|게시|공유|작성|등록|적용|기록)(?:을|를)?\s*했)(?:고|으며|지만)|(?:(?:수정|반영|구현|추가|보완|갱신|작성)(?:하고|해)|남기고)\s.*했습니다[.!]?$/;
+const DELIVERED_CLAUSE = /(?:(?<!태그를 )올렸|합쳤|고쳤|남겼|(?:수정|제출|병합|배포|반영|구현|추가|보완|갱신|게시|공유|작성|등록|적용|기록)(?:을|를)?\s*했)(?:고|으며|지만)|(?:(?:수정|반영|구현|추가|보완|갱신|작성)(?:하고|해)|남기고)\s.*했습니다[.!]?$|합치고\s.*습니다[.!]?$/;
+// 확인 결과나 못 한 사유만 PR·티켓에 적어 둔 문장은 상태 기록이지 전달이 아니다.
+const STATUS_NOTE = /(?:확인 결과|다음 조치|사유)\S*\s.*(?:남겼|기록했)습니다[.!]?$|^PR #\d+에 (?:남겼|기록했)습니다[.!]?$/;
 const SUBMITTING = /(?:제출|공유)합니다[.!]?$|완료(?:입니다)?[.!]?$/;
 // 티켓 발행은 그 티켓 자체가 산출물이다. 테크 스펙(GitHub 이슈) 등록은 구현 전 단계라, 티켓 뒤에 다른 링크가 오면 세지 않는다.
-const TICKET_ISSUED = /linear\.app\/(?!.*https?:).*(?:등록|발행|생성)했습니다[.!]?$/;
+const TICKET_ISSUED = /linear\.app\/(?!.*https?:).*(?:등록|발행|생성|갱신)했습니다[.!]?$/;
 // 다른 사람이 했을 수도 있는 일이라 산출물과 같은 문장에 있을 때만 센다.
-const OUTCOME = /(?:(?:병합|배포|반영|수정|게시)됐습니다|통과했습니다|merged)[.!]?$/i;
+const OUTCOME = /(?:(?:병합|배포|반영|수정|게시)됐습니다|merged)[.!]?$/i;
 // 검수 판정: 통과·보완 요청·보류, 또는 막을 결함이 없다는 결론.
 const VERDICT = new RegExp('(?:' + [
- '(?:통과|보완 요청|수정 필요|보류)입니다',
+ '(?<!야 )(?:통과|보완 요청|수정 필요|보류)입니다',
  '— (?:통과|보완 요청|수정 필요|보류)',
  '통과로 (?:판단합니다|볼 수 없습니다)',
+ '(?:통과|충족)(?:으)?로 판정합니다',
+ '(?:판정|검수|수용)\\S*\\s(?:.*\\s)?미확인입니다',
+ '검수를 보류합니다',
  '(?:수정|보완|재검토)(?:이|가)? 필요합니다',
- '(?:판정|검수|수용)\\S*\\s(?:.*\\s)?(?:보류합니다|미확인입니다)',
- '(?:보류|판정|결론)[을를] 유지합니다',
+ '(?:검토|검수|리뷰) 결과\\S*\\s.*(?:통과|충족|보류|필요).*',
+ '(?:병합|검수)\\S* 보류를 유지합니다',
+ '(?:판정|결론)[을를] 유지합니다',
+ '수용 기준[을를]\\s(?:.*\\s)?충족(?:합니다|했습니다|하지 (?:않습니다|못했습니다|못합니다))',
  '결함[은이]\\s.*(?:없습니다|못했습니다|않았습니다)',
 ].join('|') + ')[.!]?$');
+// CI 통과는 상태다. 검수·리뷰·수용 기준을 통과했다는 마지막 절만 판정으로 본다.
+const REVIEW_PASSED = /(?:검수|검토|리뷰|기준)(?!.*(?:CI|검사)).*통과했습니다[.!]?$/;
 const RERUN = /재실행|다시 실행/;
 const PLAN = /(?:겠습니다|게요|예정입니다|(?:구현|수정|진행|시작|작성|검증|착수)합니다)[.!]?$/;
 const QUOTED = /^(?:&gt;|참고|앞서|이전에)/;
@@ -51,7 +60,9 @@ function readSentence(raw) {
  return {raw, plain, linked, referenceOnly: links.length > 0 && !linked, artifact: linked || ARTIFACT_NAME.test(named)};
 }
 
-const delivers = ({plain}) => (FINISHED.test(plain) && !NOT_DELIVERY.test(plain)) || DELIVERED_CLAUSE.test(plain) || SUBMITTING.test(plain);
+const delivers = ({plain}) => !STATUS_NOTE.test(plain) && ((FINISHED.test(plain) && !NOT_DELIVERY.test(plain)) || DELIVERED_CLAUSE.test(plain) || SUBMITTING.test(plain));
+
+const isVerdict = ({plain}) => VERDICT.test(plain) || REVIEW_PASSED.test(plain.split(/(?<=[고며만]),\s/).at(-1));
 
 export function isResult({text = '', files = []}) {
  if (files.length) return true;
@@ -63,7 +74,7 @@ export function isResult({text = '', files = []}) {
  if (body.some(s => TICKET_ISSUED.test(s.raw.trim()))) return true;
  // 전달 문장 바로 다음 문장에 산출물 링크만 따로 적기도 한다.
  if (body.some((s, i) => delivers(s) && body[i + 1]?.linked && !EXISTING.test(body[i + 1].plain) && !PLAN.test(body[i + 1].plain))) return true;
- if (body.some(s => s.artifact && !EXISTING.test(s.plain)) && body.some(s => VERDICT.test(s.plain))) return true;
+ if (body.some(s => s.artifact && !EXISTING.test(s.plain)) && body.some(isVerdict)) return true;
  if (status.length) return false;
  // 산출물 링크만 올린 글, 또는 앞으로 할 일 없이 끝낸 일만 알린 글도 결과다. 참고 링크만 붙인 완료 문장은 세지 않는다.
  if (body.length && body.every(s => s.linked && !s.plain)) return true;

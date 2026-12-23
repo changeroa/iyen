@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {isPastDue, isResult, latestEtas, reportOverdue} from './bot-overdue-eta.mjs';
 
 const T0 = 1797000000;
@@ -140,6 +141,22 @@ test('a reference link is not an artifact by its label or by a completed sentenc
   `테크 스펙 ${SPEC}를 등록했습니다.`,
   `${LINEAR}의 테크 스펙 ${SPEC}를 등록했습니다.`,
  ]) assert.deepEqual(alertsAfter(post(12, text)), {overdue: 1, noresult: true}, text);
+});
+
+test('a passed CI with a request keeps the alerts, a review conclusion with evidence stops them', () => {
+ for (const [text, expected] of [
+  [`PR #93의 ${CI}가 통과했습니다. 배포 부탁드립니다.`, {overdue: 1, noresult: true}],
+  [`${PR}을 검토했습니다. 회귀 테스트와 재생 기록을 대조했습니다. 수용 기준을 충족합니다.`, {overdue: 0, noresult: false}],
+ ]) assert.deepEqual(alertsAfter(post(12, text)), expected, text);
+});
+
+test('the classifier agrees with the hand labels on real posts, except the justified ones', t => {
+ const {posts, disagreements} = JSON.parse(readFileSync(new URL('./fixtures/bot-overdue-posts.json', import.meta.url), 'utf8'));
+ const judged = posts.map(p => ({...p, judged: isResult({text: p.text, files: Array(p.files).fill({})})}));
+ const count = (result, verdict) => judged.filter(p => p.result === result && p.judged === verdict).length;
+ const hit = count(true, true), falseAlarm = count(false, true), missed = count(true, false);
+ t.diagnostic(`posts ${posts.length}, precision ${hit}/${hit + falseAlarm}, recall ${hit}/${hit + missed}`);
+ assert.deepEqual(judged.filter(p => p.result !== p.judged).map(p => String(p.id)), Object.keys(disagreements));
 });
 
 test('a delivered artifact stops the alerts even when the post starts with progress', () => {
