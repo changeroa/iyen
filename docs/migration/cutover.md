@@ -44,7 +44,13 @@
 
 ## 준비 (라이브 동작에 영향 없음)
 
-1. pi 1.11.0을 설치하고 `pi --version`을 확인합니다. 자동 업데이트는 끕니다.
+1. upstream pi 1.11.0을 따로 설치합니다. 맥미니의 `pi` 명령은 OmO의 엔진이라 쓸 수 없고, 바꾸지도 않습니다. 버전이 1.11.0이 아니면 리드가 시작을 거절합니다.
+
+   ```sh
+   npm install --prefix ~/.dori/pi-1.11.0 --ignore-scripts @earendil-works/pi-coding-agent@1.11.0
+   ~/.dori/pi-1.11.0/node_modules/.bin/pi --version
+   ```
+
 2. 맥미니에서 `claude auth status --json`이 구독 로그인인지 봅니다.
 3. 의존성을 잠금 파일대로 설치합니다.
 
@@ -53,7 +59,7 @@
    (cd ~/.dori/runtime/pi-lead && bun install --frozen-lockfile)
    ```
 
-4. `~/.dori/config.json`에 `leadMemory`를 넣습니다. `leadTransport`는 아직 넣지 않습니다.
+4. `~/.dori/config.json`에 `leadPi`(1번에서 설치한 `pi`의 전체 경로)와 `leadMemory`를 넣습니다. `leadTransport`는 아직 넣지 않습니다.
    - 값은 **지금 도는 리드 세션이 실제로 쓰는 기억 저장소**입니다. OmO는 작업 폴더마다 기억을 따로 두므로 이름이 비슷한 저장소가 많습니다. 리드의 작업 폴더는 `/Users/iyen`이고, 12-24에 확인한 저장소는 `~/.omo/memory/agents/iyen-1f479b5d/repo`입니다.
    - 전환 직전에 다시 확인합니다. 리드 세션 파일(`~/.omo/agent/sessions/--Users-iyen--/`의 최신 파일)에 그 저장소 이름이 나오고, `git -C <저장소> log -1`이 방금 전이며, `notes/dori-lead.md`가 있어야 합니다. 하나라도 다르면 진행하지 않습니다.
 5. pi에서 MCP 서버(skillar, excalidraw, stylegallery)에 연결되는지 확인합니다. skillar는 로그인이 따로 필요합니다. 진짜 pi로는 아직 연결해 보지 않았습니다.
@@ -67,7 +73,8 @@ OmO와 pi를 동시에 리드로 켜지 않습니다. 순서를 지키면 그 �
 1. OmO 리드가 하던 말을 마칠 때까지 기다립니다. `~/.dori/bin/inbox list`로 처리 중인 항목을 적어 둡니다.
 2. OmO 리드가 켜 둔 감시와 알림 목록을 받아 적습니다. 저절로 넘어가지 않으므로 5번에서 다시 겁니다.
 3. dispatcher를 멈춥니다: `launchctl bootout gui/$(id -u)/com.iyen.dori.lead-dispatcher`
-4. OmO 리드를 끝내고, `config.json`에 `"leadTransport": "pi"`를 넣은 뒤 리드 창에서 시작합니다: `node ~/.dori/runtime/pi-lead/start.ts`
+4. OmO 리드를 `/quit`로 끝내고 프로세스가 사라진 것을 확인합니다. `config.json`에 `"leadTransport": "pi"`를 넣은 뒤 시작합니다: `node ~/.dori/runtime/pi-lead/start.ts`
+   - `/quit`로 끝내면 `hc` 터미널도 닫힙니다. 같은 이름 `lead`로 새로 열고, 주소로 리드를 부르던 레인에는 이름으로 부르라고 알립니다. 레인은 리드의 자식이 아니라 계속 돕니다.
    - `pi lead not started: 이유`가 나오면 되돌립니다. 구독 로그인이나 추가 사용량 설정이 원인이면 고치기 전에 다시 시도하지 않습니다.
 5. dispatcher를 다시 켭니다: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.iyen.dori.lead-dispatcher.plist`. pi 리드에게 2번 목록을 주고 알림과 배경 명령을 다시 걸게 합니다.
 6. `com.iyen.dori.bot-overdue`를 등록합니다([plist](../../runtime/launchd/com.iyen.dori.bot-overdue.plist)). OmO 세션에서 돌던 같은 감시가 끝났는지 먼저 봅니다. 둘 다 돌면 알림이 두 번 옵니다.
