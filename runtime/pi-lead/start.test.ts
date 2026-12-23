@@ -57,7 +57,7 @@ test("a subscribed lead starts without any billed credential and passes on pi's 
   const args = await h.read("pi.args");
   assert.match(args, /--provider claude-sdk --model claude-opus-5-6/);
   assert.match(args, /--no-approve/);
-  assert.deepEqual(JSON.parse(await h.read(".dori/pi-lead/agent/settings.json")), { retry: { enabled: false } });
+  assert.deepEqual(JSON.parse(await h.read(".dori/pi-lead/agent/settings.json")).retry, { enabled: false });
 });
 
 test("a conversation whose Claude transcript is gone is not resumed, the others are", async (t) => {
@@ -103,4 +103,12 @@ test("the lead does not start until the configuration turns it on", async (t) =>
   assert.equal(code, 1);
   assert.match(stderr, /not enabled/);
   await assert.rejects(h.read("pi.args"), { code: "ENOENT" });
+});
+
+test("the conversation is summarized at 200,000 tokens, not at the model's limit", async (t) => {
+  const h = await setup(t, SUBSCRIBED);
+  await h.run();
+  const read = async (name: string) => JSON.parse(await h.read(`.dori/pi-lead/agent/${name}.json`));
+  const [limits] = Object.values((Object.values((await read("models")).providers)[0] as { modelOverrides: Record<string, { contextWindow: number }> }).modelOverrides);
+  assert.equal(limits.contextWindow - (await read("settings")).compaction.reserveTokens, 200_000);
 });

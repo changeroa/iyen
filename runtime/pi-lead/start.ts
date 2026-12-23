@@ -16,6 +16,8 @@ const BILLED = /^(ANTHROPIC_|CLAUDE_CODE_USE_|AWS_BEARER_TOKEN_BEDROCK$)/;
 
 /** The provider's catalog does not list this model yet, so its limits are given here. */
 const LIMITS = { contextWindow: 1_000_000, maxTokens: 128_000 };
+/** Every reply reads the whole conversation again, so it is summarized long before the model's limit. */
+const COMPACT_AT = 200_000;
 const TEST_CALL = [
   ...["-p", "Reply with OK only.", "--model", MODEL, "--tools", "", "--setting-sources", "", "--strict-mcp-config"],
   ...["--no-session-persistence", "--output-format", "stream-json", "--verbose"],
@@ -111,7 +113,10 @@ async function start(): Promise<number> {
   leadSection();
   await forgetLostTranscripts();
   await mkdir(join(BASE, "agent"), { recursive: true, mode: 0o700 });
-  await atomic(join(BASE, "agent/settings.json"), { retry: { enabled: false } });
+  await atomic(join(BASE, "agent/settings.json"), {
+    retry: { enabled: false },
+    compaction: { reserveTokens: LIMITS.contextWindow - COMPACT_AT },
+  });
   await atomic(join(BASE, "agent/models.json"), { providers: { [PROVIDER]: { modelOverrides: { [MODEL]: LIMITS } } } });
   const pi = spawn("pi", leadArgs(), { cwd: root, env: { ...env, LEAD_NODE: process.execPath }, stdio: "inherit" });
   return new Promise((resolve, reject) => pi.once("error", reject).once("exit", (code) => resolve(code ?? 1)));
