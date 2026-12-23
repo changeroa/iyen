@@ -1,6 +1,7 @@
 import * as S from '../runtime/slack-common.mjs';
 import {idOf} from '../runtime/aspects/personal.mjs';
 import {recheckHeldHandoff, reportHandoffs, unresolvedHandoff} from '../runtime/bot-overdue-handoff.mjs';
+import {canCheckHandoff, parseTurnStates, turnStateCommand} from '../runtime/bridge-turn-state.mjs';
 const users=Object.fromEntries(["po","pm","plan","design","dev"].map(role=>[role,idOf(`bot-${role}`,"slack")]).filter(([,id])=>id));
 const p=Bun.spawn(["ssh","-o","BatchMode=yes","oracle-1","cat ~/roles/metrics/running-*.json 2>/dev/null | sed 's/}{/}\\n{/g'; echo"],{stdout:"pipe"});
 const rows=(await new Response(p.stdout).text()).split("\n").filter(Boolean).map(l=>JSON.parse(l));
@@ -18,8 +19,7 @@ const q=Bun.spawn(["ssh","-o","BatchMode=yes","oracle-1","tail -n 200 ~/roles/me
 // 브리지 스레드 턴 상한(capped) 알림: bridge.mjs가 metrics/alerts.jsonl에 남긴다(2026-12-13 policy-runtime). 이연이가 원인을 고치고 봇을 다시 부른다.
 const aq=Bun.spawn(["ssh","-o","BatchMode=yes","oracle-1","tail -n 100 ~/roles/metrics/alerts.jsonl 2>/dev/null"],{stdout:"pipe"});for(const l of (await new Response(aq.stdout).text()).split("\n").filter(Boolean)){let a;try{a=JSON.parse(l)}catch{continue}if(a.to==="iyen"&&a.kind==="capped"&&Date.now()-a.ts<6*3600e3)say("C"+a.role+a.key,`CAPPED ${a.role} ${a.key} 스레드 턴 상한에 걸려 그 봇이 더 답하지 않음`);}
 // 착수(예상 N분) 뒤 그 스레드에 같은 봇의 다음 글이 없으면 NORESULT (회장님 2026-12-08: "예상 시간 지나면 ㅇㅇ" 이연이가 확인)
-const runningKeys=new Set(rows.map(r=>`${r.channel}/${r.thread}`));
-const keys=new Set(runningKeys);
+const keys=new Set(rows.map(r=>`${r.channel}/${r.thread}`));
 const turnsByKey=new Map();
 const tq=Bun.spawn(["ssh","-o","BatchMode=yes","oracle-1","tail -n 400 ~/roles/metrics/turns.jsonl 2>/dev/null"],{stdout:"pipe"});
 for(const l of (await new Response(tq.stdout).text()).split("\n").filter(Boolean)){
@@ -45,7 +45,7 @@ const owners=new Set([...Object.values(users),...(cfg.trustedBotUserIds??[]),IYE
 for(const key of keys){const d=await readReplies(key);const last={};
  if(heldKeys.has(key))heldReplies.set(key,d);
  if(!d.has_more&&!d.response_metadata?.next_cursor){
-  const hit=unresolvedHandoff({key,messages:d.messages??[],turns:turnsByKey.get(key)??[],runningKeys,nowMs:now*1000,users,owners});
+  const hit=unresolvedHandoff({key,messages:d.messages??[],turns:turnsByKey.get(key)??[],nowMs:now*1000,users,owners});
   if(hit&&!seen[`H${key}/${hit.ts}`])candidates.set(key,hit);
  }
  for(const m of d.messages||[]){if(!roleOf[m.user])continue;const x=(m.text||"").match(/착수[\s\S]*예상\s*(\d+)\s*분/);if(x)last[m.user]={ts:+m.ts,min:+x[1],done:false};else if(last[m.user])last[m.user].done=true;}
@@ -56,9 +56,14 @@ for(const key of keys){const d=await readReplies(key);const last={};
   if(!after.length){if(now-ts>600)say(`MU${key}${m.ts}`,`MENTION_UNACKED ${roleOf[m.user]||'owner'} ${key} ${m.ts} 이연이 멘션 ${Math.floor((now-ts)/60)}분째 답 없음`);continue;}
   if(now-ts>1800&&!after.some(x=>done(x,m)))say(`MR${key}${m.ts}`,`MENTION_NORESULT ${roleOf[m.user]||'owner'} ${key} ${m.ts} 접수 답만 있고 결과·링크 없음`);}}
 // The optional Linear lookup must not interrupt existing alerts or their dedupe state.
-if(await p.exited===0&&await tq.exited===0){
+if(await tq.exited===0&&(candidates.size||heldKeys.size)){
+ const sq=Bun.spawn(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=5','oracle-1',turnStateCommand],{stdout:'pipe'});
+ const raw=await new Response(sq.stdout).text();
+ const states=await sq.exited===0?parseTurnStates(raw,Date.now()):new Map();
+ for(const [key,hit] of candidates)if(!canCheckHandoff(states,key,hit.role))candidates.delete(key);
  const recheck=async(key,pending)=>{
-  try{return await recheckHeldHandoff({key,pending,runningKeys,turns:turnsByKey.get(key)??[],
+  if(!canCheckHandoff(states,key,pending.role))return 'retry';
+  try{return await recheckHeldHandoff({key,pending,turns:turnsByKey.get(key)??[],
    readReplies:key=>heldReplies.get(key)??readReplies(key),nowMs:now*1000,users,owners});}
   catch(e){console.error('bot-overdue held thread lookup failed:',e.message);return 'retry';}
  };

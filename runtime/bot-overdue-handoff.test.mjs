@@ -9,13 +9,13 @@ const nowMs = 1797000120000;
 const text = '첫 검수는 통과입니다. 다음 검수는 두 번째 화면입니다.';
 const message = {user:'UPLAN', ts, text};
 const turn = {key, role:'plan', startedAt:1797000001000, endedAt:1797000005300, outcome:'replied'};
-const hit = options => unresolvedHandoff({key, nowMs, messages:[message], turns:[turn], runningKeys:new Set(),
+const hit = options => unresolvedHandoff({key, nowMs, messages:[message], turns:[turn], 
  users:{plan:'UPLAN'}, owners:new Set(['UDESIGN','ULEAD']), ...options});
 
 test('only a completed response with explicit next work and no handoff is a candidate', () => {
  assert.deepEqual(hit(), {role:'plan', ts, endedAt:turn.endedAt});
  for (const options of [
-  {runningKeys:new Set([key])}, {nowMs:turn.endedAt-1}, {turns:[]},
+  {nowMs:turn.endedAt-1}, {turns:[]},
   {turns:[{...turn, startedAt:turn.endedAt}]}, {turns:[{...turn, outcome:'silent'}]},
   {turns:[turn,{...turn, role:'dev', outcome:'failed', endedAt:turn.endedAt+1}]},
   {messages:[{...message, user:'UOTHER'}]},
@@ -50,17 +50,17 @@ test('a saved hold is rechecked after the turn ages out and consumed on a defini
   description:`https://example.slack.com/archives/C0TEST/p1797000000000001\nstall-hold-until: ${new Date(expires).toISOString()}`};
  const alerts = [];
  let reads = 0;
- const sweep = ({at=expires, held={}, candidates=new Map(), messages=[message], runningKeys=new Set(),
+ const sweep = ({at=expires, held={}, candidates=new Map(), messages=[message], canCheck=true,
   turns=[], partial=false, issues=[issue]}={}) => reportHandoffs({candidates, held, nowMs:at,
   say:(dedupeKey) => alerts.push(dedupeKey), loadIssues:async () => issues,
-  recheck:(key,pending) => recheckHeldHandoff({key,pending,runningKeys,turns,nowMs:at,
+  recheck:(key,pending) => !canCheck ? 'retry' : recheckHeldHandoff({key,pending,turns,nowMs:at,
    users:{plan:'UPLAN'},owners:new Set(['UDESIGN']),readReplies:async () => {
     reads++;return {messages,has_more:partial};
    }})});
  const saved = await sweep({at:nowMs,candidates:new Map([[key,hit()]])});
  assert.deepEqual(await sweep({at:expires-1,held:saved}),saved);
  assert.equal(reads,0);
- assert.deepEqual(await sweep({held:saved,runningKeys:new Set([key])}),saved);
+ assert.deepEqual(await sweep({held:saved,canCheck:false}),saved);
  assert.deepEqual(await sweep({held:saved,partial:true}),saved);
  assert.deepEqual(await sweep({held:saved,messages:[message,{ts:'1797000010.000001',text:'<@UDESIGN>'}]}),{});
  assert.deepEqual(await sweep({held:saved,messages:[{...message,text:`${text} <@UDESIGN>`}]}),{});
@@ -71,6 +71,32 @@ test('a saved hold is rechecked after the turn ages out and consumed on a defini
  const consumed = await sweep({held:saved});
  assert.deepEqual(consumed,{});
  await sweep({at:expires+120000,held:consumed});
+ assert.deepEqual(alerts,[`H${key}/${ts}`]);
+});
+
+test('Ready requires a matching transition by the completed planning turn', async () => {
+ const readyIssue = 'IYEN-123';
+ const notice = {...message, text:`검수 완료.\n${readyIssue} Ready <https://linear.app/iyen-team/issue/${readyIssue}/fixture>`};
+ const silent = {...turn, outcome:'silent'};
+ const candidate = (messages=[notice], turns=[silent]) => hit({messages, turns});
+ assert.equal(candidate().readyIssue, readyIssue);
+ assert.equal(candidate([notice], [{...silent, outcome:'failed'}]), null);
+ assert.equal(candidate([{...notice, user:'UOTHER'}]), null);
+ assert.equal(candidate([{...notice, text:`${notice.text}\n<@UDESIGN> please take over`}]), null);
+ assert.equal(candidate([{...notice, text:`${notice.text}\n\uBCF4\uB958\uD569\uB2C8\uB2E4.`}]), null);
+ assert.equal(candidate([notice, {...message, ts:'1797000010.000001'}]), null);
+ const alerts = [];
+ const issue = {identifier:readyIssue, state:{name:'Ready'},
+  description:'https://example.slack.com/archives/C0TEST/p1797000000000001'};
+ const report = (hit, issue) => reportHandoffs({candidates:new Map([[key, hit]]), held:{}, nowMs,
+  say:(k) => alerts.push(k), loadIssues:async () => [issue]});
+ await report(hit(), issue);
+ await report(candidate(), {...issue, identifier:'IYEN-456'});
+ await report(candidate(), {...issue, state:{name:'In Progress'}});
+ await report(candidate(), {...issue, state:{name:'Done'}});
+ await report(candidate(), {...issue, description:issue.description+`\nstall-hold-until: ${new Date(nowMs+1).toISOString()}`});
+ assert.deepEqual(alerts, []);
+ await report(candidate(), issue);
  assert.deepEqual(alerts,[`H${key}/${ts}`]);
 });
 
