@@ -22,9 +22,12 @@ Slack·Telegram·Discord·보드·감시  →  통합 수신함  →  dispatcher
 | 깨우기 | 날짜·N분 뒤 알람을 디스크에 두고 수신함으로 울린다 | `runtime/pi-lead/wake-store.ts`, `wake.ts` | 구현·테스트. 파일 감시는 배경 명령 안에서 기다리는 방식으로 대신함 |
 | 배경 명령 | 리드와 따로 돌고, 끝나면 종료 코드와 마지막 출력을 알린다 | `runtime/pi-lead/jobs.ts` | 구현·테스트. 리드가 죽어도 돌고, 실행기가 사라지면 그 사실을 알림 |
 | 구독 연결 | Claude 구독으로만 부르고, 실패하면 멈추고 이유를 남긴다 | Agent SDK provider, `subscription.ts`, `start.ts` | 구현·테스트. 추가 사용량이 꺼져 있는지 시작 전에 확인하는 일과 모델 한도 설정은 할 일 |
-| 기억 | 시작할 때 읽기, 저장, 떠올리기. 정리는 예약 작업으로 | 지금의 기억 저장소 | 할 일 |
+| 기억 | 시작할 때 읽기, 저장, 떠올리기. 정리는 예약 작업으로 | `runtime/pi-lead/memory.ts`, 지금의 기억 저장소 | 읽기·저장·떠올리기는 구현·테스트. 예약 정리는 할 일 |
 | 명령 검사 | 도구 실행 전에 검사한다 | `runtime/pi-lead/guardrail.ts` | 구현·테스트. `bash`와 `background`를 검사 |
 | 하위 작업 | 보이는 창에서 도는 레인으로 띄운다 | `dori launch` | 할 일 |
+| 외부 도구와 스킬 | OmO 리드의 MCP 서버와 스킬 폴더를 그대로 읽는다 | `runtime/pi-lead/tools.ts` | 구현·테스트. 실제 서버 연결은 확인 전 |
+| 웹 | 검색하고 페이지를 읽는다. 같은 구독의 Claude Code 웹 도구를 쓴다 | `runtime/pi-lead/web.ts` | 구현·테스트 |
+| Herdr 상태 | 일하는 중·쉼·막힘을 보여 준다 | Herdr의 공식 pi 연결 | 설치돼 있으면 불러옴. 설치는 전환 때 |
 | 규칙 | 시작할 때 개인 구역까지 채운 규칙 전문을 읽는다 | `runtime/pi-lead/prompt.ts` | 구현. 진짜 pi에서 모델까지 전달되는지는 확인 전 |
 
 전달·깨우기·레인의 조건은 [명세](../formal/README.md)로 확인했습니다.
@@ -64,7 +67,7 @@ Slack·Telegram·Discord·보드·감시  →  통합 수신함  →  dispatcher
 | oracle-1 읽기 | `oracle-read`가 있는데 `stall-sweep`은 따로 접속 | `oracle-read` |
 | 티켓의 스레드·보류 기한 찾기 | `ticket-thread`와 `stall-sweep`에 같은 코드 | `ticket-thread` |
 | Slack 호출 | `slack-common`, `slack-file`, `lead-helpers`, 예약 작업의 최근 글 읽기 | `slack-common` |
-| 한국 시간 표기 | 파일 4개가 각자 형식을 만듦 | `kst` 하나 |
+| 한국 시간 표기 | 파일 4개에 한 줄씩 | 합치지 않음. 형식이 서로 달라 함께 쓸 코드가 없음 |
 | 다시 연결 | 메신저 서비스마다 다른 간격 | 간격은 두고 계산만 하나로 |
 | 개인 값 가리기 | `aspects/personal` | 그대로 |
 | 레인 기록 잠금 | `checkpoint-lock`으로 합침 | 완료(#110, #111) |

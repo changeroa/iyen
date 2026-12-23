@@ -1,15 +1,17 @@
 // Starts the pi lead in this terminal:  node runtime/pi-lead/start.ts
 import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inboxDir, root, settings } from "../inbox.mjs";
 import { atomic } from "../slack-common.mjs";
 import { leadSection } from "./prompt.ts";
-import type { Halt } from "./subscription.ts";
+import { MODEL, PROVIDER, type Halt } from "./subscription.ts";
 
-const PROVIDER = "claude-sdk";
-const MODEL = "claude-opus-5-6";
+/** Written by `herdr integration install pi`. It shows the lead's state in Herdr. */
+const HERDR = join(homedir(), ".pi/agent/extensions/herdr-agent-state.ts");
 const BILLED = /^(ANTHROPIC_|CLAUDE_CODE_USE_|AWS_BEARER_TOKEN_BEDROCK$)/;
 
 type AuthStatus = { loggedIn?: boolean; authMethod?: string; subscriptionType?: string | null };
@@ -30,7 +32,8 @@ export function leadArgs(base: string): string[] {
   return [
     ...["--agent-dir", join(base, "agent"), "--session-dir", join(base, "sessions"), "--continue"],
     ...["--no-extensions", "-e", join(base, "node_modules/pi-claude-subscription/src/index.ts")],
-    ...["./extension.ts", "./guardrail.ts", "./prompt.ts", "./wake.ts", "./memory.ts", "./tools.ts"].flatMap(extension),
+    ...["./extension.ts", "./guardrail.ts", "./prompt.ts", "./wake.ts", "./memory.ts", "./tools.ts", "./web.ts"].flatMap(extension),
+    ...(existsSync(HERDR) ? ["-e", HERDR] : []),
     ...["--provider", PROVIDER, "--model", MODEL],
   ];
 }

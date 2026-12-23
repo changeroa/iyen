@@ -2,6 +2,9 @@ import { rm } from "node:fs/promises";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { atomic } from "../slack-common.mjs";
 
+export const PROVIDER = "claude-sdk";
+export const MODEL = "claude-opus-5-6";
+
 export type Halt = { at: string; provider: string; model: string; reason: string };
 
 /**
