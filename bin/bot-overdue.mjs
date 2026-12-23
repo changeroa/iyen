@@ -1,6 +1,6 @@
 import * as S from '../runtime/slack-common.mjs';
 import {idOf} from '../runtime/aspects/personal.mjs';
-import {isPastDue, latestEtas} from '../runtime/bot-overdue-eta.mjs';
+import {isPastDue, latestEtas, reportOverdue, reportsPast} from '../runtime/bot-overdue-eta.mjs';
 import {recheckHeldHandoff, reportHandoffs, unresolvedHandoff} from '../runtime/bot-overdue-handoff.mjs';
 import {canCheckHandoff, parseTurnStates, turnStateCommand} from '../runtime/bridge-turn-state.mjs';
 import {readOracle} from '../runtime/oracle-read.mjs';
@@ -11,17 +11,17 @@ const seenF='/Users/iyen/.dori/state/bot-overdue-seen.json';let seen={};try{seen
 const cfg=await S.config();const tok=await S.secret(cfg,cfg.userSecret);
 // BOT_OVERDUE_NOW(초)·BOT_OVERDUE_DRYRUN=1: 과거 시점으로 다시 돌려 판정을 확인할 때만 쓴다(seen 파일을 쓰지 않음).
 const now=+(process.env.BOT_OVERDUE_NOW||Date.now()/1000);const dry=process.env.BOT_OVERDUE_DRYRUN==='1';
-// 이미 답한 뒤 이어진 대기열(running 표시는 첫 요청 기준)은 OVERDUE로 세지 않는다. 중복 억제는 약속 글마다 따로 해서, 지연 알림의 새 기한이 지나면 다시 알린다.
+// 이미 답한 뒤 이어진 대기열(running 표시는 첫 요청 기준)은 OVERDUE로 세지 않는다.
 for(const r of rows){const d=await S.api(tok,"conversations.replies",{channel:r.channel,ts:r.thread,oldest:String(r.startedAt/1000-5),limit:50});
  const eta=latestEtas(d.messages,r.startedAt/1000-5)[users[r.role]];
  const ran=Math.floor(now-r.startedAt/1000);
- if(eta&&isPastDue(eta,now))say(`O${r.role}${eta.ts}`,`OVERDUE ${r.role} ${r.channel}/${r.thread} 예상 ${eta.min}분, 실제 ${Math.floor(ran/60)}분째`);
- else if(!eta&&ran>600)say(`N${r.role}${r.startedAt}`,`NOETA ${r.role} ${r.channel}/${r.thread} ${Math.floor(ran/60)}분째 착수 알림 없음`);}
+ if(eta)reportOverdue({role:r.role,run:r,eta,now,seen,say});
+ else if(ran>600)say(`N${r.role}${r.startedAt}`,`NOETA ${r.role} ${r.channel}/${r.thread} ${Math.floor(ran/60)}분째 착수 알림 없음`);}
 
 const q=await readOracle("tail -n 200 ~/roles/metrics/turns.jsonl 2>/dev/null");for(const l of q.stdout.split("\n").filter(Boolean)){let t;try{t=JSON.parse(l)}catch{continue}if(t.outcome==="failed"&&Date.now()-t.endedAt<3600e3)say("F"+t.role+t.receivedAt,`FAILED ${t.role} ${t.key} ${(t.error||"").slice(0,120)}`);}
 // 브리지 스레드 턴 상한(capped) 알림: bridge.mjs가 metrics/alerts.jsonl에 남긴다(2026-12-13 policy-runtime). 이연이가 원인을 고치고 봇을 다시 부른다.
 const aq=await readOracle("tail -n 100 ~/roles/metrics/alerts.jsonl 2>/dev/null");for(const l of aq.stdout.split("\n").filter(Boolean)){let a;try{a=JSON.parse(l)}catch{continue}if(a.to==="iyen"&&a.kind==="capped"&&Date.now()-a.ts<6*3600e3)say("C"+a.role+a.key,`CAPPED ${a.role} ${a.key} 스레드 턴 상한에 걸려 그 봇이 더 답하지 않음`);}
-// 착수(예상 N분) 뒤 그 스레드에 같은 봇의 다음 글이 없으면 NORESULT (회장님 2026-12-08: "예상 시간 지나면 ㅇㅇ" 이연이가 확인)
+// 착수(예상 N분) 뒤 그 스레드에 같은 봇의 결과 글이 없으면 NORESULT (회장님 2026-12-08: "예상 시간 지나면 ㅇㅇ" 이연이가 확인)
 const keys=new Set(rows.map(r=>`${r.channel}/${r.thread}`));
 const turnsByKey=new Map();
 const tq=await readOracle("tail -n 400 ~/roles/metrics/turns.jsonl 2>/dev/null");
@@ -32,13 +32,12 @@ for(const l of tq.stdout.split("\n").filter(Boolean)){
  const turns=turnsByKey.get(t.key)??[];turns.push(t);turnsByKey.set(t.key,turns);
 }
 const roleOf=Object.fromEntries(Object.entries(users).map(([k,v])=>[v,k]));
-const IYEN=idOf('iyeon','slack'),OWNER=idOf('owner','slack'),PAST=/[었았였됐했]어요|[었았였됐했]습니다|완료|merged/i;
+const IYEN=idOf('iyeon','slack'),OWNER=idOf('owner','slack');
 // 결과를 알린 답(IYEN-64): 링크·파일이 있거나, 사과 머리말을 뺀 본문에 과거형 보고가 있으면 결과. 약속(할게요)·진행 중만이면 길이와 상관없이 접수.
 // 링크는 요청과 같은 키(IYEN-번호·PR 번호·커밋 SHA)가 답에 있을 때만, 과거형은 접수·사과 표현을 뺀 뒤에만 결과로 본다(PO 2026-12-21).
 const refKeys=t=>new Set((t.match(/IYEN-\d+|#\d+|pull\/\d+|\b[0-9a-f]{7,40}\b/gi)||[]).map(s=>s.toLowerCase().replace('pull/','#')));
 const related=(m,x)=>{const k=refKeys(m.text||'');if(!k.size)return true;for(const u of (x.text||'').match(/https?:\/\/[^\s>|]+/g)||[])for(const s of refKeys(u))if(k.has(s))return true;return false;}; // 키는 링크 주소 안에 있어야 한다(본문에만 있으면 무관 링크로 본다)
-const strip=t=>t.replace(/[^.\n]*(접수|늦게|받았|봤어|알겠|죄송|미안)[^.\n]*/g,'');
-const done=(x,m)=>(x.files||[]).length>0||(/https?:\/\//.test(x.text||'')&&related(m,x))||PAST.test(strip(x.text||''));
+const done=(x,m)=>(x.files||[]).length>0||(/https?:\/\//.test(x.text||'')&&related(m,x))||reportsPast(x.text||'');
 const candidates=new Map();
 const held=seen.heldHandoffs??{};
 const heldKeys=new Set(Object.values(held).map(x=>x.key));

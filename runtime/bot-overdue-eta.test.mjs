@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {isPastDue, latestEtas} from './bot-overdue-eta.mjs';
+import {isPastDue, isResult, latestEtas, reportOverdue} from './bot-overdue-eta.mjs';
 
 const T0 = 1797000000;
 const post = (minute, text, user = 'UDEV') => ({user, ts: `${T0 + minute * 60}.000000`, text});
@@ -10,8 +10,8 @@ const start = post(0, '착수: 알림 수정 / 예상 10분');
 const delay = post(8, '지연: 예상 10분보다 CI가 오래 걸립니다 / 예상 20분');
 
 test('a real start notice sets the deadline', () => {
- assert.deepEqual(eta(start), {ts: T0, min: 10, done: false});
- assert.deepEqual(eta(post(0, '<@UPLAN> 착수합니다. 예상 10분')), {ts: T0, min: 10, done: false});
+ assert.deepEqual(eta(start), {ts: T0, min: 10, delayed: false, done: false});
+ assert.deepEqual(eta(post(0, '<@UPLAN> 착수합니다. 예상 10분')), {ts: T0, min: 10, delayed: false, done: false});
  assert.equal(pastDue([start], 10), false);
  assert.equal(pastDue([start], 11), true);
  assert.equal(isPastDue(eta(start), T0 + 11 * 60, 120), false);
@@ -35,11 +35,67 @@ test('a result post stops the alert, before or after a delay', () => {
 });
 
 test('a delay-only post renews the deadline from its own time and is not a result', () => {
- assert.deepEqual(eta(start, delay), {ts: T0 + 8 * 60, min: 20, done: false});
+ assert.deepEqual(eta(start, delay), {ts: T0 + 8 * 60, min: 20, delayed: true, done: false});
  assert.equal(pastDue([start, delay], 28), false);
  assert.equal(pastDue([start, delay], 29), true);
 });
 
 test('messages before the current turn are ignored', () => {
  assert.deepEqual(latestEtas([start], T0 + 60), {});
+});
+
+const run = {channel: 'C1', thread: '1.1', startedAt: T0 * 1000 - 3000};
+const TURN_KEY = `Odev${run.startedAt}`; // 이전 버전이 남긴 기록
+function sweep(seen, messages, minute) {
+ const alerts = [];
+ const say = (key, line) => { if (!seen[key]) { seen[key] = 1; alerts.push(line); } };
+ reportOverdue({role: 'dev', run, eta: eta(...messages), now: T0 + minute * 60, seen, say});
+ return alerts;
+}
+
+test('a deadline already alerted by the previous version is not alerted again', () => {
+ assert.deepEqual(sweep({[TURN_KEY]: 1}, [start], 11), []);
+ assert.deepEqual(sweep({}, [start], 11), ['OVERDUE dev C1/1.1 예상 10분, 실제 11분째']);
+});
+
+test('a renewed deadline alerts exactly once, even after the previous version alerted the first', () => {
+ for (const seen of [{}, {[TURN_KEY]: 1}]) {
+  assert.deepEqual(sweep(seen, [start, delay], 28), []);
+  assert.equal(sweep(seen, [start, delay], 29).length, 1);
+  assert.deepEqual(sweep(seen, [start, delay], 31), []);
+ }
+});
+
+const LINEAR = '<https://linear.app/iyen-team/issue/IYEN-1/x>';
+const PR = '<https://github.com/changeroa/iyen/pull/107>';
+
+test('a progress-only post does not stop the alerts', () => {
+ for (const text of [
+  'CI 재실행 중입니다',
+  'CI를 재실행했습니다. 결과를 기다리는 중입니다.',
+  `${PR} CI는 8개 중 7개가 통과했고, 나머지는 실행 대기 중입니다. 실패한 unit은 재실행해 통과했습니다.`,
+  `테스트 실행 중입니다. <https://github.com/changeroa/iyen/actions/runs/1>`,
+  '확인했습니다. 이어서 수정하겠습니다.',
+  '아직 끝나지 않았습니다.',
+  'CI가 돌고 있습니다.',
+  `테크 스펙 <https://github.com/changeroa/iyen/issues/92>을 연결했습니다. 먼저 API를 구현합니다.\nIYEN-1 In Progress ${LINEAR}`,
+ ]) {
+  assert.equal(isPastDue(eta(start, delay, post(12, text)), T0 + 31 * 60, 120), true, text);
+  assert.equal(sweep({}, [start, delay, post(12, text)], 31).length, 1, text);
+ }
+});
+
+test('a result post stops the alerts', () => {
+ for (const message of [
+  post(12, '수정했습니다.'),
+  post(12, PR),
+  post(12, `PR을 제출합니다.\nIYEN-1 In Progress ${LINEAR} · ${PR}`),
+  post(12, `PR #107 재검수 **통과**입니다. 회귀 테스트를 확인했습니다. 근거: ${PR}`),
+  post(12, '수정 커밋을 올렸습니다. macOS CI는 아직 진행 중입니다.'),
+  {...post(12, '시안'), files: [{id: 'F1'}]},
+ ]) {
+  assert.equal(isResult(message), true, message.text);
+  assert.equal(isPastDue(eta(start, delay, message), T0 + 31 * 60, 120), false, message.text);
+  assert.deepEqual(sweep({}, [start, delay, message], 31), [], message.text);
+ }
 });
