@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { enqueue, readEvent } from "../inbox.mjs";
 import { command } from "../inbox-command.mjs";
-import { createDispatcher } from "../lead-dispatcher.mjs";
+import { createDispatcher, OWED_RETRY_MS } from "../lead-dispatcher.mjs";
 import { claimLease } from "./lease.ts";
 import { serveLead, socketPath } from "./link.ts";
 import { LeadMailbox } from "./mailbox.ts";
@@ -302,4 +302,37 @@ test("while Claude calls fail items are held, the owner hears why once, and work
   await command("finish", "slack-1", h.dir);
   await h.at(21);
   assert.equal(h.count("2"), 1);
+});
+
+test("an owed report survives a lead restart and returns as one reminder each time it is due", async (t) => {
+  const h = await setup(t);
+  const owe = async () => {
+    await command("accept", "slack-1", h.dir);
+    await command("owe", "slack-1", h.dir, "draft.json");
+  };
+  await h.lead.start();
+  h.add("1");
+  await h.at(0);
+  await owe();
+  const wait = (Date.now() - T0 + OWED_RETRY_MS) / MIN;
+  await h.at(1);
+  assert.equal(h.status("1"), "pending");
+  await h.lead.crash();
+  await h.lead.start();
+  await h.at(2);
+  assert.equal(h.reminders("1"), 0);
+  await h.at(wait + 1);
+  await h.at(wait + 2);
+  assert.deepEqual([h.status("1"), h.count("1"), h.reminders("1")], ["submitted", 1, 1]);
+  assert.match(h.log.at(-1) ?? "", /draft\.json/);
+  await owe();
+  await h.at(wait + 3);
+  const later = wait + 4 + (2 * OWED_RETRY_MS) / MIN;
+  await h.at(later);
+  await h.at(later + 1);
+  assert.deepEqual([h.status("1"), h.reminders("1")], ["submitted", 2]);
+  await command("accept", "slack-1", h.dir);
+  await command("finish", "slack-1", h.dir);
+  await h.at(wait + 200);
+  assert.equal(h.status("1"), "handled");
 });

@@ -6,7 +6,7 @@ import {join} from 'node:path';
 
 export const SHADOW_COPY='shadow-copy';
 const READS=new Set(['list','read','identity','users','reactions','download','state']);
-const ON_COPY=new Set(['lease','accept','finish','ack']);
+const ON_COPY=new Set(['lease','accept','finish','ack','owe']);
 export function assertLeadMay(command,inbox){
  if(process.env.DORI_LEAD_MODE!=='shadow'||READS.has(command))return;
  if(inbox&&ON_COPY.has(command)&&existsSync(join(inbox,SHADOW_COPY)))return;

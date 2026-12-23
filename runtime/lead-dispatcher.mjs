@@ -1,12 +1,12 @@
 import {readFile,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {unlinkSync} from 'node:fs';
+import {rmSync,unlinkSync} from 'node:fs';
 import {atomic,json,locked,api,secret} from './slack-common.mjs';
 import {active,inboxDir,itemPath,list,readEvent,readJson,receipt,root,save,settings} from './inbox.mjs';
 import {instructions} from './inbox-prompts.mjs';
 import {ingestWatch} from './inbox-watch.mjs';
-import {notify,PROCESSING_ALERT_MS,recover,track} from './slack-stuck.mjs';
+import {MAX_REDISPATCH,notify,PROCESSING_ALERT_MS,recover,track} from './slack-stuck.mjs';
 import * as pane from './lead-pane.mjs';
 import {readLease} from './pi-lead/lease.ts';
 import {leadLink} from './pi-lead/link.ts';
@@ -42,6 +42,14 @@ function reconcile(dir,e,epoch){
  const get=kind=>readJson(receipt(dir,e.eventId,kind));
  const finish=get('finish'),accept=get('accept');
  if(finish)return settle(dir,e,{status:'handled',handledAt:finish.at});
+ const owe=get('owe');
+ if(owe){
+  // Saved before the receipts go, so a crash in between repeats this instead of losing the debt.
+  const next=settle(dir,e,{status:'pending',owed:{missing:owe.missing,at:owe.at,count:(e.owed?.count??0)+1},
+   redispatchCount:0,nudgeCount:0,nudgedAt:undefined,alertedAt:undefined,steered:false,epoch:undefined});
+  for(const kind of ['accept','owe'])rmSync(receipt(dir,e.eventId,kind),{force:true});
+  return next;
+ }
  if(accept&&e.status!=='processing')return settle(dir,e,{status:'processing',acceptedAt:accept.at,...(epoch?{epoch}:{})});
  if(e.status==='blocked'&&get('resend')){
   unlinkSync(receipt(dir,e.eventId,'resend'));
@@ -51,6 +59,10 @@ function reconcile(dir,e,epoch){
  return e.members?settle(dir,e):e;
 }
 
+// An owed item leaves the queue free and comes back later, each time after a longer wait.
+export const OWED_RETRY_MS=30*60000;
+const OWED_RETRY_MAX_MS=4*60*60000;
+const due=(e,now,first=OWED_RETRY_MS)=>!e.owed||now-Date.parse(e.owed.at)>=Math.min(Math.max(first,OWED_RETRY_MAX_MS),first*2**(e.owed.count-1));
 const HALT_ALERT_MS=3*60000,HALT_RETRY_MAX_MS=15*60000;
 async function push(dir,link,text){
  const holder=await readLease(dir);
@@ -66,7 +78,9 @@ function sentFor(e){
  return '\n이 항목으로 이미 보낸 글이에요. 같은 내용을 다시 보내지 말고, 남은 일이 없으면 finish만 해 주세요.\n'+
   sent.map(r=>'- '+(r.status==='delivered'?'보냄':'보냈는지 확실하지 않음, 대화를 먼저 읽고 판단')+' ('+r.at+'): '+(r.text??'').replaceAll('\n',' ')).join('\n');
 }
-const reminder=(e,path)=>'[QUEUE] '+e.eventId+' 아직 끝나지 않은 항목이에요. '+(e.restarted?'리드가 다시 시작됐어요. ':'')+path+' 의 지시를 이어서 처리해 주세요.'+sentFor(e);
+const owedNote=e=>'\n아직 빚진 보고예요('+e.owed.count+'번째). 그때 없던 것: '+e.owed.missing+'. 지금은 있는지 다시 확인해 주세요. 있으면 보고한 뒤 finish하고, 여전히 없으면 같은 안내를 또 보내지 말고 inbox owe만 다시 실행해 주세요.';
+const past=e=>(e.owed?owedNote(e):'')+(e.restarted||e.owed?sentFor(e):'');
+const reminder=(e,path)=>'[QUEUE] '+e.eventId+' 아직 끝나지 않은 항목이에요. '+(e.restarted?'리드가 다시 시작됐어요. ':'')+path+' 의 지시를 이어서 처리해 주세요.'+(e.owed?owedNote(e):'')+sentFor(e);
 
 export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date.now,
  link=cfg.leadTransport==='pi'?leadLink(dir):null,
@@ -94,9 +108,10 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  }
  // A pi lead answers from its session log. Until the log holds the item it stays 'dispatching' and is asked again.
  async function hand(e,others,now,held=[]){
-  const holder=await readLease(dir),path=itemPath(dir,e.eventId),prompt=path+'.prompt.txt',text=instructions(e,path)+(e.restarted?sentFor(e):'');
+  const holder=await readLease(dir),path=itemPath(dir,e.eventId),prompt=path+'.prompt.txt',text=instructions(e,path)+past(e);
   await writeFile(prompt,text,{mode:0o600});
-  const attempt=e.redispatchCount??0;
+  // The session holds the item once; every later delivery is a reminder with a number of its own.
+  const attempt=(e.redispatchCount??0)+(e.owed?.count??0)*(MAX_REDISPATCH+1);
   const sending={...e,status:'dispatching',steered:e.steered||others.length>0,epoch:holder?.epoch,alertedAt:undefined,blockedAlertedAt:undefined};
   save(dir,sending);
   const answer=holder?await link.deliver({eventId:e.eventId,epoch:holder.epoch,text,
@@ -142,7 +157,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  async function submit(e,others,now,held=[]){
   if(link)return hand(e,others,now,held);
   const path=itemPath(dir,e.eventId),prompt=path+'.prompt.txt';
-  await writeFile(prompt,instructions(e,path)+(e.restarted?sentFor(e):''),{mode:0o600});
+  await writeFile(prompt,instructions(e,path)+past(e),{mode:0o600});
   const sending={...e,status:'dispatching',steered:others.length>0,alertedAt:undefined,blockedAlertedAt:undefined};
   save(dir,sending);
   await publish([...held,...others,sending]);
@@ -167,8 +182,8 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   const epoch=await requeue();
   const all=list(dir).filter(e=>!e.digestId&&e.status!=='handled');
   const reserved=new Set(all.filter(e=>e.source==='digest').flatMap(e=>e.members));
-  const entries=all.filter(e=>!reserved.has(e.eventId)).map(e=>active(e)||e.members||e.redispatchCount||e.restarted?reconcile(dir,e,epoch):e);
-  const current=entries.filter(active),pending=entries.filter(e=>e.status==='pending');
+  const entries=all.filter(e=>!reserved.has(e.eventId)).map(e=>active(e)||e.members||e.redispatchCount||e.restarted||e.owed?reconcile(dir,e,epoch):e);
+  const current=entries.filter(active),pending=entries.filter(e=>e.status==='pending'&&due(e,now,cfg.owedRetryMs));
   await publish(current);
   if(link&&await halted(now,entries.some(e=>e.status!=='handled')))return;
   for(const e of entries)if(e.status==='handled')trackers.delete(e.eventId);
