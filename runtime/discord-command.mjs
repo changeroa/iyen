@@ -25,7 +25,7 @@ try{
   if(!event||event.status==='handled'||(!external&&await json(cfg.stateDir+'/receipts/'+event.id+'.finish.json',null)))throw new Error('event_context_required');
   if(!event.owner&&(to!==event.channel||thread&&thread!==event.channel))throw new Error('event_context_mismatch');
   if(guestRoomTarget({to,thread}))throw new Error('guest_room_denied');
-  await outbound({stateDir:cfg.stateDir,service:'discord',fields:{eventId:event.id,channel:thread??to},send:async()=>{
+  await outbound({stateDir:cfg.stateDir,service:'discord',fields:{eventId:event.id,channel:thread??to},text,again:args.includes('--again'),send:async()=>{
    const argv=['/Users/iyen/.bun/bin/dori','send','discord','--to',to,'--text',text];if(thread)argv.push('--thread',thread);
    const r=await run(argv,{DORI_DISCORD_TOKEN:await token()});
    if(r.code!==0)throw new Error('discord_send_unconfirmed');

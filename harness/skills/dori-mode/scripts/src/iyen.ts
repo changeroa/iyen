@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 import { mkdir, readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { HcRuntime } from "../../../../src/runtime/hc/index.ts";
@@ -8,77 +7,37 @@ import { admitWorker, AdmissionError } from "../../../../../runtime/launch/admis
 import { makeResourceProbes } from "../../../../../runtime/launch/netdata.mjs";
 import { loadConfig } from "./config.ts";
 import { underLock } from "./heavy-lock.ts";
+import { lead } from "./iyen-lead.ts";
 import { ensureIyenSpace } from "./iyen-space.ts";
 import { launchLane } from "./launch.ts";
 import { Registry } from "./registry.ts";
 import { ChosenRuntimes, realClock, run } from "./run.ts";
+import { isOpsCommand, opsUsageLines, runOps } from "./iyen-ops/index.ts";
 
 const routes = { macmini: { hcName: "mac-mini" }, jomarchy: { hcName: "jomarchy" }, "oracle-1": {} };
 type Machine = keyof typeof routes;
 const isMachine = (value: string): value is Machine => Object.hasOwn(routes, value);
-const usage = `iyen [lead]
-iyen launch <key> --task TASK --machine MACHINE --agent AGENT (--dry-run | --title TITLE --brief FILE --done DONE [--thread REF] [--cwd DIR] [--model MODEL])`;
+const launchUsage =
+  "iyen launch <key> --task TASK --machine MACHINE --agent AGENT (--dry-run | --title TITLE --brief FILE --done DONE [--thread REF] [--cwd DIR] [--model MODEL])";
 
-const hcJson = async (argv: readonly string[]): Promise<Record<string, unknown>> => {
-  const result = await run(["hc", ...argv]);
-  if (result.code !== 0) throw new Error(`hc ${argv[0]} failed: ${result.err.trim().slice(0, 200)}`);
-  return JSON.parse(result.out) as Record<string, unknown>;
-};
-
-/**
- * The lead is the hc terminal the config's leadPane names (`hc:lead`) on this machine's core: reused while it is live,
- * else started with the agent command in the home folder. Either way it is in this machine's iyen space, and a person at
- * a terminal is attached to it.
- */
-async function lead() {
-  const config = await loadConfig();
-  const name = config.leadPane.startsWith("hc:") ? config.leadPane.slice(3) : "lead";
-  const space = await ensureIyenSpace("hc");
-  const terminals = (await hcJson(["ls", "--json"]))["terminals"];
-  const live = (Array.isArray(terminals) ? terminals : []).find(
-    (t) => t?.name === name && t.state === "live" && typeof t.address === "string" && !t.address.includes("/"),
-  ) as { address: string } | undefined;
-  let address: string;
-  if (live) {
-    address = live.address;
-    const labels = (await hcJson(["get", address, "--json"]))["labels"] as Record<string, string> | undefined;
-    if (!labels?.["herdr.space"]) await hcJson(["label", address, `herdr.space=${space.id}`, "--json"]);
-  } else {
-    const started = await hcJson([
-      "run",
-      "--bg",
-      "--keep",
-      "--no-parent",
-      "--no-notify",
-      "--json",
-      "--cwd",
-      homedir(),
-      "--name",
-      name,
-      "--label",
-      `herdr.space=${space.id}`,
-      "--label",
-      "dori.role=lead",
-      "--",
-      config.agentCommand[0] ?? "omo",
-    ]);
-    if (typeof started["address"] !== "string") throw new Error("hc run did not return an address");
-    address = started["address"];
-  }
-  console.log(JSON.stringify({ lead: address, started: !live, space: space.id, spaceCreated: space.created }));
-  if (process.stdin.isTTY && process.stdout.isTTY) {
-    process.exitCode = await Bun.spawn(["hc", "attach", address], { stdio: ["inherit", "inherit", "inherit"] }).exited;
-  }
+function printUsage() {
+  const lines = [
+    "iyen — operate the iyen pi-lead and worker lanes",
+    "",
+    "usage: iyen <command> [args]",
+    "",
+    "commands:",
+    "  (none)   Start or reattach this machine's lead (same as iyen lead)",
+    "  launch   Start a worker lane on a target machine",
+    ...opsUsageLines(),
+    "",
+    "  help, -h, --help               show this message",
+    "  launch --help                  show launch arguments",
+  ];
+  console.log(lines.join("\n"));
 }
 
-async function main(args: string[]) {
-  const [command, ...rest] = args;
-  if (command === "--help" || ((command === "launch" || command === "lead") && rest.includes("--help"))) {
-    console.log(usage);
-    return;
-  }
-  if ((command === undefined || command === "lead") && rest.length === 0) return lead();
-  if (command !== "launch") throw new Error(usage);
+async function runLaunch(rest: string[]) {
   const { positionals, values } = parseArgs({
     args: rest,
     allowPositionals: true,
@@ -97,7 +56,7 @@ async function main(args: string[]) {
   });
   const { task, machine, agent, title, brief, done, thread, cwd, model } = values;
   const [key] = positionals;
-  if (positionals.length !== 1 || !key || !task || !machine || !agent) throw new Error(usage);
+  if (positionals.length !== 1 || !key || !task || !machine || !agent) throw new Error(launchUsage);
   if (!isMachine(machine)) throw new AdmissionError("POLICY_DENIED", "Unknown worker machine");
   let policy: unknown;
   try {
@@ -121,7 +80,7 @@ async function main(args: string[]) {
     console.log(JSON.stringify({ dryRun: true, admitted: true, evidence: await checkAdmission() }));
     return;
   }
-  if (!title || !brief || !done) throw new Error(usage);
+  if (!title || !brief || !done) throw new Error(launchUsage);
   const config = await loadConfig();
   const lockDir = join(config.stateDir, "iyen-worker-launch");
   await mkdir(lockDir, { recursive: true, mode: 0o700 });
@@ -210,6 +169,43 @@ async function main(args: string[]) {
     );
     if (!/^STARTUP_(OK|DONE)\b/.test(result.startup)) process.exitCode = 3;
   });
+}
+
+async function main(args: string[]) {
+  const [command, ...rest] = args;
+  // Bare `iyen` and `iyen lead` open the lead; `iyen lead <action>` is an ops command below.
+  if (command === undefined || (command === "lead" && rest.length === 0)) return lead();
+  if (
+    command === "help" ||
+    command === "-h" ||
+    command === "--help" ||
+    (command === "lead" && rest.includes("--help"))
+  ) {
+    printUsage();
+    return;
+  }
+  if (command === "launch") {
+    if (rest.includes("--help")) {
+      console.log(launchUsage);
+      return;
+    }
+    return runLaunch(rest);
+  }
+  if (isOpsCommand(command)) {
+    // Ops commands report errors in plain text and return their own exit code; they do not fall into the
+    // launch-side JSON error wrapper.
+    try {
+      const code = await runOps(command, rest);
+      if (code !== 0) process.exitCode = code;
+    } catch (error) {
+      console.error(`iyen ${command}: ${(error as Error).stack ?? (error as Error).message ?? error}`);
+      process.exitCode = 2;
+    }
+    return;
+  }
+  console.error(`iyen: no such command: ${command}`);
+  printUsage();
+  process.exitCode = 1;
 }
 
 if (import.meta.main) {

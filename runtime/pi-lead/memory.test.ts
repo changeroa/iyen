@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { changeMemory, memorySection, readNotes, recall } from "./memory.ts";
+import { changeMemory, memorySection, passages, readNotes, recall } from "./memory.ts";
 
 const note = (description: string, body: string, more = "") => `---\ndescription: ${description}\n${more}---\n${body}\n`;
 
@@ -105,4 +105,23 @@ test("the command used by scheduled tidying commits a change from its input", as
   execFileSync(process.execPath, [command], { input, env: { ...process.env, DORI_CONFIG: config }, stdio: "pipe" });
   assert.match(await read("notes/new.md"), /fact/);
   assert.equal(git("log", "-1", "--format=%s"), "tidy");
+});
+
+test("from a long log the entry that matters is recalled, however far down it is", async (t) => {
+  const { repo } = await setup(t);
+  const log = Array.from({ length: 300 }, (_, i) => `- day ${i}: routine deploy of service ${i}`);
+  log[250] = "- day 250: hook latency test failed at p95 11.52 ms, passed on a rerun";
+  await writeFile(join(repo, "notes/log.md"), note("work log", log.join("\n")));
+  const found = recall("unit failed: hook latency p95 13.44 ms, passed on a rerun", readNotes(repo).flatMap(passages));
+  assert.match(found[0].text, /^- day 250/);
+  assert.ok(found.reduce((sum, { text }) => sum + text.length, 0) <= 4_500);
+});
+
+test("an entry is recalled once however often it is logged, and also from the far end of a long line", async (t) => {
+  const { repo } = await setup(t);
+  const repeated = "- hook latency test failed again";
+  await writeFile(join(repo, "notes/log.md"), note("work log", [repeated, repeated, `- ${"filler ".repeat(400)}checkout payment outage`].join("\n")));
+  const found = (message: string) => recall(message, readNotes(repo).flatMap(passages)).map(({ text }) => text);
+  assert.deepEqual(found("hook latency failed"), [repeated]);
+  assert.match(found("payment outage at checkout")[0], /checkout payment outage$/);
 });

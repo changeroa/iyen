@@ -101,7 +101,9 @@ Slack·Telegram·Discord·보드·감시  →  통합 수신함  →  dispatcher
 
 ## 그림자 리드
 
-`DORI_LEAD_MODE=shadow`이면 읽기만 됩니다. 메신저 보내기, 파일 올리기, 접수·완료 기록, 임대가 모두 거절됩니다([lead-mode.mjs](../../runtime/lead-mode.mjs)). 명령을 거치지 않는 호출까지 막기 위해 그림자 기기에는 보내기 토큰도 두지 않습니다.
+`DORI_LEAD_MODE=shadow`이면 메신저 보내기, 파일 올리기, 기억 쓰기, Linear와 결정 보드 쓰기가 거절되고, `DORI_SHADOW_LOG`에 보내려던 내용이 기록됩니다([lead-mode.mjs](../../runtime/lead-mode.mjs)). 접수, 완료, 임대는 `shadow-copy` 표시가 있는 복사한 수신함에서만 됩니다.
+
+라이브 기기에서는 [shadow.mjs](../../runtime/pi-lead/shadow.mjs)가 수신함과 스레드를 읽기만 하고, 그림자 기기는 받은 항목을 자기 수신함에 넣습니다. 그림자 기기에는 보내기 토큰과 SSH 키를 두지 않고, 홈 폴더가 보이지 않는 격리 환경에서 돌립니다.
 
 ## PR 나누기
 

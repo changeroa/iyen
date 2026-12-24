@@ -49,7 +49,7 @@ try{
   const active=await context(to,thread);if(!active.owner&&(to!==active.channel||thread!==active.threadTs))throw new Error('event_context_mismatch');
   const {token:userToken}=await identity();
   if(edit&&!active.owner){const replies=await api(userToken,'conversations.replies',{channel:to,ts:thread,limit:100});if(!replies.messages?.some(m=>m.ts===edit&&m.user===cfg.selfUserId))throw new Error('edit_outside_event_thread');}
-  await outbound({stateDir:cfg.stateDir,service:'slack',fields:{eventId:active.id,channel:to,threadTs:thread},send:async attempt=>{
+  await outbound({stateDir:cfg.stateDir,service:'slack',fields:{eventId:active.id,channel:to,threadTs:thread,...(edit?{edit}:{})},text,again:args.includes('--again'),send:async attempt=>{
    const d=await api(userToken,edit?'chat.update':'chat.postMessage',{channel:to,text,...(edit?{ts:edit}:{client_msg_id:attempt,...(thread?{thread_ts:thread}:{})})});
    return {channel:d.channel??to,ts:d.ts};
   },after:async({ts})=>{

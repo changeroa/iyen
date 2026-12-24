@@ -27,6 +27,8 @@ export class LeadMailbox {
   private readonly idle: () => boolean;
   /** Marks sent but not in the log yet, with how often pi was asked about them while it was idle. */
   private readonly queued = new Map<string, number>();
+  /** The attempt each item's full text answers. A later attempt is news to the lead even though the log holds the item. */
+  private readonly given = new Map<string, number>();
 
   constructor(options: {
     epoch: number;
@@ -42,9 +44,13 @@ export class LeadMailbox {
 
   receive({ eventId, epoch, text, reminder }: Delivery): Receipt {
     if (epoch !== this.epoch) return "refused";
-    if (reminder && !this.queued.has(marker(eventId)) && this.logged(marker(eventId)))
+    const mark = marker(eventId);
+    if (!this.logged(mark)) this.given.set(eventId, reminder?.attempt ?? 0);
+    else if (reminder && reminder.attempt !== this.given.get(eventId)) {
+      this.queued.delete(mark);
       return this.once(reminderMarker(eventId, epoch, reminder.attempt), reminder.text);
-    return this.once(marker(eventId), text);
+    }
+    return this.once(mark, text);
   }
 
   private once(mark: string, text: string): Receipt {

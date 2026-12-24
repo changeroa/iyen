@@ -2,7 +2,7 @@
 
 | Model | What it pins down | Applies to |
 |---|---|---|
-| `LeadDelivery.tla` | accept/finish lease, one lead, no lost or doubled message, operator draft untouched | inbox dispatcher and the pi lead extension (`runtime/pi-lead/lease.ts`, `mailbox.ts`; not wired to a live lead yet) |
+| `LeadDelivery.tla` | accept/finish lease, one lead, no lost or doubled message, an owed report goes out again instead of being closed, operator draft untouched | inbox dispatcher and the pi lead extension (`runtime/pi-lead/lease.ts`, `mailbox.ts`; not wired to a live lead yet) |
 | `InboxLease.tla` | an item whose lease ran out goes out again, a late finish still counts, a shadow lead neither sends nor takes a lease | `runtime/inbox-command.mjs`, `lead-dispatcher.mjs`, `lead-mode.mjs` |
 | `WakeAlarm.tla` | a durable alarm rings once, never early, and survives a crash | `runtime/pi-lead/wake-store.ts` (not wired to a live lead yet) |
 | `LaneLifecycle.tla` | launch, done claim, objection, close; blockers reach the inbox | dori lane registry and watcher (`harness/skills/dori-mode/scripts/src/registry.ts`) |

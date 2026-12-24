@@ -21,7 +21,7 @@ else echo '{"type":"rate_limit_event","rate_limit_info":{"overageStatus":"${over
 async function setup(t: TestContext, { pi = "exit 3", overage = "rejected" } = {}) {
   const home = await mkdtemp(join(tmpdir(), "pi-agent-"));
   t.after(() => rm(home, { recursive: true, force: true }));
-  await writeFile(join(home, "pi"), `#!/bin/sh\nenv > "$HOME/env"; printf "%s\\n" "$@" > "$HOME/args"; echo $$ > "$HOME/pid"; ${pi}\n`);
+  await writeFile(join(home, "pi"), `#!/bin/sh\n[ "$1" = --version ] && exec echo 1.11.0\nenv > "$HOME/env"; printf "%s\\n" "$@" > "$HOME/args"; echo $$ > "$HOME/pid"; ${pi}\n`);
   await writeFile(join(home, "claude"), CLAUDE(overage));
   for (const name of ["pi", "claude"]) await chmod(join(home, name), 0o755);
   const env = { HOME: home, PATH: `${home}:/usr/bin:/bin`, ANTHROPIC_API_KEY: "billed" };

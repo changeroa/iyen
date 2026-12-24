@@ -22,7 +22,7 @@ try{
   const external=cfg.dispatch==='external',active=external?null:await json(cfg.stateDir+'/active-event.json',{});
   const event=external?activeContext('kakao',configPath(),opt('event')):active.id?await json(cfg.stateDir+'/inbox/'+active.id+'.json',null):null;
   if(!event||event.kind!=='message'||event.status==='handled'||(!external&&await json(cfg.stateDir+'/receipts/'+event.id+'.finish.json',null)))throw new Error('event_context_required');
-  await outbound({stateDir:cfg.stateDir,service:'kakao',fields:{eventId:event.id},send:async()=>{
+  await outbound({stateDir:cfg.stateDir,service:'kakao',fields:{eventId:event.id},text,again:args.includes('--again'),send:async()=>{
    const {mode,callback}=await api(cfg,'POST','/dori/reply',{eventId:event.id,text:text.slice(0,1000)});
    return {mode,callback};
   },after:({mode,callback})=>console.log((mode==='callback'?'SENT_CALLBACK ':'QUEUED_NEXT_MESSAGE ')+event.id+(callback&&mode!=='callback'?' callback='+callback.status:''))});
