@@ -1,4 +1,4 @@
-import type { Exec } from "../../../../src/runtime/exec.ts";
+import { type Exec, finish } from "../../../../src/runtime/exec.ts";
 import { HcRuntime } from "../../../../src/runtime/hc/index.ts";
 import { HerdrRuntime } from "../../../../src/runtime/herdr/index.ts";
 import { OmoHostRuntime } from "../../../../src/runtime/omo-host/index.ts";
@@ -12,26 +12,25 @@ export type RunOptions = { readonly cwd?: string; readonly timeoutMs?: number; r
 export type Runner = (argv: readonly string[], opts?: RunOptions) => Promise<Ran>;
 
 export const run: Runner = async (argv, opts = {}) => {
-  let p: ReturnType<typeof Bun.spawn>;
+  let p: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try {
     p = Bun.spawn([...argv], {
       stdout: "pipe",
       stderr: "pipe",
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
-      ...(opts.timeoutMs ? { timeout: opts.timeoutMs, killSignal: "SIGKILL" } : {}),
+      // A process group of its own, so the limit also ends what the program started.
+      ...(opts.timeoutMs ? { detached: true } : {}),
     });
   } catch (e) {
     return { code: 127, out: "", err: e instanceof Error ? e.message : String(e) };
   }
-  const [out, err, code] = await Promise.all([
-    new Response(p.stdout as ReadableStream).text(),
-    new Response(p.stderr as ReadableStream).text(),
-    p.exited,
-  ]);
+  const { code, stdout, stderr } = await finish(p, opts.timeoutMs);
+  // `finish` has 124 for its own limit; this is a signal from elsewhere.
+  const killed = code === 124 ? null : p.signalCode;
   return {
-    code: p.signalCode ? 124 : code,
-    out: opts.preserveOutput ? out : out.trim(),
-    err: (p.signalCode ? `killed by ${p.signalCode} (timeout)` : err).trim(),
+    code: killed ? 124 : code,
+    out: opts.preserveOutput ? stdout : stdout.trim(),
+    err: (killed ? `killed by ${killed}` : stderr).trim(),
   };
 };
 
