@@ -3,6 +3,7 @@
 //   node missed-runs.mjs record <state-dir> <job> <YYYYMMDDTHHMMSS> <reason> [slots]
 //   node missed-runs.mjs status <state-dir> <job> <round> [new-status]
 //   node missed-runs.mjs close-dead <state-dir> <job>               (attempted -> failed, prints the rounds)
+//   node missed-runs.mjs close-today <state-dir> <job> <YYYYMMDDTHHMMSS> (a regular run succeeded: that day's missed -> done)
 //   node missed-runs.mjs published <state-dir> <job> <round> <queue> (exit 1 while the round's item is unpublished)
 import {mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -52,6 +53,14 @@ export function closeDead(state, job) {
     .map(({round}) => (setStatus(state, job, round, 'failed'), round));
 }
 
+/** A run outside the replay succeeded, so that day's missed rounds are covered and must not run again. */
+export function closeDay(state, job, ts) {
+  const date = roundOf(ts).slice(0, 10);
+  for (const r of listRounds(state)) {
+    if (r.job === job && r.status === 'missed' && r.round.startsWith(date)) setStatus(state, job, r.round, 'done');
+  }
+}
+
 /** No item for the slot: nothing to publish. "publishing" may already be on the account and is left to a person. */
 export function isPublished(items, round) {
   const item = items.find(i => `${i.date}T${i.time}` === round);
@@ -64,6 +73,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   else if (command === 'status' && b) setStatus(state, job, a, b);
   else if (command === 'status') process.stdout.write(readRound(state, job, a)?.status ?? '');
   else if (command === 'close-dead') process.stdout.write(closeDead(state, job).join('\n'));
+  else if (command === 'close-today') closeDay(state, job, a);
   else if (command === 'published' && b) process.exit(isPublished(JSON.parse(readFileSync(b, 'utf8')).items, a) ? 0 : 1);
   else process.exit(64);
 }

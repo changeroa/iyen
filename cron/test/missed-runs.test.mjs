@@ -148,6 +148,42 @@ test('the next run closes a replay that died and reports it', async () => {
   expect(await readFile(join(f.root, 'logs/check', log), 'utf8')).toContain('replay_interrupted');
 });
 
+for (const flags of [[], ['--force']]) {
+  test(`a successful manual run ${flags[0] ?? 'without flags'} closes today's missed round, so it is not replayed`, async () => {
+    const f = await fixture(), state = join(f.root, 'state'), yesterday = `${kstDay(Date.now() - 864e5)}T00:00`;
+    recordMissed(state, 'check', yesterday, 'no_available_model');
+    recordMissed(state, 'other', `${kstDay()}T00:00`, 'no_available_model');
+    await f.run([], {FAKE_OFFLINE: '1'});
+    await f.restore();
+    expect(await f.run(flags)).toBe(0);
+    await f.replay();
+    expect(await f.calls()).toHaveLength(1);
+    const status = (job, keep) => listRounds(state).filter(r => r.job === job && keep(r.round)).map(r => r.status);
+    expect(status('check', r => r !== yesterday)).toEqual(['done']);
+    expect(status('check', r => r === yesterday)).toEqual(['missed']);
+    expect(status('other', () => true)).toEqual(['missed']);
+  });
+}
+
+test('a failed manual run leaves the round to be replayed', async () => {
+  const f = await fixture();
+  await f.run([], {FAKE_OFFLINE: '1'});
+  await f.restore();
+  expect(await f.run(['--force'], {FAKE_AGENT_FAIL: '1'})).toBe(1);
+  expect(f.round().status).toBe('missed');
+  await f.replay();
+  expect(await f.calls()).toHaveLength(2);
+  expect(f.round().status).toBe('done');
+});
+
+test('a successful run of a queued job does not close another slot', async () => {
+  const f = await fixture();
+  await writeFile(join(f.root, 'jobs/check/job.env'), `REPLAY_QUEUE=${join(f.root, 'queue.json')}\n`, {flag: 'a'});
+  recordMissed(join(f.root, 'state'), 'check', `${kstDay()}T00:00`, 'no_available_model');
+  expect(await f.run()).toBe(0);
+  expect(f.round().status).toBe('missed');
+});
+
 // --- the actual publisher: how often it calls the publish API during a replay
 async function publish(status, listed) {
   const home = await temp(), date = kstDay(), slot = `${date}T00:00`;
