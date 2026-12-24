@@ -43,7 +43,7 @@ const USAGE = `dori <command> [options]
                                        close now (Done signals must read back live); an optional lesson never blocks it
   pause  <key> [--note TEXT]           the owner said wait: goal paused (read back), running turn stopped, no nudges; exit 3 if unconfirmed
   resume <key> [--note TEXT]           undo pause: goal resumed (read back), lane back to its earlier status
-  watch                                long-running: emits LANE_* lines every 30 s
+  watch                                long-running: emits LANE_* lines every 30 s; tells a lane's thread once when it has not reported for 2 h
   freshness [--loop MIN]               nudge silent lanes, post their last report via hooks.threadReply
   dead-panes [--loop MIN]              print DEAD_PANE <id> for stopped agent panes
   guard [--loop MIN]                   host load, memory, disk and pane-count alerts

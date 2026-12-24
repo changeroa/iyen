@@ -106,7 +106,7 @@ Real work runs in its own session, called a lane: a herdr tab, or a labelled ter
 | `dori lesson add` / `list` / `mark` | keep what a lane learned about a repo, or with `--global` a standing rule for every lane; `launch` puts the current ones above the next brief |
 | `dori worklog add` / `next` / `note` / `close` / `list` | the lead's record of owner requests, each with its source, next step, notes and result; survives compaction |
 | `dori pause` / `dori resume` | the owner said wait: no nudges, goal paused, running turn stopped; and back |
-| `dori watch` | the 5-minute auto-close watcher (run it as a persistent monitor) |
+| `dori watch` | the 5-minute auto-close watcher, and one thread message for a lane silent for 2 hours (run it as a persistent monitor) |
 | `dori freshness` | nudge silent lanes, post their last report to their thread; block lanes at their wall, token or cost ceiling; flag hung calls |
 | `dori dead-panes` | report agent panes that stopped |
 | `dori guard` | host load, memory, disk and pane-count alerts |
