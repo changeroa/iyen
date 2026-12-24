@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { HerdrRuntime } from "../../../../src/runtime/herdr/index.ts";
 import type { SessionRef } from "../../../../src/runtime/types.ts";
 import { LockBusyError, takeLock } from "./checkpoint-lock.ts";
-import type { BudgetLimits } from "./supervision-observe.ts";
+import type { Lane, LaneStatus } from "./lane-types.ts";
+
+export type { Lane, LaneStatus } from "./lane-types.ts";
 
 export const LANE_KEY = /^[a-z0-9][a-z0-9._-]{1,60}$/;
 /**
@@ -13,56 +15,6 @@ export const LANE_KEY = /^[a-z0-9][a-z0-9._-]{1,60}$/;
  * and keys are lowercase-only, so the exact match is the whole check.
  */
 export const RESERVED_LANE_KEY = "lead";
-
-export type LaneStatus = "working" | "paused" | "done-claimed" | "verified-done" | "not-done" | "closed";
-export type Claim = { readonly at: string; readonly evidence: string; readonly emitted?: boolean };
-export type Objection = { readonly at: string; readonly reasons: readonly string[] };
-export type HistoryEntry = { readonly at: string; readonly status: LaneStatus; readonly note: string };
-
-export type Lane = {
-  readonly hcTerminal?: string | undefined;
-  readonly key: string;
-  readonly title: string;
-  readonly thread: string;
-  /** The lane's session on its runtime. `pane`/`tab` mirror its id and container for older readers. */
-  readonly sessionRef?: SessionRef;
-  readonly pane?: string | undefined;
-  readonly tab?: string;
-  readonly session?: string;
-  readonly sessionVia?: string;
-  readonly brief: string;
-  readonly done: string;
-  readonly cwd?: string;
-  readonly model?: string;
-  readonly worktrees?: readonly string[];
-  readonly status?: LaneStatus;
-  readonly claim?: Claim;
-  readonly objection?: Objection;
-  readonly history?: readonly HistoryEntry[];
-  readonly openedAt: string;
-  readonly closedAt?: string;
-  readonly lastReplyAt?: number;
-  readonly lastNudgeAt?: number;
-  readonly lastAutoReplyAt?: number;
-  /** The [REPORT] line the freshness sweep last posted, so a stale screen is never posted twice. */
-  readonly lastPostedReport?: string | undefined;
-  /** The [REPORT] line seen on the previous freshness tick (a line is posted only once it holds across two ticks). */
-  readonly lastSeenReport?: string | undefined;
-  /** The last held-back freshness outcome, so a quiet lane logs each state change once, not every tick. */
-  readonly lastFreshnessNote?: string | undefined;
-  /** A paused lane whose pane read working on the previous freshness tick (two in a row is reported, never a resume). */
-  readonly pausedSeenWorking?: boolean | undefined;
-  /** The status a paused lane had before it was paused; `resume` restores it. */
-  readonly pausedFrom?: LaneStatus | undefined;
-  readonly reportProtocol?: "jsonl-v1" | undefined;
-  readonly budget?: BudgetLimits;
-  readonly activityPaths?: readonly string[];
-  /** The question an omo-host lane's footer showed on the last freshness tick, so it is journaled once. */
-  readonly lastQuestion?: string | undefined;
-  /** The last supervision failure printed by `freshness`, so the same one is printed once. */
-  readonly lastSupervisionError?: string | undefined;
-  readonly receipt?: unknown;
-};
 
 /** Records written before runtimes existed name a herdr pane (and tab): the only runtime the skill spoke then. */
 const LEGACY_RUNTIME = new HerdrRuntime().kind;

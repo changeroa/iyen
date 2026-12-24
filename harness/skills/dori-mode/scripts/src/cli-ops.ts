@@ -22,6 +22,7 @@ import { Slack } from "./messenger/slack.ts";
 import { Reports } from "./reports.ts";
 import { canLaunch } from "./routing.ts";
 import { realClock, run } from "./run.ts";
+import { silenceTick } from "./silence.ts";
 import { syncRegistry } from "./sync.ts";
 import { formatVerifyPr, verifyPr } from "./verify-pr.ts";
 import { Worklog } from "./worklog.ts";
@@ -118,9 +119,11 @@ export const opsCommands: Readonly<Record<string, Command>> = {
   watch: async ({ deps }) => {
     if (deps.config.laneRuntime === "hc") await startLaneEvents(deps.registry);
     console.log("LANE_WATCH_READY");
+    const warn = (e: unknown) => [`LANE_WATCH_WARN ${String(e).slice(0, 200)}`];
+    const told = new Map<string, string>();
     for (;;) {
-      for (const line of await watchTick(deps).catch((e: unknown) => [`LANE_WATCH_WARN ${String(e).slice(0, 200)}`]))
-        console.log(line);
+      for (const line of await watchTick(deps).catch(warn)) console.log(line);
+      for (const line of await silenceTick(deps, told).catch(warn)) console.log(line);
       await Bun.sleep(30_000);
     }
   },
