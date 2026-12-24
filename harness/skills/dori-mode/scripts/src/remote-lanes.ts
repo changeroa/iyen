@@ -1,19 +1,31 @@
-/** Lanes on another machine (`machine/t7`): this machine's hc sends no events for them, so each tick asks the hub. */
+/** Lanes on another machine (`machine/t7`): this machine's hc neither lists them nor sends their events, so the hub is asked. */
 import type { Exec } from "../../../../src/runtime/exec.ts";
 import { hcCall, isKind } from "../../../../src/runtime/hc/exec.ts";
 import { HUB_LIMIT_MS } from "../../../../src/runtime/hc/index.ts";
 import type { SessionRef } from "../../../../src/runtime/types.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { fetchOutbox } from "./outbox.ts";
-import { sessionOf, statusOf } from "./registry.ts";
+import { type Lane, sessionOf, statusOf } from "./registry.ts";
+import { oneLine } from "./reports.ts";
 import { isRemote } from "./sessions.ts";
 
 type Hub = NonNullable<SessionRef["hub"]>;
+type HubDeps = Pick<FlowDeps, "run" | "env">;
+
+/** Where to ask for a lane's terminal; undefined when it is closed or on this machine. */
+const hubOf = (deps: HubDeps, lane: Lane): { readonly hub: Hub; readonly machine: string } | undefined => {
+  const ref = sessionOf(lane);
+  if (statusOf(lane) === "closed" || !ref || !isRemote(ref)) return undefined;
+  return {
+    hub: ref.hub ?? { hc: (deps.env ?? process.env)["IYEN_HC_BIN"] || "hc", id: ref.id },
+    machine: ref.id.slice(0, ref.id.lastIndexOf("/")),
+  };
+};
 
 /** Whether the hub says the terminal ended. Any other failure (hub down, machine unreachable) throws: it proves nothing. */
-const ended = async (deps: FlowDeps, terminal: Hub): Promise<boolean> => {
+const ended = async (deps: HubDeps, terminal: Hub, timeoutMs = HUB_LIMIT_MS): Promise<boolean> => {
   const exec: Exec = async (_cmd, argv) => {
-    const r = await deps.run([terminal.hc, ...argv], { timeoutMs: HUB_LIMIT_MS });
+    const r = await deps.run([terminal.hc, ...argv], { timeoutMs });
     return { code: r.code, stdout: r.out, stderr: r.err };
   };
   try {
@@ -35,10 +47,47 @@ const reportDeath = async (deps: FlowDeps, key: string, terminal: string): Promi
 };
 
 /** Why the terminal's machine cannot be asked; undefined when it answers. */
-const noAnswer = async (deps: FlowDeps, { hc, id }: Hub): Promise<string | undefined> => {
+const noAnswer = async (deps: HubDeps, { hc, id }: Hub, timeoutMs = HUB_LIMIT_MS): Promise<string | undefined> => {
   const on = id.includes("/") ? ["--on", id.slice(0, id.lastIndexOf("/"))] : [];
-  const r = await deps.run([hc, "exec", ...on, "--", "true"], { timeoutMs: HUB_LIMIT_MS });
+  const r = await deps.run([hc, "exec", ...on, "--", "true"], { timeoutMs });
   return r.code === 0 ? undefined : r.err || `exited ${r.code}`;
+};
+
+/** `unchecked` is why the hub or the machine could not be asked: the terminal may be running or not. */
+export type RemoteState = "live" | "ended" | { readonly unchecked: string };
+
+/**
+ * One look at the open lanes on other machines, by lane key, for a command that must not wait long: machines are asked
+ * side by side, each once, and `limitMs` holds for the whole look. It changes no record.
+ */
+export const remoteStates = async (
+  deps: HubDeps,
+  lanes: readonly Lane[],
+  limitMs = HUB_LIMIT_MS,
+): Promise<ReadonlyMap<string, RemoteState>> => {
+  const deadline = performance.now() + limitMs;
+  // Never 0, which would be no limit at all.
+  const left = (): number => Math.max(1, Math.ceil(deadline - performance.now()));
+  const machines = new Map<string, Promise<string | undefined>>();
+  const look = async ({ hub, machine }: NonNullable<ReturnType<typeof hubOf>>): Promise<RemoteState> => {
+    const asked = machines.get(machine) ?? noAnswer(deps, hub, left());
+    machines.set(machine, asked);
+    try {
+      const away = await asked;
+      if (away === undefined) return (await ended(deps, hub, left())) ? "ended" : "live";
+      return { unchecked: oneLine(away).slice(0, 200) };
+    } catch (error) {
+      return { unchecked: oneLine(String(error)).slice(0, 200) };
+    }
+  };
+  const states = new Map<string, RemoteState>();
+  await Promise.all(
+    lanes.map(async (lane) => {
+      const at = hubOf(deps, lane);
+      if (at) states.set(lane.key, await look(at));
+    }),
+  );
+  return states;
 };
 
 /**
@@ -56,10 +105,9 @@ export const remoteTick = async (
   const machines = new Map<string, string | undefined>();
   for (const lane of (await deps.registry.scan()).lanes) {
     unheard.delete(lane.key);
-    const ref = sessionOf(lane);
-    if (statusOf(lane) === "closed" || !ref || !isRemote(ref)) continue;
-    const hub = ref.hub ?? { hc: (deps.env ?? process.env)["IYEN_HC_BIN"] || "hc", id: ref.id };
-    const machine = ref.id.slice(0, ref.id.lastIndexOf("/"));
+    const at = hubOf(deps, lane);
+    if (!at) continue;
+    const { hub, machine } = at;
     const away = async (again = false): Promise<string | undefined> => {
       if (again || !machines.has(machine)) machines.set(machine, await noAnswer(deps, hub));
       return machines.get(machine);

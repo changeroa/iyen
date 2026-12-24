@@ -32,6 +32,8 @@ const sync: Command = async ({ values, deps }) => {
   for (const row of [...r.rows, ...r.unregistered])
     console.log([row.key, row.thread, row.pane, row.session, row.status].join(" | "));
   console.log(r.drift.length ? `DRIFT (${r.drift.length}):\n${r.drift.map((d) => `- ${d}`).join("\n")}` : "DRIFT none");
+  if (r.unchecked.length)
+    console.log(`UNCHECKED (${r.unchecked.length}):\n${r.unchecked.map((u) => `- ${u}`).join("\n")}`);
   console.log(values["write"] ? "WROTE session ids" : "READ_ONLY");
 };
 

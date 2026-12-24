@@ -75,7 +75,7 @@ Real work runs in its own session, called a lane: a herdr tab, or a labelled ter
 - **Several lanes on one repo:** each lane's Done is its branch pushed with the gates green, not a merge. Merging into main, and the rebases that follow, belong to the lead or a short integration lane, in order. When a lane has to rebase, send that as ordinary input; `dori object-done` is for a claim that does not hold, not for merge coordination.
 - **Before messaging a session**, confirm it runs a live agent (`herdr pane process-info --pane <id>` / `hc get <t>`) with an empty input line, send once, and verify the text left the input. Never send to a shell, a stopped agent or an approval prompt.
 - Watch for sessions that turn blocked or ask a question; answer them or bring them to the owner.
-- After a restart or a compaction, run `dori boot` before acting on what you remember. A `VANISHED` lane keeps its registry record and worktree; find out what happened before relaunching it.
+- After a restart or a compaction, run `dori boot` before acting on what you remember. A `VANISHED` lane keeps its registry record and worktree; find out what happened before relaunching it. An `UNCHECKED` lane may still be running on its machine: do not relaunch it.
 
 ## Standing rules
 

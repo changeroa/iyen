@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 
 import { startLaneEvents } from "../src/lane-bindings.ts";
-import { remoteTick } from "../src/remote-lanes.ts";
+import { remoteStates, remoteTick } from "../src/remote-lanes.ts";
+import { run } from "../src/run.ts";
 import { MACHINES, MIN, remoteWorld, T0 } from "./remote-world.ts";
 
 test("lanes on three machines are alive while their terminals live, and each death is reported once", async () => {
@@ -71,6 +72,25 @@ test("closing a lane on the hub's own machine never touches this machine's termi
     expect((await s.tick()).at(-1)).toStartWith("LANE_CLOSED hub-lane");
     expect(s.hub.calls("kill")).toEqual([["kill", "t48"]]);
     expect(s.localHc()).toEqual([]);
+  } finally {
+    s.state.done();
+  }
+});
+
+test("one look at three machines behind a hub that hangs takes one time limit in all, wherever it hangs", async () => {
+  const s = await remoteWorld();
+  try {
+    const lanes = Object.entries(MACHINES).map(([key, at]) => s.open(key, at));
+    for (const word of ["exec", "get"]) {
+      s.hub.hang(word);
+      const started = performance.now();
+      const states = await remoteStates({ run, env: {} }, [...lanes, s.open("again", MACHINES.jom)], 1_000);
+      expect(performance.now() - started).toBeLessThan(2_500);
+      expect([...states.keys()].sort()).toEqual(["again", "hub", "jom", "mini"]);
+      for (const state of states.values()) expect(state).toEqual({ unchecked: expect.stringContaining("timeout") });
+    }
+    // The second lane of a machine asked no question of its own.
+    expect(s.hub.calls("exec")).toHaveLength(6);
   } finally {
     s.state.done();
   }

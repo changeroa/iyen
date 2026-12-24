@@ -7,6 +7,7 @@ import { driftCheck, workspaceCheck } from "./boot-checks.ts";
 import { type BootLane, finished, monitorCleanup, readMonitorManifests } from "./boot-monitors.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { reconcilePanes } from "./reconcile.ts";
+import { remoteStates } from "./remote-lanes.ts";
 import { runtimesOf } from "./run.ts";
 import { listSessions } from "./sessions.ts";
 import { ReportError, type Reports } from "./reports.ts";
@@ -141,20 +142,30 @@ export const bootCheck = async (deps: BootDeps): Promise<{ exitCode: number; lin
     lines.push("PANES unavailable (session list failed)");
   }
   if (panes) {
-    const result = reconcilePanes(lanes, panes);
+    const remote = await remoteStates(deps, lanes);
+    const result = reconcilePanes(lanes, panes, remote);
     const lead = deps.config.leadPane;
     // A finished lane (closed, verified-done, or a done journal) is done with its pane, as in cleanup; only the others are worth flagging.
     const done = new Set(lanes.filter(finished).map((lane) => lane.key));
-    const vanished = result.lanes.filter((lane) => lane.paneState === "vanished" && !done.has(lane.key));
+    const flagged = result.lanes.filter((lane) => !done.has(lane.key));
+    const vanished = flagged.filter((lane) => lane.paneState === "vanished");
+    const unchecked = flagged.filter((lane) => lane.paneState === "unchecked");
     lines.push(
-      `PANES lead=${lead || "unconfigured"} leadState=${panes.some((p) => p.ref.id === lead) ? "live" : "missing"} registeredLive=${result.lanes.filter((l) => l.paneState === "live" && l.status !== "closed").length} vanished=${vanished.length} unregistered=${result.unregistered.length}`,
+      `PANES lead=${lead || "unconfigured"} leadState=${panes.some((p) => p.ref.id === lead) ? "live" : "missing"} registeredLive=${result.lanes.filter((l) => l.paneState === "live" && l.status !== "closed").length} vanished=${vanished.length} unregistered=${result.unregistered.length}${unchecked.length ? ` unchecked=${unchecked.length}` : ""}`,
     );
     for (const lane of vanished)
       lines.push(
-        `VANISHED ${lane.key} pane=${lane.pane} status=${lane.status}; registry and worktrees preserved; no relaunch`,
+        `VANISHED ${lane.key} pane=${lane.pane} status=${lane.status}${remote.has(lane.key) ? "; ended on its machine" : ""}; registry and worktrees preserved; no relaunch`,
       );
+    for (const lane of unchecked) {
+      const far = remote.get(lane.key);
+      failed = true;
+      lines.push(
+        `UNCHECKED ${lane.key} pane=${lane.pane} status=${lane.status}; may still be running, do not relaunch: ${typeof far === "object" ? far.unchecked : ""}`,
+      );
+    }
     if (result.unregistered.length) lines.push(`UNREGISTERED ${result.unregistered.join(" ")}`);
-    const drift = await driftCheck(rts, lanes, panes);
+    const drift = await driftCheck(rts, lanes, panes, remote);
     lines.push(...drift.lines);
     if (drift.failed) failed = true;
   }
