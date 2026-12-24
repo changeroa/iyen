@@ -16,8 +16,10 @@ const BILLED = /^(ANTHROPIC_|CLAUDE_CODE_USE_|AWS_BEARER_TOKEN_BEDROCK$)/;
 
 /** The provider's catalog does not list this model yet, so its limits are given here. */
 const LIMITS = { contextWindow: 1_000_000, maxTokens: 128_000 };
-/** Every reply reads the whole conversation again, so it is summarized long before the model's limit. */
-const COMPACT_AT = 200_000;
+/** Compaction defers to senpi defaults (reserveTokens=16384, scaled to ~40K on a 1M window
+ *  via reserveScalingEnabled, soft adaptive threshold at ~80%, speculative/idle/warm-anchor/grace-band
+ *  machinery around that). Earlier we set reserveTokens to ContextWindow - 200_000, which forced the
+ *  hard valve at 20% and structurally disabled every softer trigger above it. */
 /** Another program on this machine is called pi as well: OmO's own engine. Config `leadPi` gives the path of the right one. */
 const PI_VERSION = "1.11.0";
 const TEST_CALL = [
@@ -127,7 +129,6 @@ async function start(): Promise<number> {
   await mkdir(join(BASE, "agent"), { recursive: true, mode: 0o700 });
   await atomic(join(BASE, "agent/settings.json"), {
     retry: { enabled: false },
-    compaction: { reserveTokens: LIMITS.contextWindow - COMPACT_AT },
   });
   await atomic(join(BASE, "agent/models.json"), { providers: { [PROVIDER]: { modelOverrides: { [MODEL]: LIMITS } } } });
   const pi = spawn(path, leadArgs(), { cwd: root, env: { ...env, LEAD_NODE: process.execPath }, stdio: "inherit" });

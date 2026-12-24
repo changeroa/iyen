@@ -106,12 +106,11 @@ test("the lead does not start until the configuration turns it on", async (t) =>
   await assert.rejects(h.read("pi.args"), { code: "ENOENT" });
 });
 
-test("the conversation is summarized at 200,000 tokens, not at the model's limit", async (t) => {
+test("compaction defers to senpi defaults, with retry disabled", async (t) => {
   const h = await setup(t, SUBSCRIBED);
   await h.run();
-  const read = async (name: string) => JSON.parse(await h.read(`.dori/pi-lead/agent/${name}.json`));
-  const [limits] = Object.values((Object.values((await read("models")).providers)[0] as { modelOverrides: Record<string, { contextWindow: number }> }).modelOverrides);
-  assert.equal(limits.contextWindow - (await read("settings")).compaction.reserveTokens, 200_000);
+  const settings = JSON.parse(await h.read(".dori/pi-lead/agent/settings.json"));
+  assert.deepEqual(settings, { retry: { enabled: false } });
 });
 
 test("OmO's own engine, which is also called pi, is not started as the lead", async (t) => {
