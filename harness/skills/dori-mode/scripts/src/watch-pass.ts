@@ -8,12 +8,13 @@ import { silenceTick } from "./silence.ts";
 export const watchPass = (deps: FlowDeps, print: (line: string) => void): (() => Promise<void>) => {
   const unheard = new Set<string>();
   const named = new Map<string, string>();
+  const warned = new Map<string, string>();
   const told = new Map<string, string>();
   const sent = new Map<string, string>();
   return async () => {
     for (const tick of [
       () => remoteTick(deps, unheard, named),
-      () => watchTick(deps, unheard),
+      () => watchTick(deps, unheard, warned),
       () => silenceTick(deps, told, sent, unheard),
     ])
       for (const line of await tick().catch((e: unknown) => [`LANE_WATCH_WARN ${String(e).slice(0, 200)}`]))

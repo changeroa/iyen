@@ -1,9 +1,10 @@
 import { formatRef } from "../../../../src/runtime/types.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { statusOf } from "./registry.ts";
+import { remoteStates } from "./remote-lanes.ts";
 import { runtimesOf } from "./run.ts";
 import { procTable, resolveSession } from "./session-id.ts";
-import { listSessions, listWatched } from "./sessions.ts";
+import { isRemote, listSessions, listWatched } from "./sessions.ts";
 
 export type SyncRow = {
   readonly key: string;
@@ -12,7 +13,13 @@ export type SyncRow = {
   readonly session: string;
   readonly status: string;
 };
-export type SyncResult = { readonly rows: SyncRow[]; readonly drift: string[]; readonly unregistered: SyncRow[] };
+export type SyncResult = {
+  readonly rows: SyncRow[];
+  readonly drift: string[];
+  /** Lanes on a machine that could not be asked: neither live nor gone. */
+  readonly unchecked: string[];
+  readonly unregistered: SyncRow[];
+};
 
 export const syncRegistry = async (deps: FlowDeps, write: boolean): Promise<SyncResult> => {
   const rts = runtimesOf(deps);
@@ -25,7 +32,8 @@ export const syncRegistry = async (deps: FlowDeps, write: boolean): Promise<Sync
   const resolveDeps = { run: deps.run, sessionsDir: deps.config.sessionsDir, rts };
   for (const lane of lanes) {
     const session = lane.sessionRef ? live.get(formatRef(lane.sessionRef)) : undefined;
-    if (!session) drift.push(`${lane.key}: pane ${lane.pane ?? "(none)"} is gone but the lane is ${statusOf(lane)}`);
+    if (!session && !(lane.sessionRef && isRemote(lane.sessionRef)))
+      drift.push(`${lane.key}: pane ${lane.pane ?? "(none)"} is gone but the lane is ${statusOf(lane)}`);
     const hit = session
       ? await resolveSession(session.ref, session.cwd ?? "", table, resolveDeps)
       : { id: "", via: "none" };
@@ -41,6 +49,15 @@ export const syncRegistry = async (deps: FlowDeps, write: boolean): Promise<Sync
       session: hit.id ? `${hit.id} (${hit.via})` : (lane.session ?? "-"),
       status: statusOf(lane),
     });
+  }
+  // Asked after the writes above: a hub that takes its whole time limit must not make those records stale.
+  const remote = await remoteStates(deps, lanes);
+  const unchecked: string[] = [];
+  for (const lane of lanes) {
+    const far = remote.get(lane.key);
+    if (far === "ended") drift.push(`${lane.key}: pane ${lane.pane} has ended but the lane is ${statusOf(lane)}`);
+    else if (typeof far === "object")
+      unchecked.push(`${lane.key}: pane ${lane.pane} could not be checked and may still be running: ${far.unchecked}`);
   }
   const owned = new Set(lanes.flatMap((l) => (l.sessionRef ? [formatRef(l.sessionRef)] : [])));
   const skip = new Set([deps.config.leadPane, ...deps.config.ignorePanes]);
@@ -59,5 +76,5 @@ export const syncRegistry = async (deps: FlowDeps, write: boolean): Promise<Sync
       status: "unregistered",
     });
   }
-  return { rows, drift, unregistered };
+  return { rows, drift, unchecked, unregistered };
 };

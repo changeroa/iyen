@@ -5,9 +5,10 @@ import { AGENT_SESSION_KINDS, type SessionRef } from "../../../../src/runtime/ty
 import { type Lane, type Registry, sessionOf, StaleLaneError, statusOf, withStatus } from "./registry.ts";
 import { type ChosenRuntimes, type Clock, iso, type Runner, runtimesOf } from "./run.ts";
 import { sendVerified } from "./sessions.ts";
-import { checkDone, type SignalIo } from "./signals.ts";
+import { type Check, checkDone, type SignalIo } from "./signals.ts";
 import { hostAnswers, hostRunner, discoverWorktrees, unpushedWork } from "./lane-host.ts";
 import { laneProcesses, notItsTerminal, stopLeftovers } from "./lane-processes.ts";
+import { HOOK_TIMEOUT_MS } from "./silence.ts";
 import { Supervision } from "./supervision.ts";
 import { Lessons, type LessonInput } from "./lessons.ts";
 
@@ -51,6 +52,9 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, se
   return `LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${evidence}`;
 };
 
+/** Reasons quote program output, and `sendVerified` refuses text with a backtick or `$(`. */
+const sendable = (text: string): string => text.replaceAll("`", "'").replaceAll("$(", "$ (");
+
 export const objectDone = async (
   deps: FlowDeps,
   lane: Lane,
@@ -65,17 +69,15 @@ export const objectDone = async (
       runtimesOf(deps),
       deps.clock,
       ref,
-      `[LEAD] not done: ${reasons.join("; ")}; keep working, claim again when fixed`,
+      `[LEAD] not done: ${sendable(reasons.join("; "))}; keep working, claim again when fixed`,
     );
   return `LANE_NOT_DONE ${lane.key} ${reasons.join("; ")}`;
 };
 
-export const closeLane = async (
-  deps: FlowDeps,
-  lane: Lane,
-  note: string,
-  lesson?: Pick<LessonInput, "rule" | "evidence">,
-): Promise<{ readonly closed: boolean; readonly lines: string[] }> => {
+type Closed = { readonly closed: boolean; readonly lines: string[] };
+type CloseLesson = Pick<LessonInput, "rule" | "evidence">;
+
+export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, lesson?: CloseLesson): Promise<Closed> => {
   const foreign = await notItsTerminal(deps.run, lane, sessionOf(lane));
   if (foreign)
     return {
@@ -84,11 +86,24 @@ export const closeLane = async (
         `REFUSED ${lane.key}: ${foreign}. If the lane runs on another machine, set "sessionRef" in ${deps.registry.path(lane.key)} to {"runtime":"hc","id":"<machine>/<terminal>","hub":{"hc":"<the hub's hc command>","id":"<its address on the hub>"}} and close it again`,
       ],
     };
-  const exists = lane.outbox ? () => true : (deps.exists ?? existsSync);
   const checks = await checkDone(lane.done, deps.run, signalIo(deps, lane));
-  const lines = checks.map((c) => `SIGNAL ${c.ok ? "OK " : "NOT"} ${c.signal} -> ${c.detail}`);
   if (checks.some((c) => !c.ok))
-    return { closed: false, lines: [...lines, `REFUSED ${lane.key}: a Done signal is not live`] };
+    return { closed: false, lines: [...checks.map(signalLine), `REFUSED ${lane.key}: a Done signal is not live`] };
+  return closeChecked(deps, lane, note, checks, lesson);
+};
+
+const signalLine = (c: Check): string => `SIGNAL ${c.ok ? "OK " : "NOT"} ${c.signal} -> ${c.detail}`;
+
+/** Closes a lane whose terminal and Done signals the caller has just checked; nothing is asked a second time. */
+const closeChecked = async (
+  deps: FlowDeps,
+  lane: Lane,
+  note: string,
+  checks: readonly Check[],
+  lesson?: CloseLesson,
+): Promise<Closed> => {
+  const exists = lane.outbox ? () => true : (deps.exists ?? existsSync);
+  const lines = checks.map(signalLine);
   // Cost is recorded on a best-effort basis: a failing hook is printed and never keeps a verified lane open.
   try {
     const cost = await new Supervision({ ...deps, stateDir: deps.config.stateDir }, deps.config.supervision).close(
@@ -101,7 +116,9 @@ export const closeLane = async (
   const cleanup: string[] = [];
   const hook = deps.config.hooks.threadDone;
   if (hook && lane.thread !== "none") {
-    const r = await deps.run(fill(hook, { thread: lane.thread, text: note, key: lane.key }));
+    const r = await deps.run(fill(hook, { thread: lane.thread, text: note, key: lane.key }), {
+      timeoutMs: HOOK_TIMEOUT_MS,
+    });
     cleanup.push(r.code === 0 ? "thread marked done" : `thread hook failed: ${r.err.slice(0, 160)}`);
   }
   const ref = sessionOf(lane);
@@ -157,27 +174,31 @@ const settle = async (deps: FlowDeps, lane: Lane, evidence: string): Promise<str
   if (!(await hostAnswers(deps, lane))) return undefined;
   const blocked = await unpushedWork(deps, lane);
   if (blocked.length) return (await hostAnswers(deps, lane)) ? objectDone(deps, lane, blocked) : undefined;
-  const failing = (await checkDone(lane.done, deps.run, signalIo(deps, lane)))
-    .filter((c) => !c.ok)
-    .map((c) => `${c.signal} -> ${c.detail}`);
+  const checks = await checkDone(lane.done, deps.run, signalIo(deps, lane));
+  const failing = checks.filter((c) => !c.ok).map((c) => `${c.signal} -> ${c.detail}`);
   if (failing.length) return objectDone(deps, lane, failing);
   const verified = withStatus(lane, "verified-done", "Done signals read back live", iso(deps.clock));
   await deps.registry.write(verified);
-  const result = await closeLane(deps, verified, `Done: ${evidence}`);
-  if (!result.closed)
-    return objectDone(
-      deps,
-      (await deps.registry.read(lane.key)) ?? verified,
-      result.lines.filter((l) => l.startsWith("SIGNAL NOT")),
-    );
+  // No tick looks at a verified lane again, so a question that fails from here on would leave it open for good.
+  const result = await closeChecked(deps, verified, `Done: ${evidence}`, checks);
   return `LANE_CLOSED ${lane.key} ${result.lines.at(-1)?.split(" ").slice(2).join(" ") ?? ""}`;
 };
 
-/** A lane in `unheard` is on a machine that did not answer just now (remote-lanes.ts), so its claim waits. */
-export const watchTick = async (deps: FlowDeps, unheard: ReadonlySet<string> = new Set()): Promise<string[]> => {
+/**
+ * A lane in `unheard` is on a machine that did not answer just now (remote-lanes.ts), so its claim waits. `told` keeps a
+ * problem that lasts from being printed on every tick. A lane record that cannot be read is named by silenceTick.
+ */
+export const watchTick = async (
+  deps: FlowDeps,
+  unheard: ReadonlySet<string> = new Set(),
+  told = new Map<string, string>(),
+): Promise<string[]> => {
   const out: string[] = [];
-  for (const listed of await deps.registry.list()) {
-    if (statusOf(listed) !== "done-claimed" || !listed.claim) continue;
+  for (const listed of (await deps.registry.scan()).lanes) {
+    if (statusOf(listed) !== "done-claimed" || !listed.claim) {
+      told.delete(listed.key);
+      continue;
+    }
     let lane = listed;
     const claim = listed.claim;
     try {
@@ -189,11 +210,18 @@ export const watchTick = async (deps: FlowDeps, unheard: ReadonlySet<string> = n
       if (deps.clock.now() - Date.parse(claim.at) < windowMs(deps)) continue;
       if (unheard.has(lane.key)) continue;
       const settled = await settle(deps, lane, claim.evidence);
-      if (settled !== undefined) out.push(settled);
+      if (settled === undefined) continue;
+      out.push(settled);
+      told.delete(lane.key);
     } catch (error) {
-      // The lead objected or paused while the signals were read: the next tick judges the record as it is now.
-      if (!(error instanceof StaleLaneError)) throw error;
-      out.push(`LANE_CHANGED ${lane.key} ${error.message}`);
+      // Stale: the lead objected or paused while the signals were read. The next tick judges the record as it is now.
+      // Any other error is this lane's alone: thrown, it would lose the lines of the lanes before it.
+      const line =
+        error instanceof StaleLaneError
+          ? `LANE_CHANGED ${lane.key} ${error.message}`
+          : `LANE_WATCH_WARN ${lane.key} ${String(error).slice(0, 200)}`;
+      if (told.get(lane.key) !== line) out.push(line);
+      told.set(lane.key, line);
     }
   }
   return out;

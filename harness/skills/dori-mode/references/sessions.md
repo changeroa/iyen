@@ -53,7 +53,7 @@ One JSON file per lane under `<stateDir>/lanes/`, written atomically (temp file 
 | `status` | `working`, `done-claimed`, `verified-done`, `not-done`, `closed` |
 | `claim`, `objection`, `history` | what was claimed, what was objected, every status change |
 
-`dori sync` compares the registry with live panes and prints drift (a pane that is gone, a session id that changed, an empty `Done =` line). It never deletes anything. With `--write` it stores the session ids it found.
+`dori sync` compares the registry with live panes and prints drift (a pane that is gone, a session id that changed, an empty `Done =` line). A lane on a machine that could not be asked is `UNCHECKED`, not drift. It never deletes anything. With `--write` it stores the session ids it found.
 
 How the session id is found for a pane, in order:
 

@@ -5,6 +5,7 @@ import type { RuntimeKind, SessionInfo } from "../../../../src/runtime/types.ts"
 import type { DoriConfig } from "./config.ts";
 import { type BootLane, finished } from "./boot-monitors.ts";
 import { sessionOf } from "./registry.ts";
+import type { RemoteState } from "./remote-lanes.ts";
 import { ALIVE_STATUSES } from "./sessions.ts";
 
 /** Runtimes whose sessions sit in workspaces that `config.workspaces` filters on. hc has none: its group is a label. */
@@ -42,11 +43,13 @@ export const workspaceCheck = (
 /**
  * `DRIFT n=<count>`: lanes not finished (closed, verified-done, or a done report, the lanes VANISHED skips too) whose session the runtime's own probe reports `gone`. Only lanes the session list
  * no longer shows are probed, so a live lane costs no extra call; a probe that fails is named. Any drift or failed probe fails the boot.
+ * A lane in `remote` is on another machine and was asked for already.
  */
 export const driftCheck = async (
   rts: Runtimes,
   lanes: readonly BootLane[],
   sessions: readonly SessionInfo[],
+  remote: ReadonlyMap<string, RemoteState> = new Map(),
 ): Promise<{ readonly lines: string[]; readonly failed: boolean }> => {
   const live = new Set(sessions.map((s) => `${s.ref.runtime}:${s.ref.id}`));
   const gone: string[] = [];
@@ -55,6 +58,11 @@ export const driftCheck = async (
   for (const lane of lanes) {
     const ref = sessionOf(lane);
     if (!ref || finished(lane) || live.has(`${ref.runtime}:${ref.id}`)) continue;
+    const far = remote.get(lane.key);
+    if (far !== undefined) {
+      if (far === "ended") gone.push(lane.key);
+      continue;
+    }
     try {
       if ((await rts.for(ref).probe(ref)).status === "gone") gone.push(lane.key);
     } catch (e) {
