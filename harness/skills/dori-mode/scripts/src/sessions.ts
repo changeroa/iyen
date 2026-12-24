@@ -62,14 +62,20 @@ export const readScreen = async (rts: Runtimes, ref: SessionRef, lines?: number)
 /** States a runtime reports for a session whose agent is running. A screen read never stands in for these. */
 export const ALIVE_STATUSES: ReadonlySet<string> = new Set(["idle", "working", "blocked", "done", "error"]);
 
+/** An hc terminal of another machine, recorded by its hub address (`machine/t7`). */
+export const isRemote = (ref: SessionRef): boolean => ref.runtime === "hc" && ref.id.includes("/");
+
 /**
  * The agent's status word as the runtime lists it; undefined when the session runs no agent or is gone. An agent session
  * (omo-host) that sat idle past the host's eviction window is parked and no longer listed: it is probed, which resumes it.
  */
 export const agentStatus = async (rts: Runtimes, ref: SessionRef): Promise<string | undefined> => {
   const rt = rts.for(ref);
-  const listed = (await rt.list()).find((s) => s.ref.id === ref.id)?.status;
-  const status = listed ?? (AGENT_SESSION_KINDS.has(ref.runtime) ? (await rt.probe(ref)).status : undefined);
+  // hc lists only its own terminals; one on another machine is always probed.
+  const elsewhere = isRemote(ref);
+  const listed = elsewhere ? undefined : (await rt.list()).find((s) => s.ref.id === ref.id)?.status;
+  const status =
+    listed ?? (elsewhere || AGENT_SESSION_KINDS.has(ref.runtime) ? (await rt.probe(ref)).status : undefined);
   return status === "shell" || status === "gone" ? undefined : status;
 };
 

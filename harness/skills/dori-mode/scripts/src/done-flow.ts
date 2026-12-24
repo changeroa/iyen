@@ -28,6 +28,15 @@ const signalIo = (deps: FlowDeps, lane: Lane): SignalIo => ({
   ...deps.signalIo,
 });
 
+const HOST_TIMEOUT_MS = 60_000;
+/** Runs a program where the lane's files are: on its machine through the hub, or here. */
+export const hostRunner = (deps: FlowDeps, lane: Lane): Runner => {
+  const { outbox } = lane;
+  if (!outbox) return deps.run;
+  const prefix = [outbox.hc, "exec", ...(outbox.on ? ["--on", outbox.on] : []), "--"];
+  return (argv, opts) => deps.run([...prefix, ...argv], { timeoutMs: HOST_TIMEOUT_MS, ...opts });
+};
+
 const windowMs = (deps: FlowDeps): number => deps.config.closeAfterMin * 60_000;
 
 export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string): Promise<string> => {
@@ -87,13 +96,14 @@ export const discoverWorktrees = async (
 };
 
 export const unpushedWork = async (deps: FlowDeps, lane: Lane): Promise<string[]> => {
-  const exists = deps.exists ?? existsSync;
+  const run = hostRunner(deps, lane);
+  const exists = lane.outbox ? () => true : (deps.exists ?? existsSync);
   const reasons: string[] = [];
   // A lane that works directly in its cwd has no worktree of its own, and discoverWorktrees only
   // returns worktrees named after the lane key — so that lane used to be checked nowhere and its
   // uncommitted changes passed the close. When the lane does have its own worktree its work is
   // there, and cwd holds the human's checkout, which the lane must not be blocked on.
-  const owned = await discoverWorktrees(lane, deps.run, [deps.config.defaultCwd]);
+  const owned = await discoverWorktrees(lane, run, lane.outbox ? [] : [deps.config.defaultCwd]);
   const roots = owned.length ? owned : [lane.cwd ?? deps.config.defaultCwd];
   for (const wt of roots) {
     if (!exists(wt)) continue;
@@ -101,11 +111,16 @@ export const unpushedWork = async (deps: FlowDeps, lane: Lane): Promise<string[]
     // git state, which would hide the real objection underneath it. A worktree the lane owns is always
     // checked: if its git state cannot be read, that blocks the close (#42).
     if (!owned.length) {
-      const inside = await deps.run(["git", "-C", wt, "rev-parse", "--is-inside-work-tree"]);
+      const inside = await run(["git", "-C", wt, "rev-parse", "--is-inside-work-tree"]);
+      // Through the hub any code but git's own 128 is a failed call, not "no checkout".
+      if (lane.outbox && ![0, 128].includes(inside.code)) {
+        reasons.push(`unpushed work in ${wt} (git state unreadable)`);
+        continue;
+      }
       if (inside.code !== 0 || inside.out.trim() !== "true") continue;
     }
-    const dirty = await deps.run(["git", "-C", wt, "status", "--porcelain", "--untracked-files=no"]);
-    const ahead = await deps.run(["git", "-C", wt, "rev-list", "--count", "HEAD", "--not", "--remotes"]);
+    const dirty = await run(["git", "-C", wt, "status", "--porcelain", "--untracked-files=no"]);
+    const ahead = await run(["git", "-C", wt, "rev-list", "--count", "HEAD", "--not", "--remotes"]);
     if (dirty.code !== 0 || ahead.code !== 0) reasons.push(`unpushed work in ${wt} (git state unreadable)`);
     else if (dirty.out.trim() || Number(ahead.out.trim()) > 0) reasons.push(`unpushed work in ${wt}`);
   }
@@ -118,7 +133,7 @@ export const closeLane = async (
   note: string,
   lesson?: Pick<LessonInput, "rule" | "evidence">,
 ): Promise<{ readonly closed: boolean; readonly lines: string[] }> => {
-  const exists = deps.exists ?? existsSync;
+  const exists = lane.outbox ? () => true : (deps.exists ?? existsSync);
   const checks = await checkDone(lane.done, deps.run, signalIo(deps, lane));
   const lines = checks.map((c) => `SIGNAL ${c.ok ? "OK " : "NOT"} ${c.signal} -> ${c.detail}`);
   if (checks.some((c) => !c.ok))
@@ -147,8 +162,9 @@ export const closeLane = async (
     if (!closed.endsWith("not closed")) cleanup.push(await stopLeftovers(deps.run, procs));
   }
   const root = lane.cwd ?? deps.config.defaultCwd;
-  for (const wt of (await discoverWorktrees(lane, deps.run, [deps.config.defaultCwd])).filter(exists)) {
-    const r = await deps.run(["git", "-C", root, "worktree", "remove", wt]);
+  const run = hostRunner(deps, lane);
+  for (const wt of (await discoverWorktrees(lane, run, lane.outbox ? [] : [deps.config.defaultCwd])).filter(exists)) {
+    const r = await run(["git", "-C", root, "worktree", "remove", wt]);
     cleanup.push(r.code === 0 ? `worktree ${wt} removed` : `worktree ${wt} kept: ${r.err.slice(0, 120)}`);
   }
   const at = iso(deps.clock);
@@ -214,6 +230,8 @@ export const watchTick = async (deps: FlowDeps): Promise<string[]> => {
         out.push(`LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${claim.evidence}`);
       }
       if (deps.clock.now() - Date.parse(claim.at) < windowMs(deps)) continue;
+      // Its machine cannot be asked right now: that is no reason to send the work back, so the claim waits.
+      if (lane.outbox && (await hostRunner(deps, lane)(["true"])).code !== 0) continue;
       out.push(await settle(deps, lane, claim.evidence));
     } catch (error) {
       // The lead objected or paused while the signals were read: the next tick judges the record as it is now.

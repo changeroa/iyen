@@ -51,5 +51,7 @@ export type Lane = {
   readonly lastSupervisionError?: string | undefined;
   /** The moment (last report, or start) whose two silent hours were already told to the thread, so each silence is told once. */
   readonly silenceAlertedFor?: string | undefined;
+  /** A lane on another machine reports through outbox.ts: the hub's `hc`, the machine's name there, the script the lane runs and the file it writes. */
+  readonly outbox?: { readonly hc: string; readonly on?: string; readonly tool: string; readonly path: string };
   readonly receipt?: unknown;
 };

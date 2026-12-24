@@ -10,6 +10,7 @@ import { underLock } from "./heavy-lock.ts";
 import { lead } from "./iyen-lead.ts";
 import { ensureIyenSpace } from "./iyen-space.ts";
 import { launchLane } from "./launch.ts";
+import { installOutbox, outboxPaths } from "./outbox.ts";
 import { Registry } from "./registry.ts";
 import { ChosenRuntimes, realClock, run } from "./run.ts";
 import { isOpsCommand, opsUsageLines, runOps } from "./iyen-ops/index.ts";
@@ -74,7 +75,9 @@ async function runLaunch(rest: string[]) {
       "Run this draft from the oracle-1 hub with IYEN_LAUNCH_HUB=oracle-1",
     );
   }
-  const hc = process.env["IYEN_HC_BIN"] || "hc";
+  const configuredHc = process.env["IYEN_HC_BIN"] || "hc";
+  // The lane record keeps this command, and the watch that uses it may run with another PATH.
+  const hc = Bun.which(configuredHc) ?? configuredHc;
   const checkAdmission = () => admitWorker({ task, machine, agent }, policy, makeResourceProbes({ hc, routes }));
   if (values["dry-run"]) {
     console.log(JSON.stringify({ dryRun: true, admitted: true, evidence: await checkAdmission() }));
@@ -110,12 +113,16 @@ async function runLaunch(rest: string[]) {
       );
     // Every lane runs on the hub's core or one it routes to (`--on`), never on the lead's machine: the agent reads the
     // brief by path, so it gets a copy under its machine's home, since the lead's path may not exist there (another OS,
-    // another user). The footer's dori commands still run only on the lead.
+    // another user). Its report and claim-done are a script beside that copy, except on the lead's own machine,
+    // where the footer calls this CLI by path.
     const on = remote ? ["--on", remote] : [];
     const home = await run([hc, "exec", ...on, "--", "printenv", "HOME"]);
     if (home.code !== 0 || !home.out.trim().startsWith("/"))
       throw new AdmissionError("PLACEMENT_UNAVAILABLE", `Cannot read the home folder on ${machine}`, evidence);
-    const agentBrief = `${home.out.trim()}/.dori/briefs/${key}.md`;
+    const briefs = `${home.out.trim()}/.dori/briefs`;
+    const agentBrief = `${briefs}/${key}.md`;
+    const outbox =
+      machine === "macmini" ? undefined : { hc, ...(remote ? { on: remote } : {}), ...outboxPaths(briefs, key) };
     let space: string;
     try {
       space = (await ensureIyenSpace(hc, remote)).id;
@@ -135,9 +142,16 @@ async function runLaunch(rest: string[]) {
       // are on PATH only in a login shell there.
       { placement: { space, ...(remote ? { machine: remote } : {}) }, shell: ["bash", "-l"] },
     );
+    // Recorded with its machine's name: the hub's own terminals have none, and a bare `t7` is one of the lead's machine.
+    const createSession = runtime.create.bind(runtime);
+    runtime.create = async (spec) => {
+      const ref = await createSession(spec);
+      return { ...ref, id: remote ? ref.id : `${machine}/${ref.id}`, hub: { hc, id: ref.id } };
+    };
     // The final brief is written by launchLane just before start.
     const startAgent = runtime.start.bind(runtime);
     runtime.start = async (ref, command) => {
+      if (outbox) await installOutbox(outbox, key);
       const copy = Bun.spawn([hc, "file", "write", ...on, agentBrief], {
         stdin: Bun.file(brief),
         stdout: "ignore",
@@ -159,6 +173,7 @@ async function runLaunch(rest: string[]) {
         brief,
         agentBrief,
         done,
+        ...(outbox ? { outbox } : {}),
         ...(thread !== undefined ? { thread } : {}),
         ...(cwd !== undefined ? { cwd } : {}),
         ...(model !== undefined ? { model } : {}),

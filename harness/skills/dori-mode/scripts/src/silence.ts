@@ -24,9 +24,13 @@ const lastHeard = (lane: Lane, reports: Reports): { readonly at: number; readonl
 /**
  * One message in the work thread of each lane that has not reported for two hours. The moment it was silent since is
  * stored on the lane once the hook has succeeded, so neither the next tick nor a restarted watch repeats it, and a failed
- * send is tried again. `told` keeps a problem that lasts from being printed on every tick.
+ * send is tried again. A lane in `unheard` may have reported on a machine that cannot be asked now, so it waits. `told` keeps a problem that lasts from being printed on every tick.
  */
-export const silenceTick = async (deps: FlowDeps, told = new Map<string, string>()): Promise<string[]> => {
+export const silenceTick = async (
+  deps: FlowDeps,
+  told = new Map<string, string>(),
+  unheard: ReadonlySet<string> = new Set(),
+): Promise<string[]> => {
   const out: string[] = [];
   const problem = (lane: Lane, text: string): void => {
     if (told.get(lane.key) !== text) out.push(`LANE_SILENT_WARN ${lane.key} ${text}`);
@@ -34,7 +38,7 @@ export const silenceTick = async (deps: FlowDeps, told = new Map<string, string>
   };
   const reports = new Reports(deps.config.stateDir);
   for (const lane of await deps.registry.open()) {
-    if (!["working", "not-done"].includes(statusOf(lane)) || lane.thread === "none") continue;
+    if (!["working", "not-done"].includes(statusOf(lane)) || lane.thread === "none" || unheard.has(lane.key)) continue;
     let heard: ReturnType<typeof lastHeard>;
     try {
       heard = lastHeard(lane, reports);

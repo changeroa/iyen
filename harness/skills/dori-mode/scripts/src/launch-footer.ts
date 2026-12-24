@@ -45,14 +45,47 @@ export const leadSendArgv = (kind: string | undefined, leadPane: string): readon
         ? ["herdr", "pane", "send-text", leadPane]
         : undefined;
 
+const identityLines = (identities: DoriConfig["repoIdentities"]): string[] =>
+  Object.keys(identities).length
+    ? [
+        "- Before committing, set the repository's identity below for that command only; never change the global Git identity. For a repository not listed, ask the lead for its identity before the first commit.",
+        ...Object.entries(identities).map(
+          ([repo, identity]) =>
+            `  - ${repo}: git -c user.name=${quoteForPane(identity.name)} -c user.email=${quoteForPane(identity.email)} commit ...`,
+        ),
+      ]
+    : [];
+
+/** The footer of a lane on another machine: only `tool`, a script on that machine, and nothing of the lead's. */
+const remoteFooter = (lane: Lane, tool: string, identities: DoriConfig["repoIdentities"] = {}): string => {
+  const run = `sh ${shellQuote(tool)}`;
+  return [
+    "",
+    FOOTER_START,
+    FOOTER_HEADING,
+    `- Key: ${lane.key}. Work thread: ${lane.thread}.`,
+    `- Done = ${lane.done}. The lane closes only when every signal reads back live.`,
+    `- Persist each milestone, blocker, question, halt and completion with ${run} report ${lane.key} --kind milestone|blocker|question|halted|done --text "what, with evidence links". It is recorded on this machine and the lead fetches it. Never send it to a pane.`,
+    ...identityLines(identities),
+    "- This machine has no dori command, so the lead runs verify-pr: report the PR number as a milestone before you claim PR work done.",
+    "- Report each completed push, merge or deploy as a milestone with its receipt. After a crash or a resume read the live remote state before you repeat one.",
+    `- Supervision ceilings: ${JSON.stringify(lane.budget ?? {})}. A breach marks blocked and alerts; it never kills the agent. Report a blocker and wait for the lead's decision rather than overriding the ceiling.`,
+    "- For deployment briefs verify each target version and behavior checks; report partial or otherwise unverified results as blockers, not done claims.",
+    `- When done, with every change pushed: ${run} claim-done ${lane.key} --evidence "<merge SHA, closed issue, version>". Then stay idle; an objection arrives here as [LEAD] not done.`,
+    FOOTER_END,
+    "",
+  ].join("\n");
+};
+
 export const footer = (
   lane: Lane,
   leadPane: string,
   identities: DoriConfig["repoIdentities"] = {},
   cli: string = CLI,
   leadSend: readonly string[] | "inbox" | undefined = undefined,
-): string =>
-  [
+): string => {
+  if (lane.outbox) return remoteFooter(lane, lane.outbox.tool, identities);
+  return [
     "",
     FOOTER_START,
     FOOTER_HEADING,
@@ -62,15 +95,7 @@ export const footer = (
       ? `- Persist each milestone, blocker, question, halt and completion with ${cli} report ${lane.key} --kind milestone|blocker|question|halted|done --text "what, with evidence links". This journals and queues it for the lead. Never send the printed line to a pane.`
       : `- Persist each milestone, blocker, question, halt and completion with ${cli} report ${lane.key} --kind milestone|blocker|question|halted|done --text "what, with evidence links". It appends reports.jsonl and prints the human [REPORT] line; ${leadSend ? `send that line to the lead as this argv array (the line as its last element), never a shell string: ${JSON.stringify([...leadSend, "[REPORT] ..."])}${leadSend[2] === "send-text" ? ` then ${JSON.stringify(["herdr", "pane", "send-keys", leadPane, "enter"])}` : ""}` : `send that line to pane ${leadPane || "(lead pane)"} as an argv array, never a shell string`}.`,
     `- The same report also updates this lane on the DUI board (dui.iyen.dev "지금 하는 일") in the background; blocker shows as blocked, question as waiting on the owner. Nothing else to do, and a DUI failure never blocks the lane.`,
-    ...(Object.keys(identities).length
-      ? [
-          "- Before committing, set the repository's identity below for that command only; never change the global Git identity. For a repository not listed, ask the lead for its identity before the first commit.",
-          ...Object.entries(identities).map(
-            ([repo, identity]) =>
-              `  - ${repo}: git -c user.name=${quoteForPane(identity.name)} -c user.email=${quoteForPane(identity.email)} commit ...`,
-          ),
-        ]
-      : []),
+    ...identityLines(identities),
     `- Before claiming PR work done, run ${cli} verify-pr <owner/repo> <number>. A PR with source fix commits must change a test or carry a "No test: <reason>" line in its body; a fix commit without its own test is a warning. Run the printed UI test loop at the reported head before calling those tests stable.`,
     `- After each completed step: ${cli} checkpoint ${lane.key} --step <unique-step> --result <result> --evidence <path-or-URL> [--remote-effect <completed-push/merge/deploy-receipt>] (one flag per receipt).`,
     `- On resume, run ${cli} checkpoints ${lane.key} before doing work. Never repeat a recorded remote side effect. If a crash may have happened between the remote action and checkpoint, read the live remote receipt first and use the service's idempotency key; a local journal cannot make that remote action atomic.`,
@@ -80,6 +105,7 @@ export const footer = (
     FOOTER_END,
     "",
   ].join("\n");
+};
 
 export const quoteForPane = (arg: string): string =>
   /^[\w./:@=-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;

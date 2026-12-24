@@ -122,6 +122,7 @@ function core(t, doc) {
     calls: () => readFileSync(files.CALLS, 'utf8').trim().split('\n').map(line => JSON.parse(line)),
     spaces: () => JSON.parse(readFileSync(files.DOC, 'utf8')).value.spaces,
     copy: () => readFileSync(files.COPY, 'utf8'),
+    lane: key => JSON.parse(readFileSync(join(dir, 'state/lanes', `${key}.json`), 'utf8')),
   };
 }
 
@@ -188,6 +189,16 @@ test('iyen launch places a remote lane in that machine\'s iyen space and gives i
   assert.equal(a.session, 'jomarchy/t1');
   assert.deepEqual(c.calls().find(([command]) => command === 'file'), ['file', 'write', '--on', 'jomarchy', '/home/tester/.dori/briefs/remote-a.md']);
   assert.ok(c.copy().includes('brief of remote-a'));
+  // The footer's commands are a script on that machine; nothing there names a path of this one.
+  const tool = '/home/tester/.dori/briefs/remote-a.sh';
+  const outbox = '/home/tester/.dori/briefs/remote-a.outbox';
+  const install = c.calls().find(args => args[0] === 'exec' && args.includes(tool));
+  assert.deepEqual(install.slice(0, 5), ['exec', '-i', '--on', 'jomarchy', '--']);
+  assert.ok(c.copy().includes(`sh ${tool} report remote-a `) && c.copy().includes(`sh ${tool} claim-done remote-a `));
+  assert.ok(!c.copy().includes(fileURLToPath(new URL('../../', import.meta.url))));
+  const lane = c.lane('remote-a');
+  assert.deepEqual(lane.outbox, { hc: join(c.dir, 'hc'), on: 'jomarchy', tool, path: outbox });
+  assert.deepEqual([lane.sessionRef.id, lane.sessionRef.hub], ['jomarchy/t1', { hc: join(c.dir, 'hc'), id: 'jomarchy/t1' }]);
   const send = JSON.stringify(c.calls().find(([command]) => command === 'send'));
   assert.ok(send.includes('/home/tester/.dori/briefs/remote-a.md'));
   assert.ok(!send.includes(a.brief));
@@ -216,6 +227,10 @@ test('iyen launch on the hub itself (oracle-1) runs a login bash there and gives
   assert.ok(!run.includes('/bin/zsh'));
   assert.deepEqual(c.calls().find(([command]) => command === 'file'), ['file', 'write', '/home/tester/.dori/briefs/hub-a.md']);
   assert.ok(c.copy().includes('brief of hub-a'));
+  // Its terminal has a bare number on the hub, so the record says whose number it is.
+  const lane = c.lane('hub-a');
+  assert.deepEqual([lane.hcTerminal, lane.sessionRef.hub], ['oracle-1/t1', { hc: join(c.dir, 'hc'), id: 't1' }]);
+  assert.deepEqual(lane.outbox, { hc: join(c.dir, 'hc'), tool: '/home/tester/.dori/briefs/hub-a.sh', path: '/home/tester/.dori/briefs/hub-a.outbox' });
   const send = JSON.stringify(c.calls().find(([command]) => command === 'send'));
   assert.ok(send.includes('/home/tester/.dori/briefs/hub-a.md'));
   assert.ok(!send.includes(brief));
