@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { HcRuntime } from "../../../../src/runtime/hc/index.ts";
+import { launchStatus } from "../src/launch-finished.ts";
 import { launchLane } from "../src/launch.ts";
+import { ChosenRuntimes } from "../src/run.ts";
 import { Reports } from "../src/reports.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
@@ -55,3 +58,31 @@ for (const check of [1, 2]) {
     }
   }
 }
+
+test("launchStatus reads a remote hc session through the hub: live is its status, unknown or finished is gone", async () => {
+  const terms: Record<string, Record<string, unknown>> = {
+    "jomarchy/t4r": {
+      address: "jomarchy/t4r",
+      state: "live",
+      status: { state: "working", app: "pi" },
+      foreground: { name: "pi", argv: ["pi"], pid: 7 },
+    },
+    "jomarchy/t4s": { address: "jomarchy/t4s", state: "finished", exit_code: 0 },
+  };
+  const runtime = new HcRuntime(async (_cmd, argv) => {
+    const [command, id] = argv.filter((a) => a !== "--json");
+    // This core's list mirrors the remote rows; the runtime's list keeps only local ones.
+    if (command === "ls") return { code: 0, stdout: JSON.stringify({ terminals: Object.values(terms) }), stderr: "" };
+    const term = command === "get" && id !== undefined ? terms[id] : undefined;
+    if (term) return { code: 0, stdout: JSON.stringify(term), stderr: "" };
+    return { code: 3, stdout: "", stderr: JSON.stringify({ error: { kind: "not_found", message: "no terminal" } }) };
+  });
+  const rts = new ChosenRuntimes(
+    () => ({ kind: "hc", source: "config" }),
+    () => runtime,
+  );
+  const status = (id: string) => launchStatus(rts, { runtime: "hc", id });
+  expect(await status("jomarchy/t4r")).toEqual({ status: "working" });
+  expect(await status("jomarchy/t4s")).toEqual({ status: "gone" });
+  expect(await status("jomarchy/t9")).toEqual({ status: "gone" });
+});

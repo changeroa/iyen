@@ -1,12 +1,14 @@
 #!/usr/bin/env bun
 import { mkdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { HcRuntime } from "../../../../src/runtime/hc/index.ts";
 import { admitWorker, AdmissionError } from "../../../../../runtime/launch/admission.mjs";
 import { makeResourceProbes } from "../../../../../runtime/launch/netdata.mjs";
 import { loadConfig } from "./config.ts";
 import { underLock } from "./heavy-lock.ts";
+import { lead } from "./iyen-lead.ts";
+import { ensureIyenSpace } from "./iyen-space.ts";
 import { launchLane } from "./launch.ts";
 import { Registry } from "./registry.ts";
 import { ChosenRuntimes, realClock, run } from "./run.ts";
@@ -25,6 +27,7 @@ function printUsage() {
     "usage: iyen <command> [args]",
     "",
     "commands:",
+    "  (none)   Start or reattach this machine's lead (same as iyen lead)",
     "  launch   Start a worker lane on a target machine",
     ...opsUsageLines(),
     "",
@@ -88,53 +91,73 @@ async function runLaunch(rest: string[]) {
     // A remote lane starts in a directory of that machine; the lead's default cwd does not exist there.
     if (remote && cwd === undefined)
       throw new AdmissionError("PLACEMENT_UNAVAILABLE", "A remote launch needs --cwd on the target machine", evidence);
-    if (agent !== config.agentCommand[0])
+    // The production config names the lead's own agent (omo). pi is started with its own command, so an admitted pi
+    // worker needs no config of its own; any other agent must still be the configured command. The config may give that
+    // command by a path that only the lead's machine has, so the worker is started by name from the target's login shell.
+    const [configured = "", ...agentArgs] = config.agentCommand;
+    // The space is chosen below, on any machine; hooks.laneLaunched places only the lead machine's own lanes.
+    const { laneLaunched: _, ...hooks } = config.hooks;
+    const worker = {
+      ...config,
+      hooks,
+      agentCommand: agent === "pi" ? ["pi", "{prompt}"] : [basename(configured), ...agentArgs],
+    };
+    if (agent !== worker.agentCommand[0])
       throw new AdmissionError(
         "PLACEMENT_UNAVAILABLE",
         "Configured worker command does not match the admitted agent",
         evidence,
       );
-    const space = process.env["IYEN_HERDR_SPACE"];
-    if (!space)
+    // Every lane runs on the hub's core or one it routes to (`--on`), never on the lead's machine: the agent reads the
+    // brief by path, so it gets a copy under its machine's home, since the lead's path may not exist there (another OS,
+    // another user). The footer's dori commands still run only on the lead.
+    const on = remote ? ["--on", remote] : [];
+    const home = await run([hc, "exec", ...on, "--", "printenv", "HOME"]);
+    if (home.code !== 0 || !home.out.trim().startsWith("/"))
+      throw new AdmissionError("PLACEMENT_UNAVAILABLE", `Cannot read the home folder on ${machine}`, evidence);
+    const agentBrief = `${home.out.trim()}/.dori/briefs/${key}.md`;
+    let space: string;
+    try {
+      space = (await ensureIyenSpace(hc, remote)).id;
+    } catch (e) {
       throw new AdmissionError(
         "PLACEMENT_UNAVAILABLE",
-        "Set IYEN_HERDR_SPACE to the existing local iyen space ID",
+        `Cannot open the iyen space on ${machine}: ${e instanceof Error ? e.message : String(e)}`,
         evidence,
       );
+    }
     const runtime = new HcRuntime(
       async (_cmd, argv) => {
         const result = await run([hc, ...argv]);
         return { code: result.code, stdout: result.out, stderr: result.err };
       },
-      // The lead's $SHELL may not exist on the target, and agents installed per user (mise, bun) are on PATH only in a
-      // login shell there.
-      remote ? { placement: { space, machine: remote }, shell: ["bash", "-l"] } : { placement: { space } },
+      // The lead's $SHELL may not exist on the target (oracle-1 has no zsh), and agents installed per user (mise, bun)
+      // are on PATH only in a login shell there.
+      { placement: { space, ...(remote ? { machine: remote } : {}) }, shell: ["bash", "-l"] },
     );
-    if (remote) {
-      // The agent reads the brief by path, so the final brief (written by launchLane just before start) goes to the
-      // same path on the target. The footer's dori commands still run only on the lead.
-      const startAgent = runtime.start.bind(runtime);
-      runtime.start = async (ref, command) => {
-        const copy = Bun.spawn([hc, "file", "write", "--on", remote, brief], {
-          stdin: Bun.file(brief),
-          stdout: "ignore",
-          stderr: "pipe",
-        });
-        if ((await copy.exited) !== 0)
-          throw new Error(`brief copy to ${remote} failed: ${(await new Response(copy.stderr).text()).trim()}`);
-        return startAgent(ref, command);
-      };
-    }
+    // The final brief is written by launchLane just before start.
+    const startAgent = runtime.start.bind(runtime);
+    runtime.start = async (ref, command) => {
+      const copy = Bun.spawn([hc, "file", "write", ...on, agentBrief], {
+        stdin: Bun.file(brief),
+        stdout: "ignore",
+        stderr: "pipe",
+      });
+      if ((await copy.exited) !== 0)
+        throw new Error(`brief copy to ${machine} failed: ${(await new Response(copy.stderr).text()).trim()}`);
+      return startAgent(ref, command);
+    };
     const rts = new ChosenRuntimes(
       () => ({ kind: "hc", source: "config" }),
       () => runtime,
     );
     const result = await launchLane(
-      { config, rts, run, clock: realClock, registry: new Registry(config.stateDir) },
+      { config: worker, rts, run, clock: realClock, registry: new Registry(config.stateDir) },
       {
         key,
         title,
         brief,
+        agentBrief,
         done,
         ...(thread !== undefined ? { thread } : {}),
         ...(cwd !== undefined ? { cwd } : {}),
@@ -150,7 +173,14 @@ async function runLaunch(rest: string[]) {
 
 async function main(args: string[]) {
   const [command, ...rest] = args;
-  if (!command || command === "help" || command === "-h" || command === "--help") {
+  // Bare `iyen` and `iyen lead` open the lead; `iyen lead <action>` is an ops command below.
+  if (command === undefined || (command === "lead" && rest.length === 0)) return lead();
+  if (
+    command === "help" ||
+    command === "-h" ||
+    command === "--help" ||
+    (command === "lead" && rest.includes("--help"))
+  ) {
     printUsage();
     return;
   }
