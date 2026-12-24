@@ -8,7 +8,7 @@ launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖�
 
 | 서비스 | 시각 | 실행하는 파일 | 그 파일이 부르는 것 |
 |---|---|---|---|
-| `com.iyen.dori.stall-sweep` | 1800초마다 | `/opt/homebrew/opt/node@24/bin/node ~/.dori/runtime/stall-sweep.mjs` | `runtime/ticket-thread.mjs`, `linear-decisions.mjs`, `inbox.mjs` |
+| `com.iyen.dori.stall-sweep` | 1800초마다 | `/opt/homebrew/opt/node@24/bin/node ~/.dori/runtime/stall-sweep.mjs` | `runtime/ticket-thread.mjs`, `linear-decisions.mjs`, `inbox.mjs`, `bridge-turn-state.mjs`, `oracle-read.mjs` |
 | `com.iyen.dori.cron.fomodang-ig-reels` | 11:55, 14:55, 17:55 | `/bin/bash ~/.dori/cron/bin/run-job fomodang-ig-reels` | `cron/jobs/fomodang-ig-reels/prompt.md`, `cron/lib/ig-post-reel.mjs`, `cron/lib/reel-queue.mjs` |
 
 지켜야 할 것:

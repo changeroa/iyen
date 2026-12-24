@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canCheckHandoff, parseTurnStates} from './bridge-turn-state.mjs';
+import {canCheckHandoff, parseTurnStates, threadStatus} from './bridge-turn-state.mjs';
 
 const now = 1797818400000;
 const a = {channel:'CTEST', thread:'1797817000.000001', receivedAt:now-3000, mention:'msg-a'};
@@ -38,4 +38,15 @@ test('unknown does not mean idle; a complete fresh snapshot restores eligibility
   assert.equal(canCheckHandoff(states,key(a)),false);
  }
  assert.equal(canCheckHandoff(complete(idle('plan'), {...row, updatedAt:now-29_999}),key(a)),true);
+});
+
+test('a thread is busy while a turn runs or waits there, idle only when every role reports', () => {
+ const status = (key, ...rows) => threadStatus(rows.map(x=>`${x.role}\t${JSON.stringify(x)}`).join('\n'), key, now);
+ const plan = idle('plan'), other = 'CTEST/1797817002.000003';
+ assert.equal(status(key(a), ...otherRoles, plan, row), 'busy');
+ assert.equal(status(key(b), ...otherRoles, plan, row), 'busy');
+ assert.equal(status(other, ...otherRoles, plan, row), 'idle');
+ assert.equal(status(key(b), row), 'busy');
+ assert.equal(status(other, row), 'unknown');
+ assert.equal(status(key(b), ...otherRoles, plan, {...row, updatedAt:now-30_000}), 'unknown');
 });
