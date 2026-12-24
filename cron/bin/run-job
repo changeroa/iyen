@@ -235,7 +235,14 @@ if [ "$CONFIRM_SLACK" = 1 ] && [ -f "$GATE_PENDING" ]; then
     "$GATE_STATE" "$GATE_PENDING" || fail "JOB_FAILED: policy no-reply checkpoint invalid"
 fi
 if [ -f "$GATE_PENDING" ]; then mv "$GATE_PENDING" "$GATE_STATE" || fail "gate state commit failed"; fi
-if [ -n "$PARTIAL" ]; then log "partial delivery ts=$SENT"; fail "$PARTIAL (본문은 ${TARGET:-없음}에 전달됨 ts=${SENT:-없음})"; fi
+if [ -n "$PARTIAL" ]; then
+  log "partial delivery ts=$SENT"
+  # A delivered body covers today's missed round, although the run is still reported as failed.
+  if [ -z "$REPLAY" ] && [ -n "$SENT" ] && [ "$REPLAY_MISSED" = 1 ] && [ -z "$REPLAY_QUEUE" ]; then
+    missed close-today "$TS" || log "missed round status not saved"
+  fi
+  fail "$PARTIAL (본문은 ${TARGET:-없음}에 전달됨 ts=${SENT:-없음})"
+fi
 if [ -n "$REPLAY" ]; then
   # The agent's answer does not prove publication; the queue does.
   [ -z "$REPLAY_QUEUE" ] || missed published "$REPLAY" "$REPLAY_QUEUE" || fail "JOB_FAILED: replay_not_published $REPLAY"

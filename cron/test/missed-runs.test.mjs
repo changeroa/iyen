@@ -59,7 +59,7 @@ async function fixture() {
 const fs = require('fs'), args = process.argv.slice(2), env = process.env;
 if (args.includes('--no-tools')) { if (env.FAKE_OFFLINE) { console.error('fetch failed'); process.exit(1); } console.log('DORI_MODEL_OK'); }
 else { fs.appendFileSync(env.FAKE_CALLS, JSON.stringify({prompt: args.at(-1)}) + '\\n');
-  console.log(env.FAKE_AGENT_FAIL ? 'JOB_FAILED: nope' : 'NO_REPLY'); }
+  console.log(env.FAKE_AGENT_FAIL ? 'JOB_FAILED: nope' : env.FAKE_AGENT_OUT || 'NO_REPLY'); }
 `);
   await chmod(join(root, 'omo'), 0o755);
   const env = extra => ({...process.env, DORI_CRON_ROOT: root, DORI_OMO_BIN: join(root, 'omo'), FAKE_CALLS: join(root, 'calls'),
@@ -71,7 +71,7 @@ else { fs.appendFileSync(env.FAKE_CALLS, JSON.stringify({prompt: args.at(-1)}) +
   const restore = () => rm(join(root, 'state/model-selection.json'), {force: true});
   const calls = async () => (await readFile(join(root, 'calls'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(JSON.parse);
   const round = () => listRounds(join(root, 'state'))[0];
-  return {root, run, replay, restore, calls, round};
+  return {root, spawn, run, replay, restore, calls, round};
 }
 
 test('a run without a model is recorded, stays missed offline, and is replayed exactly once', async () => {
@@ -183,6 +183,28 @@ test('a successful run of a queued job does not close another slot', async () =>
   expect(await f.run()).toBe(0);
   expect(f.round().status).toBe('missed');
 });
+
+// slack_send reaches fixed macOS paths, so these run a copy of the runner with a fake sender.
+for (const [name, out, extra, after] of [
+  ['a delivered body', 'JOB_PARTIAL: one source\nbody', {}, 'done'],
+  ['NO_REPLY', 'JOB_PARTIAL: one source\nNO_REPLY', {}, 'missed'],
+  ['an empty body', 'JOB_PARTIAL: one source', {}, 'missed'],
+  ['no target', 'JOB_PARTIAL: one source\nbody', {TARGET: ''}, 'missed'],
+  ['a failed delivery', 'JOB_PARTIAL: one source\nbody', {FAKE_SEND_FAIL: '1'}, 'missed'],
+  ['a queued job', 'JOB_PARTIAL: one source\nbody', {REPLAY_QUEUE: 'queue.json'}, 'missed'],
+]) {
+  test(`a manual JOB_PARTIAL run with ${name} leaves today's round ${after}`, async () => {
+    const f = await fixture(), {TARGET = 'C1', REPLAY_QUEUE = '', ...env} = extra;
+    await writeFile(join(f.root, 'jobs/check/job.env'), `TARGET=${TARGET}\nREPLAY_QUEUE=${REPLAY_QUEUE}\n`, {flag: 'a'});
+    const runner = (await readFile(join(cron, 'bin/run-job'), 'utf8'))
+      .replace('$(cd "$(dirname "$0")/../lib" && pwd)', join(cron, 'lib'))
+      .replace(/^slack_send\(\) \{.*?^\}$/ms, 'slack_send() { [ -z "${FAKE_SEND_FAIL:-}" ] && echo 111.222; }');
+    await writeFile(join(f.root, 'runner'), runner);
+    recordMissed(join(f.root, 'state'), 'check', `${kstDay()}T00:00`, 'no_available_model');
+    expect(await f.spawn(['/bin/bash', join(f.root, 'runner'), 'check'], {FAKE_AGENT_OUT: out, ...env})).toBe(1);
+    expect(f.round().status).toBe(after);
+  });
+}
 
 // --- the actual publisher: how often it calls the publish API during a replay
 async function publish(status, listed) {
