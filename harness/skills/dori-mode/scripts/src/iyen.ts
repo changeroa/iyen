@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { HcRuntime } from "../../../../src/runtime/hc/index.ts";
 import { admitWorker, AdmissionError } from "../../../../../runtime/launch/admission.mjs";
 import { makeResourceProbes } from "../../../../../runtime/launch/netdata.mjs";
-import { loadConfig } from "./config.ts";
+import { ConfigError, expandHome, loadConfig } from "./config.ts";
 import { underLock } from "./heavy-lock.ts";
 import { lead } from "./iyen-lead.ts";
 import { ensureIyenSpace } from "./iyen-space.ts";
@@ -78,13 +78,22 @@ async function runLaunch(rest: string[]) {
   const configuredHc = process.env["IYEN_HC_BIN"] || "hc";
   // The lane record keeps this command, and the watch that uses it may run with another PATH.
   const hc = Bun.which(configuredHc) ?? configuredHc;
-  const checkAdmission = () => admitWorker({ task, machine, agent }, policy, makeResourceProbes({ hc, routes }));
+  const config = await loadConfig();
+  // A misspelt machine would quietly start the default command there.
+  const unknown = Object.keys(config.workerCommands ?? {}).find((name) => !isMachine(name));
+  if (unknown !== undefined) throw new ConfigError(`invalid workerCommands.${unknown}: unknown worker machine`);
+  const workerCommand = config.workerCommands?.[machine]?.[agent];
+  const checkAdmission = async () => {
+    const evidence = await admitWorker({ task, machine, agent }, policy, makeResourceProbes({ hc, routes }));
+    if (workerCommand === false)
+      throw new AdmissionError("PLACEMENT_UNAVAILABLE", `workerCommands forbids ${agent} on ${machine}`, evidence);
+    return evidence;
+  };
   if (values["dry-run"]) {
     console.log(JSON.stringify({ dryRun: true, admitted: true, evidence: await checkAdmission() }));
     return;
   }
   if (!title || !brief || !done) throw new Error(launchUsage);
-  const config = await loadConfig();
   const lockDir = join(config.stateDir, "iyen-worker-launch");
   await mkdir(lockDir, { recursive: true, mode: 0o700 });
   await underLock(lockDir, async () => {
@@ -94,8 +103,8 @@ async function runLaunch(rest: string[]) {
     // A remote lane starts in a directory of that machine; the lead's default cwd does not exist there.
     if (remote && cwd === undefined)
       throw new AdmissionError("PLACEMENT_UNAVAILABLE", "A remote launch needs --cwd on the target machine", evidence);
-    // The production config names the lead's own agent (omo). pi is started with its own command, so an admitted pi
-    // worker needs no config of its own; any other agent must still be the configured command. The config may give that
+    // Without a workerCommands entry, pi is started with its own command, since the production config names the lead's
+    // own agent (omo); any other agent must still be the configured command. The config may give that
     // command by a path that only the lead's machine has, so the worker is started by name from the target's login shell.
     const [configured = "", ...agentArgs] = config.agentCommand;
     // The space is chosen below, on any machine; hooks.laneLaunched places only the lead machine's own lanes.
@@ -105,7 +114,7 @@ async function runLaunch(rest: string[]) {
       hooks,
       agentCommand: agent === "pi" ? ["pi", "{prompt}"] : [basename(configured), ...agentArgs],
     };
-    if (agent !== worker.agentCommand[0])
+    if (!workerCommand && agent !== worker.agentCommand[0])
       throw new AdmissionError(
         "PLACEMENT_UNAVAILABLE",
         "Configured worker command does not match the admitted agent",
@@ -119,6 +128,8 @@ async function runLaunch(rest: string[]) {
     const home = await run([hc, "exec", ...on, "--", "printenv", "HOME"]);
     if (home.code !== 0 || !home.out.trim().startsWith("/"))
       throw new AdmissionError("PLACEMENT_UNAVAILABLE", `Cannot read the home folder on ${machine}`, evidence);
+    // `~` is the target's home: launchLane quotes each word, so the shell there would not expand it.
+    if (workerCommand) worker.agentCommand = workerCommand.map((part) => expandHome(part, home.out.trim()));
     const briefs = `${home.out.trim()}/.dori/briefs`;
     const agentBrief = `${briefs}/${key}.md`;
     const outbox =

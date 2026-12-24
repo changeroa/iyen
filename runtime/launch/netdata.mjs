@@ -20,7 +20,7 @@ export function makeResourceProbes({ hc, routes, run = execFileAsync }) {
       const name = route(machine);
       return query(['exec', '--timeout', '6', ...(name ? ['--on', name] : []), '--',
         'curl', '--noproxy', '*', '-fsS', '--max-time', '5', '--get', '--data-urlencode', `chart=${chart}`,
-        '--data', 'after=-90&points=90&group=average', 'http://127.0.0.1:19999/api/v1/data']);
+        '--data', 'after=-90&points=90&group=average&options=jsonwrap', 'http://127.0.0.1:19999/api/v1/data']);
     },
     async countSessions(machine) {
       const name = route(machine);

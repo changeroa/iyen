@@ -13,7 +13,7 @@ const policy = {
   } },
 };
 
-function probes({ memory = 1024, disk = 8, load = 2, sessions = 2, seconds = now, ram: ramOverride } = {}) {
+function probes({ memory = 1024, disk = 8, load = 2, sessions = 2, seconds = now, interval = 1, ram: ramOverride } = {}) {
   // macOS system.ram in MiB like the real chart: free is tiny, active/wired are not reclaimable.
   const ram = ramOverride ?? { active: 5000, wired: 2000, free: memory - 920, inactive: 880, speculative: 40, purgeable: 4 };
   const readings = {
@@ -25,8 +25,11 @@ function probes({ memory = 1024, disk = 8, load = 2, sessions = 2, seconds = now
       assert.equal(machine, 'macmini');
       const dimensions = Object.keys(readings[chart]);
       return {
-        labels: ['time', ...dimensions],
-        data: [[seconds - 1, ...dimensions.map(() => 0)], [seconds, ...Object.values(readings[chart])]],
+        update_every: interval,
+        result: {
+          labels: ['time', ...dimensions],
+          data: [[seconds - 1, ...dimensions.map(() => 0)], [seconds, ...Object.values(readings[chart])]],
+        },
       };
     },
     countSessions: async () => sessions,
@@ -84,6 +87,22 @@ for (const [field, value] of Object.entries({ memory: 1023, disk: 7, load: 3, se
 
 test('rejects a stale sample rather than launching on old data', async () => {
   await assert.rejects(admitWorker(request, policy, probes({ seconds: now - 61 })), { code: 'NETDATA_UNAVAILABLE' });
+});
+
+test('accepts a slow chart by its own update interval plus a margin, and keeps when it was sampled', async () => {
+  for (const age of [34, 61, 125, 155]) {
+    const { metrics } = await admitWorker(request, policy, probes({ interval: 125, seconds: now - age }));
+    assert.equal(metrics.sampledAt['disk_space./'], new Date((now - age) * 1000).toISOString());
+  }
+});
+
+test('refuses data past the interval and margin, past the upper bound, from the future or without an interval', async () => {
+  for (const reading of [
+    { interval: 125, seconds: now - 156 }, { interval: 3600, seconds: now - 301 }, { interval: 125, seconds: now + 7 },
+    ...[null, 0, -1, 1.5, '125'].map(interval => ({ interval })),
+  ]) {
+    await assert.rejects(admitWorker(request, policy, probes(reading)), { code: 'NETDATA_UNAVAILABLE' }, JSON.stringify(reading));
+  }
 });
 
 test('distinguishes a Netdata timeout from a session inventory failure', async () => {
