@@ -332,3 +332,27 @@ test('a review request with remaining work, a fix request or a future PR is not 
   '<@U0> PR을 올리면 검사를 부탁드릴게요. 테크 스펙을 먼저 쓰고 구현한 뒤에 링크를 남기겠습니다.',
  ]) assertHandover(text, false);
 });
+
+test('a draft that leaves part of the request for later is not a result (IYEN-186)', () => {
+ for (const rest of ['이어서 쓰겠습니다', '곧 올릴게요', '아직입니다', '아직 작성 전입니다', '내일 올립니다', '정리하는 중입니다', '남았습니다', '마저 적겠습니다', '올릴 예정입니다']) {
+  assertHandover(`<@U0> 범위 초안입니다. 수용 기준은 ${rest}.${BODY}`, false);
+ }
+});
+
+test('a review request that says work is left or asks someone else to change the PR is not a result (IYEN-186)', () => {
+ for (const rest of [
+  '착수한 수정은 진행 중입니다.',
+  '나머지 한 건은 이어서 고치겠습니다.',
+  '두 번째 수정은 아직입니다.',
+  '남은 시험은 곧 추가할게요.',
+  '구현은 마저 하고 있습니다.',
+  '반영은 내일 합니다.',
+ ]) assertHandover(`<@U0> 이전 ${PULL}을 검사해 주세요. ${rest}`, false);
+ for (const text of [
+  `<@U0> ${PULL}에 시험이 빠졌으니 추가해 주세요. 추가되면 다시 검사해 주시겠습니다.`,
+  `<@U0> ${PULL}의 조건을 바꿔 주세요. 그 뒤에 다시 검수를 부탁드립니다.`,
+  `<@U0> ${PULL}에 시험을 넣어 주시기 바랍니다. 넣은 뒤 다시 리뷰해 주세요.`,
+ ]) assertHandover(text, false);
+ assertHandover(`<@U0> ${PULL}을 검사해 주세요. 지적을 주시면 바로 수정하겠습니다.`, true);
+ assertHandover(`<@U0> ${PULL}을 검사해 주세요. 격리 시험은 통과했고, CI는 진행 중입니다.`, true);
+});

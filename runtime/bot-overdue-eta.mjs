@@ -139,6 +139,13 @@ const DRAFT_UNFINISHED = new RegExp([
  '(?:나머지|남은)[^.!?\\n]{0,30}(?:올릴게요|올리겠습니다|남기겠습니다)',
  '주셔야\\s[^.!?\\n]*' + DRAFT + '[^.!?\\n]*쓸 수',
 ].join('|'), 'm');
+// 끝나지 않은 일을 말하는 끝맺음. 이어서·곧·나중에처럼 미룬다고 적은 현재형도 같다.
+const UNFINISHED_END = /(?:겠습니다|게요|예정(?:입니다|이에요)|중(?:입니다|이에요)|고 있(?:습니다|어요)|아직(?:입니다|이에요)?|남았(?:습니다|어요)|남아 있(?:습니다|어요)|못\s?했(?:습니다|어요)|전(?:입니다|이에요))[.!]?$|(?:이어서|마저|곧|나중에|추후|내일|이따)\s.*(?:니다|요)[.!]?$/;
+// "검사해 주시면 반영하겠습니다"처럼 상대의 다음 행동에 달린 말은 남은 작업이 아니다.
+const AWAITS_READER = /주시면|통과하면|병합(?:되면|하면|해 주)/;
+// "시험은 통과했고, CI는 진행 중입니다"는 마지막 절로 읽는다. CI 대기는 남은 작업이 아니다.
+const unfinished = (text, subject) => text.split(/(?<=[.!?])\s+|\n+/).map(s => s.replace(/[*_\s]+$/, '').split(/(?<=[고며만]),\s/).at(-1))
+ .some(s => subject.test(s) && UNFINISHED_END.test(s) && !AWAITS_READER.test(s) && !/(?:CI|체크)(?:은|는|이|가|도)\s/.test(s));
 // "PR은 아직 초안입니다"는 Draft PR 상태다.
 const DRAFT_STATE = /(?:PR(?:\s?#\d+)?(?:은|는|이|가|도)?(?:\s아직)?|아직|열려 있는)\s초안(?:입니다|이에요|이고|이며|이라)/g;
 // 선언 문장과 상대에게 요청한 문장을 뺀 나머지가 본문이다.
@@ -148,7 +155,7 @@ const DRAFT_BODY_MIN = 80;
 function submitsDraft(text) {
  if (!MENTION.test(text)) return false;
  const own = text.replace(QUOTES, ' ').replace(LINK, (_, _url, label) => label ?? '').replace(DRAFT_STATE, ' ');
- if (!DECLARES_DRAFT.test(own) || DRAFT_UNFINISHED.test(own)) return false;
+ if (!DECLARES_DRAFT.test(own) || DRAFT_UNFINISHED.test(own) || unfinished(own, new RegExp(DRAFT_PART))) return false;
  // 초안 본문의 "남겨 주세요"는 본문이고, 멘션과 함께 적은 요청만 뺀다.
  const body = text.replace(LINK, (_, _url, label) => label ?? '').split(/(?<=[.!?])\s+|\n+/)
   .filter(s => !DECLARES_DRAFT.test(s) && !(MENTION.test(s) && REQUEST.test(s))).join(' ').replace(MENTIONS, '').trim();
@@ -156,20 +163,21 @@ function submitsDraft(text) {
 }
 
 const PULL_LINK = /\/pull\/\d+(?!\d|\/checks)/;
-const ASKS_REVIEW = /(?:검사|검수|리뷰|재검사|재검수|재검토|재리뷰)(?:해\s?주(?:세요|시)|(?:[을를]|도)?\s?부탁(?:해요|합니다|드려요|드립니다))/;
+const ASKS_REVIEW = /(?:검사|검수|리뷰|재검사|재검수|재검토|재리뷰)(?:해\s?주(?:세요|시기|시겠어요|십시오)|(?:[을를]|도)?\s?부탁(?:해요|합니다|드려요|드립니다))/;
+const WORK_SUBJECT = /작업|수정|구현|보완|반영|추가|고치|고칠|고쳐|시험|테스트|나머지|남은|이어서|마저/;
 // 남은 작업을 적었거나, 고쳐 달라는 글(남의 PR)은 착수한 일을 넘긴 것이 아니다.
 const WORK = '(?:수정|구현|보완)';
 const WORK_LEFT = new RegExp([
  '(?:작업|' + WORK + ')(?:은|는|이|가|을|를)?\\s?(?:아직\\s)?(?:중(?:이에요|입니다|이고|이며|이라|[,.!]|$)|하고 있)',
  '고치(?:는 중|고 있)',
  WORK + '(?:은|는|이|가)?\\s(?:[^.!?\\n]{0,20}\\s)?(?:남았|남아 있|아직|올리겠|올릴게|하겠습니다|할게요|이어서 (?:하|올))',
- '(?:수정해|고쳐|보완해)\\s?주(?:세요|시)',
+ '(?:(?:추가|수정|보완|반영|작성|구현|변경|제거)해|고쳐|바꿔|넣어|채워|지워|빼)\\s?주(?:세요|시)',
 ].join('|'), 'm');
 
 function asksReview(text) {
  if (!MENTION.test(text) || ![...text.matchAll(LINK)].some(m => PULL_LINK.test(m[1] ?? m[3]))) return false;
  const own = text.replace(QUOTES, ' ').replace(LINK, (_, _url, label) => label ?? '');
- return ASKS_REVIEW.test(own) && !WORK_LEFT.test(own);
+ return ASKS_REVIEW.test(own) && !WORK_LEFT.test(own) && !unfinished(own, WORK_SUBJECT);
 }
 
 export function isResult({text = '', files = []}) {
