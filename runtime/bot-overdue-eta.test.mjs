@@ -273,3 +273,62 @@ test('a verdict written only in the closing line is a result, unlike a planned o
   [close('검수 통과'), false],
  ]) assert.equal(isResult({text}), expected, text);
 });
+
+const handover = JSON.parse(readFileSync(new URL('./fixtures/bot-overdue-handover-posts.json', import.meta.url), 'utf8')).posts;
+function assertHandover(text, expected, label = text) {
+ const messages = [post(0, '착수: 초안 작성 / 예상 10분'), post(5, text)];
+ assert.equal(isResult({text}), expected, label);
+ assert.equal(eta(...messages).done, expected, label);
+ assert.equal(pastDue(messages, 60), !expected, label);
+}
+// 본문 조건(80자)을 넘는 초안 본문.
+const BODY = '\n\n1. 착수 글 뒤에 올린 글이 요청받은 본문을 담으면 알림이 울리지 않아야 합니다.\n2. 질문이나 중간 보고만 담으면 예상 시간 뒤에 알림이 한 번 울려야 합니다.';
+const PULL = '<https://github.com/example/repo/pull/7|PR #7>';
+
+test('the original and sibling draft and review request posts are results (IYEN-186)', () => {
+ assert.equal(handover.length, 6);
+ for (const {text, label} of handover) assertHandover(text, true, label);
+});
+
+test('a draft in the post body is a result, whatever it quotes or leaves unconfirmed (IYEN-186)', () => {
+ for (const text of [
+  `<@U0> 요청하신 공지 문구 초안입니다.\n\n이번 주 화요일 10시에 베타를 엽니다. 처음에는 초대받은 분만 접속할 수 있고, 접속이 안 되면 이 스레드에 화면과 시각을 남겨 주세요. 확인한 순서대로 답하고, 수정 사항은 같은 글에 덧붙입니다.`,
+  `<@U0> IYEN-9 수용 기준 초안입니다.${BODY}\n3. \`CI는 대기 중이에요\`, "끝나면 알릴게요" 같은 글은 결과가 아닙니다.`,
+  `<@U0> IYEN-9 수용 기준 초안입니다.${BODY}\n\n운영 로그는 확인하지 못했습니다. 2번의 횟수만 확인해 주세요.`,
+  `<@U0> 막힘 보고 기준을 담은 IYEN-9 수용 기준 초안입니다.${BODY}\n3. 자료가 없어 초안을 쓰지 못했다고 적은 글은 결과가 아닙니다.`,
+  `<@U0>\n*IYEN-9 수용 기준 초안*${BODY}`,
+ ]) assertHandover(text, true);
+});
+
+test('questions, partial drafts, blockers and plans are not results even when long (IYEN-186)', () => {
+ for (const text of [
+  '<@U0> 지금 감시는 착수 뒤의 글만 보고 결과를 판정하는데, 초안의 범위에 따라 시험할 사례가 달라집니다. 어느 쪽인지 정해 주셔야 초안을 쓸 수 있어요.\n1. 새 초안만 다룹니다.\n2. 수정안도 함께 다룹니다.',
+  `<@U0> 범위 초안은 아래와 같고 수용 기준은 작성 중이에요.${BODY}`,
+  `<@U0> 범위 초안입니다. 수용 기준은 아직 정리하고 있어요.${BODY}`,
+  '<@U0> 저장소 읽기 권한이 없어 초안을 쓰지 못했습니다. 권한 조회와 다른 계정으로의 복제를 시도했지만 모두 403이 났고, 로컬에 남은 사본도 없었습니다. 권한을 받으면 이어서 작성할 수 있습니다.',
+  `<@U0> 작업 계획입니다.\n1. 실제 글을 모아 유형을 나눕니다.\n2. 유형마다 기준을 정하고 반례를 찾습니다.\n3. 시험을 더합니다.\n초안은 끝나면 올릴게요.`,
+  `<@U0> PR #7은 아직 초안입니다.${BODY}`,
+  `IYEN-9 수용 기준 초안입니다.${BODY}`,
+  '<@U0> IYEN-9 수용 기준 초안을 이 스레드에 남겨 주세요. 질문과 중간 보고가 결과로 인정되면 실제 멈춤이 가려지므로 이를 가르는 기준을 넣어 주세요. 낮은 우선순위입니다.',
+  '<@U0> 본문이 수용 기준 초안과 일치합니다. 잠금 해제와 시간 초과의 출력, 종료 코드, 실제 잠금으로 두 경로를 확인하는 조건이 모두 반영됐습니다.',
+ ]) assertHandover(text, false);
+});
+
+test('a draft posted before the start notice or by another bot does not finish the promise (IYEN-186)', () => {
+ const draft = handover[0].text;
+ const started = post(5, '착수: 초안 작성 / 예상 10분');
+ for (const messages of [[post(0, draft), started], [started, post(7, draft, 'UPLAN')]]) {
+  assert.equal(eta(...messages).done, false);
+  assert.equal(pastDue(messages, 60), true);
+ }
+});
+
+test('a review request with remaining work, a fix request or a future PR is not a result (IYEN-186)', () => {
+ for (const text of [
+  `<@U0> 이전 ${PULL}을 검사해 주세요. 지적받은 수정은 아직 작업 중입니다.`,
+  `<@U0> ${PULL} 검수를 부탁드립니다. 착수한 구현은 고치고 있어요.`,
+  `<@U0> ${PULL}을 리뷰해 주세요. 두 번째 수정은 이어서 올리겠습니다.`,
+  `<@U0> ${PULL}에서 빠진 시험을 보완해 주세요. 그 뒤에 다시 검사해 주세요.`,
+  '<@U0> PR을 올리면 검사를 부탁드릴게요. 테크 스펙을 먼저 쓰고 구현한 뒤에 링크를 남기겠습니다.',
+ ]) assertHandover(text, false);
+});

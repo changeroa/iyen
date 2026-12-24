@@ -113,9 +113,70 @@ function isVerdict({plain}) {
  return !CHECK_PASSED.test(last) && (VERDICT.test(plain) || REVIEW_PASSED.test(last));
 }
 
+// 본문에 담은 초안과 PR 검사 요청도 다음 담당에게 넘긴 결과다(IYEN-186). 멘션과 글 길이만으로는 세지 않는다.
+const MENTION = /<@\w+>/;
+const MENTIONS = /<@\w+>/g;
+// 초안 안에 옮겨 적은 예문은 글쓴이의 현재 상태가 아니다.
+const QUOTES = /```[\s\S]*?```|`[^`\n]*`|"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|^(?:&gt;|>).*$/gm;
+const DRAFT = '(?:초안|수정안)';
+const DECLARES_DRAFT = new RegExp([
+ DRAFT + '(?:입니다|이에요|예요|이고|이니)(?=[\\s.,:*_]|$)',
+ DRAFT + '(?:[을를]|도)?\\s(?:[^.!?\\n]{0,30}\\s)?(?:남깁니다|남겨요|올립니다|올려요|드립니다|드려요|공유합니다|제출합니다)',
+ '아래 ' + DRAFT + '(?:으?로|[을를])',
+ DRAFT + '(?:은|는)? 아래',
+ // 제목 줄: "*수용 기준 초안*", "IYEN-32 테크 스펙 초안:"
+ '^[\\s*_#\\-]*(?:\\S+\\s){0,4}' + DRAFT + '[*_ \\t]*(?::|$)',
+ '(?:이|위) 보완안을\\s[^.!?\\n]{0,30}반영',
+ // "본문의 수용 기준을 아래로 바꿔 주세요"는 본문 교체용 수정안이다.
+ '(?:본문|수용 기준)[^.!?\\n]{0,30}아래(?:로|처럼)\\s?(?:바꿔|교체해)\\s?주세요',
+].join('|'), 'm');
+// 일부만 담았거나, 쓰지 못했거나, 나중에 올리겠다는 글은 초안 제출이 아니다.
+const DRAFT_PART = '(?:초안|수정안|수용 기준|범위|제외 항목|나머지)';
+const DRAFT_UNFINISHED = new RegExp([
+ DRAFT_PART + '(?:은|는|이|가|을|를|도)?\\s(?:아직\\s)?(?:(?:작성|정리)\\s?(?:중(?:이에요|입니다|이고|이며|이라|[,.!]|$)|하고 있)|쓰(?:는 중|고 있))',
+ DRAFT + '(?:은|는|이|가|을|를)?\\s(?:[^.!?\\n]{0,30}\\s)?(?:(?:못 (?:썼|남겼|올렸|했)|(?:쓰|작성하|남기)지 못했)(?:어요|습니다)|못 씁니다|쓸 수 없(?:어요|습니다))',
+ DRAFT + '(?:은|는|을|를)?\\s(?:[^.!?\\n]{0,30}\\s)?(?:올릴게요|올리겠습니다|남길게요|남기겠습니다|드릴게요|드리겠습니다|쓰겠습니다|쓸게요)',
+ '(?:나머지|남은)[^.!?\\n]{0,30}(?:올릴게요|올리겠습니다|남기겠습니다)',
+ '주셔야\\s[^.!?\\n]*' + DRAFT + '[^.!?\\n]*쓸 수',
+].join('|'), 'm');
+// "PR은 아직 초안입니다"는 Draft PR 상태다.
+const DRAFT_STATE = /(?:PR(?:\s?#\d+)?(?:은|는|이|가|도)?(?:\s아직)?|아직|열려 있는)\s초안(?:입니다|이에요|이고|이며|이라)/g;
+// 선언 문장과 상대에게 요청한 문장을 뺀 나머지가 본문이다.
+const REQUEST = /(?:주세요|주시|주십시오|부탁|옮기겠습니다|바랍니다)/;
+const DRAFT_BODY_MIN = 80;
+
+function submitsDraft(text) {
+ if (!MENTION.test(text)) return false;
+ const own = text.replace(QUOTES, ' ').replace(LINK, (_, _url, label) => label ?? '').replace(DRAFT_STATE, ' ');
+ if (!DECLARES_DRAFT.test(own) || DRAFT_UNFINISHED.test(own)) return false;
+ // 초안 본문의 "남겨 주세요"는 본문이고, 멘션과 함께 적은 요청만 뺀다.
+ const body = text.replace(LINK, (_, _url, label) => label ?? '').split(/(?<=[.!?])\s+|\n+/)
+  .filter(s => !DECLARES_DRAFT.test(s) && !(MENTION.test(s) && REQUEST.test(s))).join(' ').replace(MENTIONS, '').trim();
+ return body.length >= DRAFT_BODY_MIN;
+}
+
+const PULL_LINK = /\/pull\/\d+(?!\d|\/checks)/;
+const ASKS_REVIEW = /(?:검사|검수|리뷰|재검사|재검수|재검토|재리뷰)(?:해\s?주(?:세요|시)|(?:[을를]|도)?\s?부탁(?:해요|합니다|드려요|드립니다))/;
+// 남은 작업을 적었거나, 고쳐 달라는 글(남의 PR)은 착수한 일을 넘긴 것이 아니다.
+const WORK = '(?:수정|구현|보완)';
+const WORK_LEFT = new RegExp([
+ '(?:작업|' + WORK + ')(?:은|는|이|가|을|를)?\\s?(?:아직\\s)?(?:중(?:이에요|입니다|이고|이며|이라|[,.!]|$)|하고 있)',
+ '고치(?:는 중|고 있)',
+ WORK + '(?:은|는|이|가)?\\s(?:[^.!?\\n]{0,20}\\s)?(?:남았|남아 있|아직|올리겠|올릴게|하겠습니다|할게요|이어서 (?:하|올))',
+ '(?:수정해|고쳐|보완해)\\s?주(?:세요|시)',
+].join('|'), 'm');
+
+function asksReview(text) {
+ if (!MENTION.test(text) || ![...text.matchAll(LINK)].some(m => PULL_LINK.test(m[1] ?? m[3]))) return false;
+ const own = text.replace(QUOTES, ' ').replace(LINK, (_, _url, label) => label ?? '');
+ return ASKS_REVIEW.test(own) && !WORK_LEFT.test(own);
+}
+
 export function isResult({text = '', files = []}) {
  if (files.length) return true;
- const sentences = withoutSessionLine(text).split(/(?<=[.!?]\*{0,2})\s+|\n+/).filter(raw => raw.trim()).map(readSentence);
+ const post = withoutSessionLine(text);
+ if (submitsDraft(post) || asksReview(post)) return true;
+ const sentences = post.split(/(?<=[.!?]\*{0,2})\s+|\n+/).filter(raw => raw.trim()).map(readSentence);
  const status = sentences.filter(s => STATUS_LINE.test(s.plain));
  if (status.some(s => s.linked && SUBMITTED_STATUS.test(s.raw))) return true;
  const body = sentences.filter(s => !STATUS_LINE.test(s.plain) && !QUOTED.test(s.plain));
