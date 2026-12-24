@@ -62,6 +62,12 @@ const STATED_VERDICT = new RegExp('(?:' + [
  '통과 판정[은을]\\s(?:.*\\s)?(?:유지합니다|맞습니다)',
  '^[^—]{0,30}불통과\\s—',
 ].join('|') + ')');
+// 번호 자체가 주어인 판정: "PR #281은 통과했어요". "PR #281의 CI는 통과했어요"처럼 CI·잡이 주어인 글은 세지 않는다.
+const NUMBERED_VERDICT = /(?<!(?:CI|실행|빌드|테스트)\s)(?:#\d+|\bIYEN-\d+)(?:\([^()]*\))?(?:은|는|이|가|도)?(?:\s(?:검수|검토|리뷰|대조|수용 기준))?\s(?:(?:모두|이제|최종)\s)?(?:불통과|통과)(?:했어요|했습니다)[.!]?$/;
+// 남은 검사가 있다고 적은 글은 부분 판정을 알린 중간 보고다. 지난 일("중이었어요")은 해당하지 않는다.
+const ONGOING = '중(?:이에요|입니다|이고|이며|이라|[,.!]|$)';
+const PENDING = new RegExp('(?:나머지|남은)[^.!?]*(?:' + ONGOING + '|남았|아직|않았|못 |예정|게요|겠습니다)'
+ + '|(?:검수|검토|리뷰|대조|점검|검증|검사|확인|기준)(?:은|는|이|가|도|을|를)?\\s(?:아직\\s)?(?:(?:진행\\s)?' + ONGOING + '|(?:진행)?하고 있|아직(?:이에요|입니다)|남았|남아)');
 const RERUN = /재실행|다시 실행/;
 const PLAN = /(?:겠습니다|게요|예정입니다|(?:구현|수정|진행|시작|작성|검증|착수)합니다)[.!]?$/;
 const QUOTED = /^(?:&gt;|참고|앞서|이전에)/;
@@ -85,7 +91,7 @@ const delivers = ({plain}) => !STATUS_NOTE.test(plain) && ((FINISHED.test(plain)
 function statesVerdict(sentence) {
  const plain = sentence.plain.split(/(?<=으며|지만),\s/).at(-1);
  if (QUOTED.test(plain) || DEFERRED.test(plain) || EXISTING.test(plain)) return false;
- return STATED_VERDICT.test(plain) || (NUMBER.test(plain) && COPULA_VERDICT.test(plain) && !CHECK_PASSED.test(plain.replace(/(?:예요|이에요|입니다)[.!]?$/, '')));
+ return STATED_VERDICT.test(plain) || NUMBERED_VERDICT.test(plain) || (NUMBER.test(plain) && COPULA_VERDICT.test(plain) && !CHECK_PASSED.test(plain.replace(/(?:예요|이에요|입니다)[.!]?$/, '')));
 }
 
 function isVerdict({plain}) {
@@ -106,7 +112,7 @@ export function isResult({text = '', files = []}) {
  // 전달 문장 바로 다음 문장에 산출물 링크만 따로 적기도 한다.
  if (body.some((s, i) => delivers(s) && body[i + 1]?.linked && !EXISTING.test(body[i + 1].plain) && !PLAN.test(body[i + 1].plain))) return true;
  if (body.some(s => s.artifact && !EXISTING.test(s.plain)) && body.some(isVerdict)) return true;
- if (sentences.some(s => NUMBER.test(s.plain)) && sentences.some(statesVerdict)) return true;
+ if (sentences.some(s => NUMBER.test(s.plain)) && sentences.some(statesVerdict) && !sentences.some(s => !QUOTED.test(s.plain) && PENDING.test(s.plain))) return true;
  if (status.length) return false;
  // 산출물 링크만 올린 글, 또는 앞으로 할 일 없이 끝낸 일만 알린 글도 결과다. 참고 링크만 붙인 완료 문장은 세지 않는다.
  if (body.length && body.every(s => s.linked && !s.plain)) return true;
