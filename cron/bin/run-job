@@ -23,7 +23,7 @@ render() { "$ROOT/bin/node" "$JOBS_JS" render "$1"; }
 
 export HOME=/Users/iyen TZ=Asia/Seoul LANG=en_US.UTF-8
 export PATH=/Users/iyen/.local/bin:/Users/iyen/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-KIND=agent TARGET= TIMEOUT=600 MODEL= WORKDIR=$ROOT/work ALLOW_EMPTY=0 THREAD= LOCK_GROUP= LOCK_WAIT=0 CONFIRM_SLACK=0 POLICY_REVIEW_PO= REPLAY_MISSED=0 REPLAY_SLOTS=
+KIND=agent TARGET= TIMEOUT=600 MODEL= WORKDIR=$ROOT/work ALLOW_EMPTY=0 THREAD= LOCK_GROUP= LOCK_WAIT=0 CONFIRM_SLACK=0 POLICY_REVIEW_PO= REPLAY_MISSED=0 REPLAY_SLOTS= REPLAY_QUEUE=
 CMD=() AGENT_ARGS=()
 # eval, not . <(...): macOS bash 3.2 sources nothing from a process substitution.
 ENV_TEXT=$(render "$JD/job.env") || { echo "render failed: $JD/job.env" >&2; exit 65; }
@@ -96,6 +96,19 @@ fail() {
 log "start (kind=$KIND force=${FORCE:-no}${REPLAY:+ $REPLAY})"
 : >"$RUN.log"
 
+# We hold the lock, so a round still "attempted" belongs to a replay that died: close it and alert.
+if [ "$REPLAY_MISSED" = 1 ]; then
+  for dead in $(missed close-dead); do (REPLAY=; fail "JOB_FAILED: replay_interrupted $dead"); done
+fi
+
+select_model() { "$ROOT/bin/node" "$ROOT/lib/model-selection.mjs" select "$STATE" "$MODEL" 2>"$RUN.model-error"; }
+# A replay checks the connection before the gate: a gate that fails offline must not spend the round.
+SELECTED=
+if [ -n "$REPLAY" ] && [ "$KIND" = agent ]; then
+  # still offline: not a replay attempt yet, so no status change and no alert
+  SELECTED=$(select_model) || { log "replay $REPLAY: no model yet"; rm -f "$RUN.log" "$RUN.model-error"; exit 0; }
+fi
+
 # --- gate
 CONTEXT= SENT=
 if [ "$JOB" = policy-review-daily ]; then
@@ -143,10 +156,8 @@ case $KIND in
     render "$JD/message.txt" >"$OUT"
     ;;
   agent)
-    MODEL=$("$ROOT/bin/node" "$ROOT/lib/model-selection.mjs" select "$STATE" "$MODEL" 2>"$RUN.model-error"); rc=$?
+    if [ -n "$SELECTED" ]; then MODEL=$SELECTED; rc=0; else MODEL=$(select_model); rc=$?; fi
     if [ $rc -ne 0 ]; then
-      # still offline: not a replay attempt yet, so no status change and no alert
-      if [ -n "$REPLAY" ]; then log "replay $REPLAY: no model yet"; rm -f "$RUN.log" "$RUN.model-error"; exit 0; fi
       cat "$RUN.model-error" >>"$RUN.log"
       if [ "$REPLAY_MISSED" = 1 ] && [ "$FORCE" != --force ]; then
         missed record "$TS" "$(head -c 300 "$RUN.model-error")" "$REPLAY_SLOTS" || log "missed round not recorded"
@@ -170,8 +181,7 @@ $CONTEXT"
     if [ -n "$REPLAY" ]; then
       PROMPT="$PROMPT
 
-이번 실행은 연결 실패로 놓친 $REPLAY 회차의 재실행이다. 프롬프트의 실행 명령은 앞에 \`DORI_REPLAY_SLOT=$REPLAY\`를 붙여 실행한다."
-      export DORI_REPLAY_SLOT=$REPLAY
+이번 실행은 연결 실패로 놓친 $REPLAY 회차의 재실행이다."
       missed status "$REPLAY" attempted || fail "JOB_FAILED: missed round could not be claimed"
     fi
     # --force keeps picking the earliest pending item, missed or not.
@@ -226,7 +236,11 @@ if [ "$CONFIRM_SLACK" = 1 ] && [ -f "$GATE_PENDING" ]; then
 fi
 if [ -f "$GATE_PENDING" ]; then mv "$GATE_PENDING" "$GATE_STATE" || fail "gate state commit failed"; fi
 if [ -n "$PARTIAL" ]; then log "partial delivery ts=$SENT"; fail "$PARTIAL (본문은 ${TARGET:-없음}에 전달됨 ts=${SENT:-없음})"; fi
-[ -z "$REPLAY" ] || missed status "$REPLAY" done || fail "missed round status commit failed"
+if [ -n "$REPLAY" ]; then
+  # The agent's answer does not prove publication; the queue does.
+  [ -z "$REPLAY_QUEUE" ] || missed published "$REPLAY" "$REPLAY_QUEUE" || fail "JOB_FAILED: replay_not_published $REPLAY"
+  missed status "$REPLAY" done || fail "missed round status commit failed"
+fi
 record ok "${TARGET:+to $TARGET}" "$SENT" || fail "job status commit failed"
 log "ok"
 # keep the newest ~60 runs per job (up to 3 files each)

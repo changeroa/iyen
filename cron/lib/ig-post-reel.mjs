@@ -128,18 +128,19 @@ async function post() {
   const q = loadQueue();
   const slotLimit = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false })
     .format(new Date(Date.now() + 15 * 60000));
-  const slot = dry || dateArg ? null : process.env.DORI_REPLAY_SLOT;
+  const rounds = listRounds(`${process.env.DORI_CRON_ROOT ?? `${HOME}/.dori/cron`}/state`)
+    .filter((r) => r.job === 'fomodang-ig-reels');
+  // run-job marks a round "attempted" just before starting a replay; nothing has to reach this process through the agent.
+  const slot = dry || dateArg ? null : rounds.find((r) => r.status === 'attempted' && r.round.startsWith(`${today}T`))?.round;
   let item, next, interrupted;
   if (slot) {
-    if (!slot.startsWith(`${today}T`)) out({ ok: false, error: `refusing to replay ${slot} on ${today}` }, 1);
     ({ target: item, interrupted } = await replay(q, slot));
     next = q.items.filter((i) => i !== item && i.status === 'pending' && `${i.date}T${i.time}` > slot)
       .sort((a, b) => `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`))[0];
   } else {
     // Missed rounds whose replay is still due (or was already spent) are not caught up by a regular run.
     const exclude = dateArg || process.env.DORI_INCLUDE_MISSED ? []
-      : listRounds(`${process.env.DORI_CRON_ROOT ?? `${HOME}/.dori/cron`}/state`)
-        .filter((r) => r.job === 'fomodang-ig-reels' && r.status !== 'done').map((r) => r.round);
+      : rounds.filter((r) => r.status !== 'done').map((r) => r.round);
     ({ item, next } = pickReel(q.items, { date, slotLimit, anySlot: Boolean(dateArg), anyStatus: dry, exclude }));
     interrupted = q.items.filter((i) => i.status === 'publishing').map((i) => `${i.date} ${i.time ?? ''} ${i.title}`);
   }

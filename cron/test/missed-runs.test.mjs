@@ -58,7 +58,7 @@ async function fixture() {
   await writeFile(join(root, 'omo'), `#!${node}
 const fs = require('fs'), args = process.argv.slice(2), env = process.env;
 if (args.includes('--no-tools')) { if (env.FAKE_OFFLINE) { console.error('fetch failed'); process.exit(1); } console.log('DORI_MODEL_OK'); }
-else { fs.appendFileSync(env.FAKE_CALLS, JSON.stringify({slot: env.DORI_REPLAY_SLOT ?? null, prompt: args.at(-1)}) + '\\n');
+else { fs.appendFileSync(env.FAKE_CALLS, JSON.stringify({prompt: args.at(-1)}) + '\\n');
   console.log(env.FAKE_AGENT_FAIL ? 'JOB_FAILED: nope' : 'NO_REPLY'); }
 `);
   await chmod(join(root, 'omo'), 0o755);
@@ -87,8 +87,7 @@ test('a run without a model is recorded, stays missed offline, and is replayed e
   await f.replay();
   const calls = await f.calls();
   expect(calls).toHaveLength(1);
-  expect(calls[0].slot).toBe(f.round().round);
-  expect(calls[0].prompt).toContain(`DORI_REPLAY_SLOT=${f.round().round}`);
+  expect(calls[0].prompt).toContain(`놓친 ${f.round().round} 회차`);
   expect(f.round().status).toBe('done');
 });
 
@@ -116,6 +115,39 @@ test('yesterday is not replayed', async () => {
   expect(await f.calls()).toHaveLength(0);
 });
 
+test('a gate that fails offline does not spend the replay', async () => {
+  const f = await fixture();
+  await writeFile(join(f.root, 'jobs/check/gate'), '#!/bin/sh\n[ -z "$FAKE_OFFLINE" ] || exit 1\necho go\n', {mode: 0o755});
+  recordMissed(join(f.root, 'state'), 'check', `${kstDay()}T00:00`, 'no_available_model');
+  await f.replay({FAKE_OFFLINE: '1'});
+  expect(f.round().status).toBe('missed');
+  await f.restore();
+  await f.replay();
+  expect(await f.calls()).toHaveLength(1);
+  expect(f.round().status).toBe('done');
+});
+
+for (const [status, after] of [['pending', 'failed'], ['failed', 'failed'], ['posted', 'done'], ['publishing', 'done'], [null, 'done']]) {
+  test(`a replay whose agent says NO_REPLY with ${status ?? 'no'} item in the queue ends ${after}`, async () => {
+    const f = await fixture(), date = kstDay(), queue = join(f.root, 'queue.json');
+    await writeFile(queue, JSON.stringify({items: status ? [{date, time: '00:00', status}] : []}));
+    await writeFile(join(f.root, 'jobs/check/job.env'), `REPLAY_QUEUE=${queue}\n`, {flag: 'a'});
+    recordMissed(join(f.root, 'state'), 'check', `${date}T00:00`, 'no_available_model');
+    await f.replay();
+    expect(f.round().status).toBe(after);
+  });
+}
+
+test('the next run closes a replay that died and reports it', async () => {
+  const f = await fixture(), state = join(f.root, 'state');
+  recordMissed(state, 'check', `${kstDay()}T00:00`, 'no_available_model');
+  setStatus(state, 'check', `${kstDay()}T00:00`, 'attempted');
+  expect(await f.run()).toBe(0);
+  expect(f.round().status).toBe('failed');
+  const [log] = (await readdir(join(f.root, 'logs/check'))).filter(n => n === 'run.log');
+  expect(await readFile(join(f.root, 'logs/check', log), 'utf8')).toContain('replay_interrupted');
+});
+
 // --- the actual publisher: how often it calls the publish API during a replay
 async function publish(status, listed) {
   const home = await temp(), date = kstDay(), slot = `${date}T00:00`;
@@ -134,8 +166,11 @@ globalThis.fetch = async (u, o) => { appendFileSync(${JSON.stringify(join(home, 
   const stop = o?.method === 'POST';
   return {ok: !stop, status: stop ? 500 : 200, json: async () => (${JSON.stringify({data: media})})}; };
 `);
+  const cronRoot = join(home, '.dori/cron');
+  recordMissed(join(cronRoot, 'state'), 'fomodang-ig-reels', slot, 'no_available_model');
+  setStatus(join(cronRoot, 'state'), 'fomodang-ig-reels', slot, 'attempted');
   const child = Bun.spawn([node, '--import', join(home, 'fetch.mjs'), join(cron, 'lib/ig-post-reel.mjs'), 'post'],
-    {env: {...process.env, HOME: home, PATH: `${join(home, 'bin')}:${process.env.PATH}`, DORI_REPLAY_SLOT: slot}, stdout: 'pipe', stderr: 'pipe'});
+    {env: {...process.env, HOME: home, PATH: `${join(home, 'bin')}:${process.env.PATH}`, DORI_CRON_ROOT: cronRoot}, stdout: 'pipe', stderr: 'pipe'});
   const out = JSON.parse(await new Response(child.stdout).text());
   const requests = await readFile(join(home, 'requests'), 'utf8').catch(() => '');
   return {out, requests, item: JSON.parse(await readFile(queue, 'utf8')).items[0]};
