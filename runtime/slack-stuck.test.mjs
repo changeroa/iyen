@@ -1,7 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {hostname} from 'node:os';
 process.env.IYEN_PRIVATE_DIR=new URL('../private.example',import.meta.url).pathname;
 const {track,redispatchDue,nudgeDue,nudgeText,alertText,telegramAlert,ALERT_MS,REDISPATCH_MS,MAX_REDISPATCH,NUDGE_MS,MAX_NUDGE,TELEGRAM_ALERT_CHAT}=await import('./slack-stuck.mjs');
+const {subscriptionProblem,extraUsageProblem}=await import('./pi-lead/start.ts');
 
 test('alerts once after the threshold for the same event',()=>{
  let r=track(null,'Ev1','lead_busy',0);
@@ -59,6 +61,36 @@ test('a failed restart is reported with its reason, not as a stuck message',()=>
  const text=alertText('lead-restart','lead_restart_failed',undefined,'lead','why');
  assert.match(text,/^\[수신 알림·자동\] 이연이를 다시 시작하지 못했어요\.\n• 이유: why\n/);
  assert.doesNotMatch(text,/undefined|Slack 메시지/);
+});
+
+const halted=reason=>alertText('lead-halt','lead_halted',5,'lead',reason);
+const haltedWith=(reason,action='')=>'[수신 알림·자동] 이연이가 5분째 멈춰 있어요.\n• 상태: Claude 구독 호출이 실패해 멈춤\n• 이유: '+reason+'\n'+action+
+ '• 다른 계정이나 토큰 과금으로 넘어가지 않습니다. 호출이 다시 되면 멈춘 일을 스스로 이어 갑니다.';
+const SIGN_IN='• 할 일: '+hostname()+' 기기에서 `claude`를 실행하고 `/login`으로 다시 로그인해 주세요.\n';
+const SUBSCRIBE='• 할 일: '+hostname()+' 기기에서 `claude`를 실행하고 `/login`으로 Claude 구독이 있는 계정에 로그인해 주세요.\n';
+const refused=result=>extraUsageProblem(JSON.stringify({type:'result',is_error:true,result}));
+
+test('a halt for a missing login says to sign in on this device',()=>{
+ for(const reason of [subscriptionProblem({loggedIn:false}),'Not logged in · Please run /login'])assert.equal(halted(reason),haltedWith(reason,SIGN_IN));
+});
+
+test('a halt for an expired login says to sign in on this device, at the start and while the lead runs',()=>{
+ const texts=['OAuth token has expired','OAuth access token has expired','Login expired · Please run /login','OAuth token revoked · Please run /login','Please run /login · API Error: 401',
+  'Failed to authenticate: OAuth session expired and could not be refreshed','Your login expired. Sign in again to continue.','Claude Code error: authentication_failed'];
+ for(const reason of texts.flatMap(text=>[refused(text),text]))assert.equal(halted(reason),haltedWith(reason,SIGN_IN));
+});
+
+test('a halt for a login without a subscription asks for the subscription account',()=>{
+ for(const status of [{loggedIn:true,authMethod:'api_key',subscriptionType:null},{loggedIn:true,authMethod:'claude.ai',subscriptionType:null}]){
+  const reason=subscriptionProblem(status);
+  assert.equal(halted(reason),haltedWith(reason,SUBSCRIBE));
+ }
+});
+
+test('a halt for a limit or anything else that is not the login keeps its text',()=>{
+ const limit="You've hit your limit · resets 6pm (Asia/Seoul)";
+ for(const reason of [limit,refused(limit),refused(undefined),extraUsageProblem(JSON.stringify({type:'result'})),'spawn claude ENOENT','claude printed nothing',
+  'unknown provider error','Claude Code exited unexpectedly\nMCP session expired'])assert.equal(halted(reason),haltedWith(reason));
 });
 
 test('telegram alert posts the text to the owner chat and surfaces API failures',async()=>{
