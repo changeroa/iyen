@@ -14,7 +14,7 @@ const skillUri = 'skill://public/example/SKILL.md';
 const task = { goal: 'Read the sample', rules: 'Stay read-only', done: 'Cite the answer', files: ['example.txt'] };
 const completion = { summary: 'A sample', evidence: [{ file: 'example.txt', line: 2, text: '  Exact source line.' }] };
 
-async function fixture(t, { files = { 'example.txt': 'Sample\r\n  Exact source line.\r\n' }, result = completion, fenced = false, subscription = false } = {}) {
+async function fixture(t, { files = { 'example.txt': 'Sample\r\n  Exact source line.\r\n' }, result = completion, fenced = false, subscription = false, piError } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'iyen-pi-worker-test-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const config = join(home, '.config', 'iyen');
@@ -53,6 +53,7 @@ if (${subscription}) {
   assert.equal(args[args.indexOf('--model') + 1], 'sonnet');
   assert.ok(args.includes('--extension') && args.includes('--agent-dir') && args.includes('--no-session'));
   assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
+  if (${piError !== undefined}) { console.error(${JSON.stringify(piError ?? '')}); process.exit(1); }
   console.error('IYEN_CLAUDE_SESSION 2.1.337 ${id}');
 } else {
   assert.ok(!args.includes('--extension') && !args.includes('--model') && !args.includes('--provider'));
@@ -71,7 +72,7 @@ process.stdin.on('end', () => console.log(${JSON.stringify(fenced ? "```json\n" 
         '--import', preload, '--input-type=module', '-e', source, '--', JSON.stringify({ id, checkout, skillUri, task: request, ...(subscription ? { provider: 'anthropic-subscription' } : {}) }),
       ], { env, timeout: 5000 });
       assert.doesNotMatch(stdout + stderr, /file-fixture|env-fixture/);
-      if (subscription) assert.ok(stdout.includes(`IYEN_CLAUDE_RECEIPT ${id} 2.1.337 ${id}`));
+      if (subscription) assert.equal(stdout.includes(`IYEN_CLAUDE_RECEIPT ${id} 2.1.337 ${id}`), piError === undefined);
       const line = stdout.split('\n').find((entry) => entry.startsWith('IYEN_PI_RESULT '));
       return JSON.parse(line.slice('IYEN_PI_RESULT '.length));
     },
@@ -96,6 +97,22 @@ test('isolates the opt-in worker and preserves citation validation and the Claud
   const { invoke } = await fixture(t, { subscription: true });
   assert.deepEqual(await invoke({ token: 'env-fixture', expected: 'env-fixture' }), { id, status: 'completed', ...completion });
 });
+
+for (const [name, piError, reason] of [
+  ['an expired login', 'Claude subscription login expired. Sign in again on this device.', 'Claude subscription login expired.'],
+  ['an unverified login', 'Sign in to an active Claude subscription on this device with claude auth login.', 'Claude subscription login was not verified.'],
+  ['a used-up allowance', 'Claude subscription allowance exhausted or extra usage requested. Check Claude Usage before trying again.', 'Claude subscription allowance exhausted or extra usage requested.'],
+  ['a missing or stale gate', 'Confirm the active plan and turn off extra usage before enabling the local Claude subscription gate.', 'Local confirmation that extra usage is off is missing or stale.'],
+  ['any other provider failure', 'Claude subscription request stopped. Check local Claude status and Usage before trying again.', 'Pi could not verify completion through Claude subscription.'],
+]) {
+  test(`blocks a subscription task on ${name} with its reason and next action`, async (t) => {
+    // The messages must stay the ones the provider really sends.
+    assert.ok((await readFile(new URL('../pi-subscription/provider.mjs', import.meta.url), 'utf8')).includes(piError));
+    const { invoke } = await fixture(t, { subscription: true, piError });
+    assert.deepEqual(await invoke({ token: 'env-fixture', expected: 'env-fixture' }), { id, status: 'blocked', reason,
+      resume: 'Check the pinned CLI, local subscription login and Claude Usage before delegating again with a new ID.' });
+  });
+}
 
 test('hands off the requested goal, rules and completion criteria with multiple code sources', async (t) => {
   const files = { 'inbox.mjs': 'export function receive() {}\n', 'lead.mjs': 'export function deliver() {}\n' };
