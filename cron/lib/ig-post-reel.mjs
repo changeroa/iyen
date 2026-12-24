@@ -9,7 +9,8 @@
 import { execFileSync } from 'node:child_process';
 import { kstDay } from '../../runtime/kst.mjs';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
-import { pickReel } from './reel-queue.mjs';
+import { findPublished, pickReel } from './reel-queue.mjs';
+import { listRounds } from './missed-runs.mjs';
 
 const HOME = process.env.HOME;
 const QUEUE = `${HOME}/.dori/state/fomodang-ig-queue.json`;
@@ -100,14 +101,49 @@ async function refresh(force = false) {
   return { refreshed: true, tokenExpiresAt: exp };
 }
 
+// A replay of a missed round handles only that slot's item and never publishes it twice.
+async function replay(q, slot) {
+  const item = q.items.find((i) => `${i.date}T${i.time}` === slot);
+  const interrupted = q.items.filter((i) => i !== item && i.status === 'publishing').map((i) => `${i.date} ${i.time ?? ''} ${i.title}`);
+  const skip = (reason) => out({ ok: true, skip: true, reason, interrupted });
+  if (!item) skip(`no item for ${slot}`);
+  if (item.status === 'posted') skip(`${slot} already posted`);
+  const s = secrets();
+  const list = await api('GET', `/${s.ig_user_id}/media`, { fields: 'id,caption,permalink,timestamp', limit: '50' }, s.access_token);
+  if (!Array.isArray(list.data)) throw new Error('account media list unavailable');
+  const found = findPublished(list.data, item);
+  if (found) {
+    Object.assign(item, { status: 'posted', permalink: found.permalink, mediaId: found.id, postedAt: found.timestamp, reason: null });
+    saveQueue(q);
+    skip(`${slot} already on the account`);
+  }
+  // Cut off mid-publish and not listed: leave it for a person; regular runs keep reporting it.
+  if (item.status === 'publishing') skip(`${slot} was cut off while publishing`);
+  return { target: item, interrupted };
+}
+
 async function post() {
   const date = dateArg ?? today;
   if (!dry && date !== today) out({ ok: false, error: `refusing to publish item for ${date} on ${today}` }, 1);
   const q = loadQueue();
   const slotLimit = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false })
     .format(new Date(Date.now() + 15 * 60000));
-  const { item, next } = pickReel(q.items, { date, slotLimit, anySlot: Boolean(dateArg), anyStatus: dry });
-  const interrupted = q.items.filter((i) => i.status === 'publishing').map((i) => `${i.date} ${i.time ?? ''} ${i.title}`);
+  const rounds = listRounds(`${process.env.DORI_CRON_ROOT ?? `${HOME}/.dori/cron`}/state`)
+    .filter((r) => r.job === 'fomodang-ig-reels');
+  // run-job marks a round "attempted" just before starting a replay; nothing has to reach this process through the agent.
+  const slot = dry || dateArg ? null : rounds.find((r) => r.status === 'attempted' && r.round.startsWith(`${today}T`))?.round;
+  let item, next, interrupted;
+  if (slot) {
+    ({ target: item, interrupted } = await replay(q, slot));
+    next = q.items.filter((i) => i !== item && i.status === 'pending' && `${i.date}T${i.time}` > slot)
+      .sort((a, b) => `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`))[0];
+  } else {
+    // Missed rounds whose replay is still due (or was already spent) are not caught up by a regular run.
+    const exclude = dateArg || process.env.DORI_INCLUDE_MISSED ? []
+      : rounds.filter((r) => r.status !== 'done').map((r) => r.round);
+    ({ item, next } = pickReel(q.items, { date, slotLimit, anySlot: Boolean(dateArg), anyStatus: dry, exclude }));
+    interrupted = q.items.filter((i) => i.status === 'publishing').map((i) => `${i.date} ${i.time ?? ''} ${i.title}`);
+  }
   if (!item) out({ ok: true, skip: true, reason: `no pending item due by ${slotLimit} on ${date}`, interrupted });
   const key = `${date}-${item.youtubeId}-${Date.now()}.mp4`;
   const fail = (e) => {
