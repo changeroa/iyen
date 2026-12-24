@@ -240,6 +240,9 @@ if [ -n "$REPLAY" ]; then
   # The agent's answer does not prove publication; the queue does.
   [ -z "$REPLAY_QUEUE" ] || missed published "$REPLAY" "$REPLAY_QUEUE" || fail "JOB_FAILED: replay_not_published $REPLAY"
   missed status "$REPLAY" done || fail "missed round status commit failed"
+elif [ "$REPLAY_MISSED" = 1 ] && [ -z "$REPLAY_QUEUE" ]; then
+  # A successful manual run covers today's missed round. With a queue (slots), one success does not cover another slot.
+  missed close-today "$TS" || fail "missed round status commit failed"
 fi
 record ok "${TARGET:+to $TARGET}" "$SENT" || fail "job status commit failed"
 log "ok"
