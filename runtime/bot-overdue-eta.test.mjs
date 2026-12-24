@@ -246,3 +246,23 @@ test('a present verdict on a numbered PR or issue is a result, unlike promises, 
   ['이전에 지적한 충돌이 해소됐으며, IYEN-151의 수용 기준 3개를 모두 통과했습니다.', true],
  ]) assert.equal(isResult({text}), expected, text);
 });
+
+test('a verdict written only in the closing line is a result, unlike a planned or conditional decision (IYEN-179)', () => {
+ const close = decision => `결정: ${decision} / 할 일: 없음 / 종료`;
+ for (const [text, expected] of [
+  [close('PR #119 기획 점검 불통과'), true],
+  [close('PR #119 기획 점검 통과'), true],
+  [close('IYEN-153 검수 통과, Done 전환 요청'), true],
+  [close('IYEN-137 검수 통과 유지'), true],
+  ['*결정:* PR #119 리뷰·CI 통과 / 할 일: 없음 / 종료', true],
+  [close('PR #119는 CI 통과 후 병합'), false],
+  [close('PR #119 CI 통과'), false],
+  [close('PR #119는 검수를 통과하면 병합'), false],
+  [close('PR #119 통과 시 병합'), false],
+  [close('IYEN-179 1번 기준 통과, 나머지는 확인 중'), false],
+  [close('PR #119 일부 통과'), false],
+  [close('#113 재리뷰 통과 시각을 기록'), false],
+  ['결정: PR #119는 병합 / 할 일: 검수 통과, Done 처리 / 종료', false],
+  [close('검수 통과'), false],
+ ]) assert.equal(isResult({text}), expected, text);
+});

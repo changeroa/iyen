@@ -94,6 +94,16 @@ function statesVerdict(sentence) {
  return STATED_VERDICT.test(plain) || NUMBERED_VERDICT.test(plain) || (NUMBER.test(plain) && COPULA_VERDICT.test(plain) && !CHECK_PASSED.test(plain.replace(/(?:예요|이에요|입니다)[.!]?$/, '')));
 }
 
+// 종료 줄의 결정 부분에만 적은 판정: "결정: PR #119 기획 점검 불통과 / 할 일: …". 판정어로 절이 끝나야 하고("CI 통과 후 병합"은 계획),
+// CI만의 통과는 상태다. "리뷰·CI 통과"는 검수 판정으로 센다.
+const CLOSING = /^(?:<@\w+>\s*)?결정:\s*/;
+const CLOSING_VERDICT = /(?<!(?:^|[^·])(?:CI|빌드|테스트|검사|체크)(?:은|는|이|가|도)?\s(?:(?:모두|전부)\s)?)(?<![야면] |일부 |부분 )(?:불통과|통과)(?=$|\s*[.,(—]|\s\/|입니다|예요|이에요|(?:로)?\s?(?:확정|판정|유지))/;
+function closesWithVerdict({plain}) {
+ if (!CLOSING.test(plain)) return false;
+ const decision = plain.replace(CLOSING, '').split(/\s\/\s*할 일/)[0];
+ return NUMBER.test(decision) && CLOSING_VERDICT.test(decision) && ![QUOTED, EXISTING, DEFERRED, PENDING].some(rule => rule.test(decision));
+}
+
 function isVerdict({plain}) {
  if (DEFERRED.test(plain)) return false;
  if (CONCLUDED_CLAUSE.test(plain)) return true;
@@ -113,6 +123,7 @@ export function isResult({text = '', files = []}) {
  if (body.some((s, i) => delivers(s) && body[i + 1]?.linked && !EXISTING.test(body[i + 1].plain) && !PLAN.test(body[i + 1].plain))) return true;
  if (body.some(s => s.artifact && !EXISTING.test(s.plain)) && body.some(isVerdict)) return true;
  if (sentences.some(s => NUMBER.test(s.plain)) && sentences.some(statesVerdict) && !sentences.some(s => !QUOTED.test(s.plain) && PENDING.test(s.plain))) return true;
+ if (body.some(closesWithVerdict)) return true;
  if (status.length) return false;
  // 산출물 링크만 올린 글, 또는 앞으로 할 일 없이 끝낸 일만 알린 글도 결과다. 참고 링크만 붙인 완료 문장은 세지 않는다.
  if (body.length && body.every(s => s.linked && !s.plain)) return true;
