@@ -49,7 +49,8 @@ async function fixture() {
   const root = await temp();
   for (const d of ['bin', 'state', 'jobs/check', 'work']) await mkdir(join(root, d), {recursive: true});
   await symlink(node, join(root, 'bin/node'));
-  await symlink(join(cron, 'bin/run-job'), join(root, 'bin/run-job'));
+  // a wrapper, not a symlink: run-job resolves lib/ from its own path, and node's main-module checks need the real one
+  await writeFile(join(root, 'bin/run-job'), `exec /bin/bash '${join(cron, 'bin/run-job')}' "$@"\n`);
   await symlink(join(cron, 'lib'), join(root, 'lib'));
   await writeFile(join(root, 'jobs/check/job.env'), `TARGET=\nWORKDIR=${root}/work\nMODEL=chatgpt-subscription/gpt-6.1-sol\nREPLAY_MISSED=1\n`);
   await writeFile(join(root, 'jobs/check/prompt.md'), 'Return NO_REPLY.');
@@ -77,7 +78,7 @@ test('a run without a model is recorded, stays missed offline, and is replayed e
   const f = await fixture();
   expect(await f.run([], {FAKE_OFFLINE: '1'})).toBe(1);
   expect(f.round()).toMatchObject({job: 'check', status: 'missed'});
-  expect(f.round().reason).toContain('no_available_model');
+  expect(f.round().reason).toContain('scheduled output unavailable');
   await f.replay({FAKE_OFFLINE: '1'});
   expect(f.round().status).toBe('missed');
   expect(await f.calls()).toHaveLength(0);
@@ -120,6 +121,7 @@ async function publish(status, listed) {
   const home = await temp(), date = kstDay(), slot = `${date}T00:00`;
   for (const d of ['.dori/state', '.config/op-claw', '.config/secrets', 'bin']) await mkdir(join(home, d), {recursive: true});
   const queue = join(home, '.dori/state/fomodang-ig-queue.json');
+  await writeFile(join(home, 'v.mp4'), 'x');
   await writeFile(queue, JSON.stringify({items: [{date, time: '00:00', status, title: 't', caption: 'c', youtubeId: 'y', file: join(home, 'v.mp4')}]}));
   await writeFile(join(home, '.config/op-claw/1password.env'), 'OP_SERVICE_ACCOUNT_TOKEN=x\n');
   for (const f of ['cloudflare-email', 'cloudflare-api-key']) await writeFile(join(home, '.config/secrets', f), 'x');
@@ -129,7 +131,8 @@ async function publish(status, listed) {
   const media = listed ? [{id: 'm1', caption: 'c', permalink: 'https://ig/p', timestamp: new Date().toISOString()}] : [];
   await writeFile(join(home, 'fetch.mjs'), `import {appendFileSync} from 'node:fs';
 globalThis.fetch = async (u, o) => { appendFileSync(${JSON.stringify(join(home, 'requests'))}, (o?.method ?? 'GET') + ' ' + String(u).split('?')[0] + '\\n');
-  return {ok: true, json: async () => (${JSON.stringify({data: media})})}; };
+  const stop = o?.method === 'POST';
+  return {ok: !stop, status: stop ? 500 : 200, json: async () => (${JSON.stringify({data: media})})}; };
 `);
   const child = Bun.spawn([node, '--import', join(home, 'fetch.mjs'), join(cron, 'lib/ig-post-reel.mjs'), 'post'],
     {env: {...process.env, HOME: home, PATH: `${join(home, 'bin')}:${process.env.PATH}`, DORI_REPLAY_SLOT: slot}, stdout: 'pipe', stderr: 'pipe'});
