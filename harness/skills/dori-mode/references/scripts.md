@@ -37,7 +37,7 @@ Needs: bun 1.3+, herdr or hc, git, and the GitHub CLI (`gh`) for `merged`/`close
 | `heavyMinSlots`, `heavyMaxSlots`, `heavyJobMemGb`, `heavyMaxLoad` | 1, 4, 4, 80 | `heavy` (the old `heavySlots` is read as `heavyMaxSlots`) |
 | `deadPanePatterns` | `has stopped`, `no suitable jobs` | `dead-panes` |
 | `guard` | load 150/80, 20% memory, 50 GB disk, 20 panes | `guard` |
-| `hooks.threadReply`, `hooks.threadDone` | none | `freshness`, `close` |
+| `hooks.threadReply`, `hooks.threadDone` | none | `watch` and `freshness`, `close` |
 | `hooks.transcribe` | none | `transcribe` (argv with `{file}`, prints the text) |
 | `supervision` | no ceilings by default (set wallMinutes, tokens or costUsd to enable); hung after 20 min | `freshness`, `launch`, `close` (see Supervision below) |
 | `repoIdentities` | none | `verify-pr`, `launch` footer: expected Git name and email per `owner/repo` (keys match without case) |
@@ -139,6 +139,8 @@ Both print `PAUSED` / `RESUMED` and exit 0 on success. A lane in any other state
 
 ### `dori watch`
 Runs forever. Every 30 seconds it prints each new claim once (`LANE_DONE_CLAIMED`). Claims older than `closeAfterMin` are settled: unpushed or uncommitted work and failing signals turn into objections (`LANE_NOT_DONE`); otherwise the lane is closed (`LANE_CLOSED`). The deadline lives in the registry, so a restart picks up where it left off.
+
+It also posts one message to the work thread, through `hooks.threadReply`, for each lane that has not reported for two hours, and prints `LANE_SILENT <key> since <time>`. The two hours count from the last `dori report` or done claim, else from the launch; a `resume` or an objection starts them again. Only `working` and `not-done` lanes with a thread count, and only launched ones: an adopted lane reports on its screen, which this check does not read, so it never gets this alert. The time the lane was silent since is stored on it (`silenceAlertedFor`) once the hook has exited 0, so each silence is told once, also across restarts, and a failed send is tried again on the next tick. A send that worked but could not be recorded is not repeated while the watch runs; only the record is tried again. `LANE_SILENT_WARN <key> <reason>` names a send that failed, an unreadable journal or lane record, or a missing hook, once per reason, and the other lanes are still checked. There are no exceptions for a lane that waits on purpose: a report ends the silence.
 
 ### `dori freshness [--loop MIN]`
 For working lanes that have gone quiet: a nudge in the pane after `nudgeAfterMin`, then the lane's last `[REPORT]` line posted to its thread after `postAfterMin`, with home paths and pane ids scrubbed. Each happens once per silence. The line is posted only once it is still the last `[REPORT]` line on the next tick (`PENDING-REPORT` the first time) and differs from the line posted last time (`STALE-REPORT` otherwise). A `[REPORT]` line counts when it starts the row or is a whole quoted element of an argv array, the shape lanes send it in (`["herdr", "pane", "run", "<lead pane>", "[REPORT] key | kind | text"]`, or `["hc", "send", "<lead terminal>", "--", "[REPORT] key | kind | text"]` on hc). Prose that quotes the grammar mid-sentence, and a report whose text is one unfilled placeholder, are not reports. A held-back outcome is printed once per change, not on every tick. A nudge reports its delivery as `delivered` (the agent status moved to working) or `unconfirmed`.
