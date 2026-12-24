@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {enqueueFindings} from './bot-overdue-event.mjs';
+import {activeContext, list, readEvent, save} from './inbox.mjs';
+import {instructions} from './inbox-prompts.mjs';
+import {enqueueWake} from './pi-lead/wake-store.ts';
+
+const late = {key: 'Rdev1', line: 'NORESULT dev C1/1.0 예상 10분 지남'};
+const unacked = {key: 'MU2', line: 'MENTION_UNACKED po C1/2.0 답 없음'};
+
+function inbox(t) {
+ const dir = mkdtempSync(join(tmpdir(), 'overdue-'));
+ t.after(() => rmSync(dir, {recursive: true, force: true}));
+ return dir;
+}
+
+test('one run puts all its findings in one event the lead must handle', t => {
+ const dir = inbox(t);
+ enqueueFindings([late, unacked], {dir});
+ const [event, ...rest] = list(dir);
+ assert.deepEqual(rest, []);
+ assert.equal(event.class, 'needed');
+ assert.ok(event.text.includes(late.line) && event.text.includes(unacked.line));
+});
+
+test('the same findings again add nothing, new ones do', t => {
+ const dir = inbox(t);
+ enqueueFindings([late, unacked], {dir});
+ enqueueFindings([unacked, late], {dir});
+ assert.equal(list(dir).length, 1);
+ enqueueFindings([{...late, key: 'Rdev9'}], {dir});
+ assert.equal(list(dir).length, 2);
+});
+
+test('a run without findings adds nothing', t => {
+ const dir = inbox(t);
+ assert.equal(enqueueFindings([], {dir}), null);
+ assert.deepEqual(list(dir), []);
+});
+
+test('the lead may read and answer in Slack on an overdue notice and on its own reminder', async t => {
+ const dir = mkdtempSync(join(tmpdir(), 'overdue-slack-')), config = '/x/slack-runtime.json';
+ t.after(() => rmSync(dir, {recursive: true, force: true}));
+ for (const [key, value] of Object.entries({DORI_INBOX_DIR: dir, DORI_SLACK_CONFIG: config})) {
+  const before = process.env[key];
+  process.env[key] = value;
+  t.after(() => before === undefined ? delete process.env[key] : (process.env[key] = before));
+ }
+ const ids = ['overdue-' + enqueueFindings([{key: 'k', line: 'NORESULT dev'}], {config})];
+ enqueueWake({id: 'w1', text: 'check'}, dir);
+ ids.push('wake-w1');
+ for (const id of ids) {
+  save(dir, {...readEvent(dir, id), status: 'processing'});
+  writeFileSync(join(dir, 'active-event.json'), JSON.stringify({eventId: id}));
+  assert.equal(activeContext('slack', config, id).owner, true, id);
+  assert.match(instructions(readEvent(dir, id), '/item'), new RegExp('For Slack use .*--event ' + id), id);
+ }
+});

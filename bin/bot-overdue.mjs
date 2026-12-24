@@ -4,15 +4,18 @@ import {isPastDue, latestEtas, reportOverdue, reportsPast} from '../runtime/bot-
 import {recheckHeldHandoff, reportHandoffs, unresolvedHandoff} from '../runtime/bot-overdue-handoff.mjs';
 import {canCheckHandoff, parseTurnStates, turnStateCommand} from '../runtime/bridge-turn-state.mjs';
 import {readOracle} from '../runtime/oracle-read.mjs';
+import {enqueueFindings} from '../runtime/bot-overdue-event.mjs';
 const users=Object.fromEntries(["po","pm","plan","design","dev"].map(role=>[role,idOf(`bot-${role}`,"slack")]).filter(([,id])=>id));
 const p=await readOracle("cat ~/roles/metrics/running-*.json 2>/dev/null | sed 's/}{/}\\n{/g'; echo");
 const rows=p.stdout.split("\n").filter(Boolean).map(l=>JSON.parse(l));
-const seenF='/Users/iyen/.dori/state/bot-overdue-seen.json';let seen={};try{seen=JSON.parse(await Bun.file(seenF).text())}catch{}const say=(k,l)=>{if(seen[k])return;seen[k]=1;console.log(l)};
+const seenF='/Users/iyen/.dori/state/bot-overdue-seen.json';let seen={};try{seen=JSON.parse(await Bun.file(seenF).text())}catch{}const findings=[];const say=(key,line)=>{if(seen[key])return;seen[key]=1;findings.push({key,line});console.log(line)};
 const cfg=await S.config();const tok=await S.secret(cfg,cfg.userSecret);
 // BOT_OVERDUE_NOW(초)·BOT_OVERDUE_DRYRUN=1: 과거 시점으로 다시 돌려 판정을 확인할 때만 쓴다(seen 파일을 쓰지 않음).
 const now=+(process.env.BOT_OVERDUE_NOW||Date.now()/1000);const dry=process.env.BOT_OVERDUE_DRYRUN==='1';
 // 이미 답한 뒤 이어진 대기열(running 표시는 첫 요청 기준)은 OVERDUE로 세지 않는다.
-for(const r of rows){const d=await S.api(tok,"conversations.replies",{channel:r.channel,ts:r.thread,oldest:String(r.startedAt/1000-5),limit:50});
+// 스레드 하나를 못 읽어도 나머지 확인과 알림은 계속한다.
+const orSkip=(key,read)=>read.catch(e=>{console.error('bot-overdue thread lookup failed:',key,e.message);return null;});
+for(const r of rows){const d=await orSkip(`${r.channel}/${r.thread}`,S.api(tok,"conversations.replies",{channel:r.channel,ts:r.thread,oldest:String(r.startedAt/1000-5),limit:50}));if(!d)continue;
  const eta=latestEtas(d.messages,r.startedAt/1000-5)[users[r.role]];
  const ran=Math.floor(now-r.startedAt/1000);
  if(eta)reportOverdue({role:r.role,run:r,eta,now,seen,say});
@@ -44,7 +47,7 @@ const heldKeys=new Set(Object.values(held).map(x=>x.key));
 const heldReplies=new Map();
 const readReplies=key=>{const [channel,ts]=key.split('/');return S.api(tok,'conversations.replies',{channel,ts,limit:200});};
 const owners=new Set([...Object.values(users),...(cfg.trustedBotUserIds??[]),IYEN,OWNER,cfg.selfUserId,...(cfg.ownerUserIds??[])]);
-for(const key of keys){const d=await readReplies(key);
+for(const key of keys){const d=await orSkip(key,readReplies(key));if(!d)continue;
  if(heldKeys.has(key))heldReplies.set(key,d);
  if(!d.has_more&&!d.response_metadata?.next_cursor){
   const hit=unresolvedHandoff({key,messages:d.messages??[],turns:turnsByKey.get(key)??[],nowMs:now*1000,users,owners});
@@ -74,4 +77,6 @@ if(tq.ok&&(candidates.size||heldKeys.size)){
  }
  catch(e){console.error('bot-overdue handoff lookup failed:',e.message);}
 }
+// --enqueue: 서비스로 돌 때 결과를 통합 수신함에 넣는다. 없으면 출력만 한다.
+if(!dry&&process.argv.includes('--enqueue'))enqueueFindings(findings,{config:S.selectedConfigPath()});
 if(!dry)await Bun.write(seenF,JSON.stringify(seen));

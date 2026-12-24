@@ -6,6 +6,8 @@
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {joinPoint} from '../../runtime/aspects/index.mjs';
+import {assertLeadMay} from '../../runtime/lead-mode.mjs';
+assertLeadMay('deliver');
 const [channel, file, thread] = process.argv.slice(2);
 if (!channel || !file) { console.error('usage: deliver.mjs <channel> <file> [thread]'); process.exit(64); }
 // Slack mrkdwn safety net: agents tend to write GitHub markdown, which Slack shows literally.

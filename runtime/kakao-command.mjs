@@ -1,3 +1,4 @@
+import {assertLeadMay} from './lead-mode.mjs';
 import {activeContext} from './inbox.mjs';
 // ~/.dori/bin/kakao accept|finish --event ID | send --text TEXT | allow --user KEY [--name NAME] | deny --user KEY | users
 import {configPath,config,api,atomic,json,locked} from './kakao-common.mjs';
@@ -6,6 +7,7 @@ import {randomUUID} from 'node:crypto';
 const [command,...args]=process.argv.slice(2);
 const opt=k=>{const at=args.indexOf('--'+k);return at<0?undefined:args[at+1];};
 try{
+ assertLeadMay(command);
  const cfg=await config();
  if(command==='accept'||command==='finish'){
   const id=opt('event');if(!EVENT_RE.test(id??''))throw new Error('invalid_event');

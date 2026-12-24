@@ -34,6 +34,6 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
         working-directory: runtime
-      - run: node --test $(find runtime -path '*/node_modules' -prune -o -name '*.test.mjs' -print | sort)
+      - run: node --test $(find runtime -path '*/node_modules' -prune -o \( -name '*.test.mjs' -o -name '*.test.ts' \) -print | sort)
       - run: bun test
         working-directory: cron

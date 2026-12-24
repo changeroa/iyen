@@ -1,6 +1,7 @@
 // Upload a local file into a Slack thread, or download a Slack file, with the lead's Slack identity.
 // usage: node slack-file.mjs upload --to C... [--thread TS] --file PATH [--title T] [--comment TEXT]
 //        node slack-file.mjs download --id F... --out PATH
+import {assertLeadMay} from './lead-mode.mjs';
 import {config,secret} from './slack-common.mjs';
 import {readFile,writeFile,stat} from 'node:fs/promises';
 import {basename} from 'node:path';
@@ -13,6 +14,7 @@ async function api(token,method,params){
  const d=await res.json();if(!d.ok)throw new Error(method+':'+d.error);return d;
 }
 try{
+ assertLeadMay(command);
  const cfg=await config();
  const token=await secret(cfg,cfg.userSecret);
  if(command==='upload'){

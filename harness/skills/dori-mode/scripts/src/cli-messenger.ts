@@ -20,6 +20,7 @@ export const messengerErrors = [MessengerError, UnsafeMessageError, Transcriptio
 const NO_SLACK_TOKEN = "DORI_SLACK_TOKEN is not set (nor DORI_SLACK_TOKEN_FILE)";
 
 const send: Command = async ({ key, need, opt, values, config }) => {
+  if (process.env["DORI_LEAD_MODE"] === "shadow") die("shadow_lead_is_read_only");
   const platform = key ?? die("send needs slack, telegram or discord");
   const to = need("to");
   const text = need("text");
