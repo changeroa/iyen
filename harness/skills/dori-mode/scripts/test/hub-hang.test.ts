@@ -5,113 +5,96 @@ import { join } from "node:path";
 import { run } from "../src/run.ts";
 import { MACHINES, MIN, remoteWorld, T0 } from "./remote-world.ts";
 
-const LIMIT = 20_000;
 const claims = (lane: { history?: readonly { status: string }[] }) =>
   lane.history?.filter(({ status }) => status === "done-claimed").length;
 
-test(
-  "a hub that hangs while a claim is answered: the pass ends, and a restarted watch repeats nothing",
-  async () => {
-    const s = await remoteWorld();
-    try {
-      const far = await s.remote("far-lane");
-      await far.say("report", "--kind milestone --text built");
-      await far.say("claim-done", "--evidence done");
-      await far.say("report", "--kind done --text after");
-      s.hub.hang("send");
-      expect(await s.tick(1)).toContain("LANE_DONE_CLAIMED far-lane jomarchy/t54 done");
-      s.restart();
-      expect(await s.tick(2)).toEqual([]);
-      expect(claims(await s.lane("far-lane"))).toBe(1);
-      expect(s.hub.calls("send")).toHaveLength(1);
-      const journal = readFileSync(s.reports.path("far-lane"), "utf8");
-      expect(journal.match(/"text":"[^"]+"/g)).toEqual(['"text":"built"', '"text":"after"']);
-      s.hub.up();
-      expect((await s.tick(7)).at(-1)).toStartWith("LANE_CLOSED far-lane");
-    } finally {
-      s.state.done();
-    }
-  },
-  LIMIT,
-);
+test("a hub that hangs while a claim is answered: the pass ends, and a restarted watch repeats nothing", async () => {
+  const s = await remoteWorld();
+  try {
+    const far = await s.remote("far-lane");
+    await far.say("report", "--kind milestone --text built");
+    await far.say("claim-done", "--evidence done");
+    await far.say("report", "--kind done --text after");
+    s.hub.hang("send");
+    expect(await s.tick(1)).toContain("LANE_DONE_CLAIMED far-lane jomarchy/t54 done");
+    s.restart();
+    expect(await s.tick(2)).toEqual([]);
+    expect(claims(await s.lane("far-lane"))).toBe(1);
+    expect(s.hub.calls("send")).toHaveLength(1);
+    const journal = readFileSync(s.reports.path("far-lane"), "utf8");
+    expect(journal.match(/"text":"[^"]+"/g)).toEqual(['"text":"built"', '"text":"after"']);
+    s.hub.up();
+    expect((await s.tick(7)).at(-1)).toStartWith("LANE_CLOSED far-lane");
+  } finally {
+    s.state.done();
+  }
+});
 
-test(
-  "a watch that ends while the hub hangs on a claim's answer: the next one records and sends no second time",
-  async () => {
-    const s = await remoteWorld();
-    try {
-      const far = await s.remote("far-lane");
-      await far.say("claim-done", "--evidence done");
-      s.hub.hang("send");
-      const cutOff = s.tick(1);
-      while (!s.hub.calls("send").length) await Bun.sleep(20);
-      s.restart();
-      await s.tick(2);
-      expect((await s.lane("far-lane")).claim?.at).toBe(new Date(T0 + MIN).toISOString());
-      expect(claims(await s.lane("far-lane"))).toBe(1);
-      expect(s.hub.calls("send")).toHaveLength(1);
-      await cutOff;
-    } finally {
-      s.state.done();
-    }
-  },
-  LIMIT,
-);
+test("a watch that ends while the hub hangs on a claim's answer: the next one records and sends no second time", async () => {
+  const s = await remoteWorld();
+  try {
+    const far = await s.remote("far-lane");
+    await far.say("claim-done", "--evidence done");
+    s.hub.hang("send");
+    const cutOff = s.tick(1);
+    await s.hub.asked("send");
+    s.restart();
+    await s.tick(2);
+    expect((await s.lane("far-lane")).claim?.at).toBe(new Date(T0 + MIN).toISOString());
+    expect(claims(await s.lane("far-lane"))).toBe(1);
+    expect(s.hub.calls("send")).toHaveLength(1);
+    await cutOff;
+  } finally {
+    s.state.done();
+  }
+});
 
-test(
-  "a hub that hangs on an objection or a close ends neither the pass nor the watch of other lanes",
-  async () => {
-    const s = await remoteWorld();
-    try {
-      const at = new Date(T0 - 10 * MIN).toISOString();
-      const due = { status: "done-claimed", claim: { at, evidence: "e", emitted: true } } as const;
-      await s.deps.registry.write(s.open("closing", MACHINES.hub, due));
-      await s.deps.registry.write(s.open("objected", MACHINES.jom, { ...due, done: "closed acme/app#1 (none)" }));
-      s.hub.hang("send", "kill");
-      const lines = await s.tick();
-      expect(lines.map((line) => line.split(" ").slice(0, 2).join(" ")).sort()).toEqual([
-        "LANE_CLOSED closing",
-        "LANE_NOT_DONE objected",
-      ]);
-      expect(lines.join("\n")).toContain("pane oracle-1/t48 not closed");
-      s.restart();
-      await s.tick(1);
-      expect(s.hub.calls("send")).toHaveLength(1);
-      expect(s.hub.calls("kill")).toHaveLength(1);
-    } finally {
-      s.state.done();
-    }
-  },
-  LIMIT,
-);
+test("a hub that hangs on an objection or a close ends neither the pass nor the watch of other lanes", async () => {
+  const s = await remoteWorld();
+  try {
+    const at = new Date(T0 - 10 * MIN).toISOString();
+    const due = { status: "done-claimed", claim: { at, evidence: "e", emitted: true } } as const;
+    await s.deps.registry.write(s.open("closing", MACHINES.hub, due));
+    await s.deps.registry.write(s.open("objected", MACHINES.jom, { ...due, done: "closed acme/app#1 (none)" }));
+    s.hub.hang("send", "kill");
+    const lines = await s.tick();
+    expect(lines.map((line) => line.split(" ").slice(0, 2).join(" ")).sort()).toEqual([
+      "LANE_CLOSED closing",
+      "LANE_NOT_DONE objected",
+    ]);
+    expect(lines.join("\n")).toContain("pane oracle-1/t48 not closed");
+    s.restart();
+    await s.tick(1);
+    expect(s.hub.calls("send")).toHaveLength(1);
+    expect(s.hub.calls("kill")).toHaveLength(1);
+  } finally {
+    s.state.done();
+  }
+});
 
-test(
-  "a machine that does not answer is asked once in a pass, and lanes on others are still heard",
-  async () => {
-    const s = await remoteWorld();
-    try {
-      const at = new Date(T0 - 10 * MIN).toISOString();
-      for (const key of ["one", "two", "three"])
-        await s.deps.registry.write(
-          s.open(key, MACHINES.jom, { status: "done-claimed", claim: { at, evidence: "e", emitted: true } }),
-        );
-      await s.deps.registry.write(s.open("hub-lane", MACHINES.hub));
-      s.hub.hang("jomarchy", "jomarchy/t54");
-      s.hub.finish("t48");
-      expect((await s.tick()).map((line) => line.split(" ").slice(0, 2).join(" ")).sort()).toEqual([
-        "DEAD_PANE hub-lane",
-        "LANE_UNREACHABLE one",
-        "LANE_UNREACHABLE three",
-        "LANE_UNREACHABLE two",
-      ]);
-      expect([...s.hub.calls("jomarchy"), ...s.hub.calls("jomarchy/t54")]).toHaveLength(1);
-      expect((await s.lane("one")).status).toBe("done-claimed");
-    } finally {
-      s.state.done();
-    }
-  },
-  LIMIT,
-);
+test("a machine that does not answer is asked once in a pass, and lanes on others are still heard", async () => {
+  const s = await remoteWorld();
+  try {
+    const at = new Date(T0 - 10 * MIN).toISOString();
+    for (const key of ["one", "two", "three"])
+      await s.deps.registry.write(
+        s.open(key, MACHINES.jom, { status: "done-claimed", claim: { at, evidence: "e", emitted: true } }),
+      );
+    await s.deps.registry.write(s.open("hub-lane", MACHINES.hub));
+    s.hub.hang("jomarchy", "jomarchy/t54");
+    s.hub.finish("t48");
+    expect((await s.tick()).map((line) => line.split(" ").slice(0, 2).join(" ")).sort()).toEqual([
+      "DEAD_PANE hub-lane",
+      "LANE_UNREACHABLE one",
+      "LANE_UNREACHABLE three",
+      "LANE_UNREACHABLE two",
+    ]);
+    expect([...s.hub.calls("jomarchy"), ...s.hub.calls("jomarchy/t54")]).toHaveLength(1);
+    expect((await s.lane("one")).status).toBe("done-claimed");
+  } finally {
+    s.state.done();
+  }
+});
 
 test("worktrees that cannot be listed on the lane's machine keep the lane open", async () => {
   const s = await remoteWorld();

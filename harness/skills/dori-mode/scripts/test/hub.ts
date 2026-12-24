@@ -38,6 +38,11 @@ export const fakeHub = (dir: string, ids: readonly string[]) => {
   chmodSync(hc, 0o755);
   const set = (all: Record<string, { state: string }>) => writeFileSync(terms, JSON.stringify(all));
   set(Object.fromEntries(ids.map((id) => [id, { state: "live" }])));
+  const words = join(dir, "hang");
+  const called = (word: string) =>
+    (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [])
+      .map((line) => JSON.parse(line) as string[])
+      .filter((args) => args.includes(word));
   const read = () => JSON.parse(readFileSync(terms, "utf8")) as Record<string, { state: string }>;
   return {
     hc,
@@ -48,11 +53,18 @@ export const fakeHub = (dir: string, ids: readonly string[]) => {
     up: () => {
       for (const name of ["down", "hang", "fail"]) rmSync(join(dir, name), { force: true });
     },
-    hang: (...words: string[]) => writeFileSync(join(dir, "hang"), words.join(" ")),
-    fail: (...words: string[]) => writeFileSync(join(dir, "fail"), words.join(" ")),
-    calls: (verb: string) =>
-      (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [])
-        .map((line) => JSON.parse(line) as string[])
-        .filter((args) => args.includes(verb)),
+    hang: (...on: string[]) => writeFileSync(words, on.join(" ")),
+    hangsOn: (argv: readonly string[]) =>
+      existsSync(words) &&
+      readFileSync(words, "utf8")
+        .split(" ")
+        .some((word) => argv.includes(word)),
+    fail: (...on: string[]) => writeFileSync(join(dir, "fail"), on.join(" ")),
+    /** The calls with this word among their arguments. */
+    calls: called,
+    /** Returns once there is one. */
+    asked: async (word: string) => {
+      while (!called(word).length) await Bun.sleep(10);
+    },
   };
 };

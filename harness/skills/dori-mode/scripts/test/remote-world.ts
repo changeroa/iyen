@@ -38,8 +38,8 @@ export const remoteWorld = async (config: Partial<DoriConfig> = {}) => {
     ...base,
     run: ((argv, opts) => {
       if (argv[0] !== hub.hc) return base.run(argv, opts);
-      // A shorter limit where there is one, so a hub that hangs is quick to test; a call without one hangs here too.
-      return run(argv, opts?.timeoutMs ? { ...opts, timeoutMs: Math.min(opts.timeoutMs, 1_500) } : opts);
+      // A call that will hang has a shorter limit here, if it has one at all.
+      return run(argv, opts?.timeoutMs && hub.hangsOn(argv) ? { ...opts, timeoutMs: 500 } : opts);
     }) as typeof run,
   };
   const open = (key: string, [id, there]: readonly [string, string], more: Partial<Lane> = {}): Lane => ({
