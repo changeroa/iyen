@@ -52,6 +52,22 @@ const CONCLUDED_CLAUSE = /수용 기준[을를]\s(?:\S+\s)?충족(?:하며|했�
 // "검토 결과"라고 적었어도 CI·테스트가 통과했다는 마지막 절은 상태이고, 최종 판정을 미룬 문장은 판정이 아니다.
 const CHECK_PASSED = /(?:CI|빌드|테스트|검사|체크)(?:\s(?:실행|결과))?(?:은|는|이|가|만|도|까지)?\s(?:—\s)?(?:(?:모두|전부|\d+개)\s)*통과\S*$/;
 const DEFERRED = /(?:판정|판단|결론)[은는을]\s(?:.*\s)?(?:미룹니다|미뤘습니다|미루겠습니다|보류(?:합니다|했습니다|입니다)|미확인입니다|(?:내일|나중에|추후|다음에|이후)\s.*)[.!]?$/;
+// 번호를 붙인 현재 판정(IYEN-179). 서술격 판정은 번호가 같은 문장에 있어야 센다: 수용 기준의 "빈 출력은 불통과입니다"는 판정이 아니다.
+const NUMBER = /#\d+|\bIYEN-\d+/;
+const COPULA_VERDICT = /(?:불통과|(?<![야면] )통과)(?:예요|이에요|입니다)[.!]?$/;
+// 검수한 일을 통과했다는 말만 센다. CI·잡의 통과는 검수 명사와 이어질 때만("재검수와 CI를 통과") 함께 센다.
+const STATED_VERDICT = new RegExp('(?:' + [
+ '(?:검수|검토|리뷰|대조|점검|회귀 검증|기준)(?:\\s\\d+개)?(?:(?:[은는을를]|도)(?:\\s모두)?|[와과]\\s(?:병합 후\\s)?(?:main\\s)?CI[를을])\\s통과(?:했어요|했습니다|했고|했으며)',
+ '통과로 유지합니다',
+ '통과 판정[은을]\\s(?:.*\\s)?(?:유지합니다|맞습니다)',
+ '^[^—]{0,30}불통과\\s—',
+].join('|') + ')');
+// 번호 자체가 주어인 판정: "PR #281은 통과했어요". "PR #281의 CI는 통과했어요"처럼 CI·잡이 주어인 글은 세지 않는다.
+const NUMBERED_VERDICT = /(?<!(?:CI|실행|빌드|테스트)\s)(?:#\d+|\bIYEN-\d+)(?:\([^()]*\))?(?:은|는|이|가|도)?(?:\s(?:검수|검토|리뷰|대조|수용 기준))?\s(?:(?:모두|이제|최종)\s)?(?:불통과|통과)(?:했어요|했습니다)[.!]?$/;
+// 남은 검사가 있다고 적은 글은 부분 판정을 알린 중간 보고다. 지난 일("중이었어요")은 해당하지 않는다.
+const ONGOING = '중(?:이에요|입니다|이고|이며|이라|[,.!]|$)';
+const PENDING = new RegExp('(?:나머지|남은)[^.!?]*(?:' + ONGOING + '|남았|아직|않았|못 |예정|게요|겠습니다)'
+ + '|(?:검수|검토|리뷰|대조|점검|검증|검사|확인|기준)(?:은|는|이|가|도|을|를)?\\s(?:아직\\s)?(?:(?:진행\\s)?' + ONGOING + '|(?:진행)?하고 있|아직(?:이에요|입니다)|남았|남아)');
 const RERUN = /재실행|다시 실행/;
 const PLAN = /(?:겠습니다|게요|예정입니다|(?:구현|수정|진행|시작|작성|검증|착수)합니다)[.!]?$/;
 const QUOTED = /^(?:&gt;|참고|앞서|이전에)/;
@@ -71,6 +87,13 @@ function readSentence(raw) {
 
 const delivers = ({plain}) => !STATUS_NOTE.test(plain) && ((FINISHED.test(plain) && !NOT_DELIVERY.test(plain)) || DELIVERED_CLAUSE.test(plain) || SUBMITTING.test(plain));
 
+// "이전에 지적한 …이 해소됐으며, … 통과했습니다"의 현재 판정은 마지막 절에 있다.
+function statesVerdict(sentence) {
+ const plain = sentence.plain.split(/(?<=으며|지만),\s/).at(-1);
+ if (QUOTED.test(plain) || DEFERRED.test(plain) || EXISTING.test(plain)) return false;
+ return STATED_VERDICT.test(plain) || NUMBERED_VERDICT.test(plain) || (NUMBER.test(plain) && COPULA_VERDICT.test(plain) && !CHECK_PASSED.test(plain.replace(/(?:예요|이에요|입니다)[.!]?$/, '')));
+}
+
 function isVerdict({plain}) {
  if (DEFERRED.test(plain)) return false;
  if (CONCLUDED_CLAUSE.test(plain)) return true;
@@ -89,6 +112,7 @@ export function isResult({text = '', files = []}) {
  // 전달 문장 바로 다음 문장에 산출물 링크만 따로 적기도 한다.
  if (body.some((s, i) => delivers(s) && body[i + 1]?.linked && !EXISTING.test(body[i + 1].plain) && !PLAN.test(body[i + 1].plain))) return true;
  if (body.some(s => s.artifact && !EXISTING.test(s.plain)) && body.some(isVerdict)) return true;
+ if (sentences.some(s => NUMBER.test(s.plain)) && sentences.some(statesVerdict) && !sentences.some(s => !QUOTED.test(s.plain) && PENDING.test(s.plain))) return true;
  if (status.length) return false;
  // 산출물 링크만 올린 글, 또는 앞으로 할 일 없이 끝낸 일만 알린 글도 결과다. 참고 링크만 붙인 완료 문장은 세지 않는다.
  if (body.length && body.every(s => s.linked && !s.plain)) return true;
