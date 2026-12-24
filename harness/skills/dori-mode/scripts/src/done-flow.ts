@@ -5,7 +5,8 @@ import { AGENT_SESSION_KINDS, type SessionRef } from "../../../../src/runtime/ty
 import { type Lane, type Registry, sessionOf, StaleLaneError, statusOf, withStatus } from "./registry.ts";
 import { type ChosenRuntimes, type Clock, iso, type Runner, runtimesOf } from "./run.ts";
 import { sendVerified } from "./sessions.ts";
-import { type Check, checkDone, type SignalIo } from "./signals.ts";
+import { type Check, checkDone, type SignalIo, Unreached } from "./signals.ts";
+import { remoteHost } from "./remote-signals.ts";
 import { hostAnswers, hostRunner, discoverWorktrees, unpushedWork } from "./lane-host.ts";
 import { laneProcesses, notItsTerminal, stopLeftovers } from "./lane-processes.ts";
 import { HOOK_TIMEOUT_MS } from "./silence.ts";
@@ -25,10 +26,10 @@ export type FlowDeps = {
   readonly env?: Readonly<Record<string, string | undefined>>;
 };
 
-const signalIo = (deps: FlowDeps, lane: Lane): SignalIo => ({
-  cwd: lane.cwd ?? deps.config.defaultCwd,
-  ...deps.signalIo,
-});
+const signalIo = (deps: FlowDeps, lane: Lane): SignalIo => {
+  const cwd = lane.cwd ?? deps.config.defaultCwd;
+  return { cwd, ...(lane.outbox ? { host: remoteHost(deps, lane.outbox, cwd) } : {}), ...deps.signalIo };
+};
 
 const windowMs = (deps: FlowDeps): number => deps.config.closeAfterMin * 60_000;
 
@@ -64,14 +65,10 @@ export const objectDone = async (
   const at = iso(deps.clock);
   await deps.registry.write(withStatus(lane, "not-done", reasons.join("; "), at, { objection: { at, reasons } }));
   const ref = tell ? sessionOf(lane) : undefined;
-  if (ref)
-    await sendVerified(
-      runtimesOf(deps),
-      deps.clock,
-      ref,
-      `[LEAD] not done: ${sendable(reasons.join("; "))}; keep working, claim again when fixed`,
-    );
-  return `LANE_NOT_DONE ${lane.key} ${reasons.join("; ")}`;
+  const text = `[LEAD] not done: ${sendable(reasons.join("; "))}; keep working, claim again when fixed`;
+  const told = ref ? await sendVerified(runtimesOf(deps), deps.clock, ref, text) : undefined;
+  const unheard = lane.outbox && told === "failed" ? " (the lane was not told: object again when it answers)" : "";
+  return `LANE_NOT_DONE ${lane.key} ${reasons.join("; ")}${unheard}`;
 };
 
 type Closed = { readonly closed: boolean; readonly lines: string[] };
@@ -87,14 +84,22 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, lesson
       ],
     };
   const checks = await checkDone(lane.done, deps.run, signalIo(deps, lane));
-  if (checks.some((c) => !c.ok))
-    return { closed: false, lines: [...checks.map(signalLine), `REFUSED ${lane.key}: a Done signal is not live`] };
+  if (checks.some((c) => !c.ok)) {
+    const why = checks.some((c) => !c.ok && !c.unreached)
+      ? `REFUSED ${lane.key}: a Done signal is not live`
+      : `UNCHECKED ${lane.key}: a Done signal could not be checked on the lane's machine; nothing was changed, close it again when the machine answers`;
+    return { closed: false, lines: [...checks.map(signalLine), why] };
+  }
   return closeChecked(deps, lane, note, checks, lesson);
 };
 
-const signalLine = (c: Check): string => `SIGNAL ${c.ok ? "OK " : "NOT"} ${c.signal} -> ${c.detail}`;
+const signalLine = (c: Check): string =>
+  `SIGNAL ${c.ok ? "OK " : c.unreached ? "???" : "NOT"} ${c.signal} -> ${c.detail}`;
 
-/** Closes a lane whose terminal and Done signals the caller has just checked; nothing is asked a second time. */
+/**
+ * Closes a lane whose terminal and Done signals the caller has just checked: neither check is repeated. hc is still asked
+ * for the terminal's processes and told to close it; when it does not answer in time, the receipt says so.
+ */
 const closeChecked = async (
   deps: FlowDeps,
   lane: Lane,
@@ -166,15 +171,24 @@ const closeSession = async (deps: FlowDeps, ref: SessionRef): Promise<string> =>
   }
 };
 
-/** Undefined: the lane's machine stopped answering, which is no reason to send the work back, so the claim waits. */
-const settle = async (deps: FlowDeps, lane: Lane, evidence: string): Promise<string | undefined> => {
+/** Throws Unreached when the lane's machine stopped answering: no reason to send the work back, so the claim waits. */
+const settle = async (deps: FlowDeps, lane: Lane, evidence: string): Promise<string> => {
   // Nobody is told: the message would be typed into that other terminal.
   const foreign = await notItsTerminal(deps.run, lane, sessionOf(lane));
   if (foreign) return objectDone(deps, lane, [foreign], false);
-  if (!(await hostAnswers(deps, lane))) return undefined;
+  const answers = async (): Promise<void> => {
+    if (!(await hostAnswers(deps, lane))) throw new Unreached("the lane's machine did not answer");
+  };
+  await answers();
   const blocked = await unpushedWork(deps, lane);
-  if (blocked.length) return (await hostAnswers(deps, lane)) ? objectDone(deps, lane, blocked) : undefined;
+  if (blocked.length) {
+    await answers();
+    return objectDone(deps, lane, blocked);
+  }
   const checks = await checkDone(lane.done, deps.run, signalIo(deps, lane));
+  // Before any failed signal: an objection could not be sent to that machine now.
+  const away = checks.find((c) => c.unreached);
+  if (away) throw new Unreached(`${away.signal} -> ${away.detail}`);
   const failing = checks.filter((c) => !c.ok).map((c) => `${c.signal} -> ${c.detail}`);
   if (failing.length) return objectDone(deps, lane, failing);
   const verified = withStatus(lane, "verified-done", "Done signals read back live", iso(deps.clock));
@@ -209,19 +223,22 @@ export const watchTick = async (
       }
       if (deps.clock.now() - Date.parse(claim.at) < windowMs(deps)) continue;
       if (unheard.has(lane.key)) continue;
-      const settled = await settle(deps, lane, claim.evidence);
-      if (settled === undefined) continue;
-      out.push(settled);
+      out.push(await settle(deps, lane, claim.evidence));
       told.delete(lane.key);
     } catch (error) {
       // Stale: the lead objected or paused while the signals were read. The next tick judges the record as it is now.
       // Any other error is this lane's alone: thrown, it would lose the lines of the lanes before it.
+      const away = error instanceof Unreached;
       const line =
         error instanceof StaleLaneError
           ? `LANE_CHANGED ${lane.key} ${error.message}`
-          : `LANE_WATCH_WARN ${lane.key} ${String(error).slice(0, 200)}`;
-      if (told.get(lane.key) !== line) out.push(line);
-      told.set(lane.key, line);
+          : away
+            ? `LANE_UNCHECKED ${lane.key} ${error.message.slice(0, 200)}`
+            : `LANE_WATCH_WARN ${lane.key} ${String(error).slice(0, 200)}`;
+      // Why a machine is away may be worded anew on each tick; that it is away is said once.
+      const problem = away ? "LANE_UNCHECKED" : line;
+      if (told.get(lane.key) !== problem) out.push(line);
+      told.set(lane.key, problem);
     }
   }
   return out;

@@ -14,12 +14,13 @@ import type {
   SessionRuntime,
   SubmitResult,
 } from "../types.ts";
+import { HC_LIMIT_MS } from "./exec.ts";
 import { deliver, keys, read, typeIntoShell } from "./deliver.ts";
 import { probe } from "./probe.ts";
 import { close, create, type HcPlacement, list, selfRef, start } from "./sessions.ts";
 
 /** How long one call to a hub may take: a connection that went away without a word must not hold the caller. */
-export const HUB_LIMIT_MS = 20_000;
+export const HUB_LIMIT_MS = HC_LIMIT_MS;
 
 export type HcRuntimeOptions = {
   readonly env?: Readonly<Record<string, string | undefined>>;

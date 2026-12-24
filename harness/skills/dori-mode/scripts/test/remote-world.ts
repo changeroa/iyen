@@ -87,3 +87,14 @@ export const remoteWorld = async (config: Partial<DoriConfig> = {}) => {
     },
   };
 };
+
+export const FAR = "far-lane";
+/** A lane on jomarchy that works in `<its home>/work`, with this Done line. */
+export const farLane = async (done: string) => {
+  const s = await remoteWorld();
+  const far = await s.remote(FAR);
+  const work = join(far.home, "work");
+  mkdirSync(join(work, "qa"), { recursive: true });
+  await s.deps.registry.write({ ...(await s.lane(FAR)), cwd: work, done });
+  return { ...s, far, work };
+};
