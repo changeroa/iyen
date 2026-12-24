@@ -359,4 +359,22 @@ test('iyen launch starts the command configured for the agent on that machine, a
   const misspelt = launch('misspelt', 'jomarchy', 'pi');
   assert.equal(misspelt.status, 1);
   assert.match(misspelt.stderr, /invalid workerCommands\.jomarchi: unknown worker machine/);
+
+  // So is an agent the policy does not name for that machine: pi would start with the default login.
+  for (const [machine, name] of [['jomarchy', 'Pi'], ['jomarchy', 'pi '], ['oracle-1', 'agy']]) {
+    configure({ [machine]: { [name]: false } });
+    for (const extra of [[], ['--dry-run']]) {
+      const refused = launch('misspelt', 'jomarchy', 'pi', ...extra);
+      assert.equal(refused.status, 1, refused.stdout);
+      const { reason } = JSON.parse(refused.stderr);
+      assert.ok(reason.startsWith(`invalid workerCommands.${machine}: the spawn policy names no agent "${name}" there`), reason);
+    }
+  }
+
+  // A dry run names the command, without the prompt.
+  const shown = (...args) => JSON.parse(launch('shown', ...args, '--dry-run').stdout).command;
+  configure({ jomarchy: { pi: ['~/.local/bin/lane-pi', '.', '{prompt}'], agy: ['agy', '--model', '{model}', '--prompt={prompt}'] } });
+  assert.deepEqual(shown('jomarchy', 'pi'), ['~/.local/bin/lane-pi', '.']);
+  assert.deepEqual(shown('jomarchy', 'agy', '--model', 'some-model'), ['agy', '--model', 'some-model', '--prompt=']);
+  assert.equal(shown('oracle-1', 'pi'), 'default');
 });

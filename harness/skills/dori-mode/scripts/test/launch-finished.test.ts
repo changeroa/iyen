@@ -86,3 +86,31 @@ test("launchStatus reads a remote hc session through the hub: live is its status
   expect(await status("jomarchy/t4s")).toEqual({ status: "gone" });
   expect(await status("jomarchy/t9")).toEqual({ status: "gone" });
 });
+
+test("on hc, an agent that already ended its first turn (`done`) has started; blocked and error have not, and omo still needs its goal", async () => {
+  const state = withState();
+  try {
+    const brief = join(state.dir, "brief.md");
+    writeFileSync(brief, "brief");
+    const launch = async (key: string, app: string, word: string) => {
+      const world = newWorld();
+      const base = depsFor(world, { ...fakeClock(0), sleep: async () => {} }, state.dir, { runtime: "hc" });
+      const run = async (argv: readonly string[]) => {
+        const result = await base.run(argv);
+        const term = world.terminals["t1"];
+        if (argv[2] === "send" && term)
+          Object.assign(term, { foreground: { name: app, argv: [app], pid: 1 }, status: { state: word, app } });
+        return result;
+      };
+      return (await launchLane({ ...base, run }, { key, title: "t", brief, done: "closed a/b#1" })).startup;
+    };
+    expect(await launch("pi-done", "pi", "done")).toBe("STARTUP_OK pi-done t1");
+    expect(await launch("omo-done", "omo", "done")).toStartWith("STARTUP_NO_GOAL omo-done t1");
+    for (const word of ["blocked", "error"])
+      expect(await launch(`pi-${word}`, "pi", word)).toStartWith(
+        `STARTUP_UNCONFIRMED pi-${word} t1: no ready agent status (${word})`,
+      );
+  } finally {
+    state.done();
+  }
+});
