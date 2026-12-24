@@ -14,7 +14,7 @@ export type Change = { path: string; text?: string; old?: string; reason: string
 const run = promisify(execFile);
 const EXCERPT = 1_500;
 /** What one message may bring back, in passages and in characters. */
-const RECALLED = 8;
+const RECALLED = 3;
 const RECALLED_CHARS = 4_500;
 
 const field = (text: string, name: string): string | undefined =>
@@ -92,8 +92,17 @@ export function passages(note: Note): Note[] {
   );
 }
 
-/** The notes that share the rarest terms with the message. One shared term is a coincidence, so at least two count. */
+/** What a message names exactly: tickets, pull requests and Slack threads, also when written as a link. */
+function references(text: string): Set<string> {
+  const found = text.matchAll(/\b([A-Z]{2,}-\d+)\b|(?:#|\/pull\/|\/issues\/)(\d{2,})\b|\bp?(1\d{9})\.?(\d{6})\b/g);
+  return new Set([...found].map(([, ticket, number, seconds, rest]) => ticket ?? (number ? `#${number}` : `${seconds}.${rest}`)));
+}
+
+/** Notes about the same ticket, pull request or thread, or else those that share the rarest terms. One shared term is a coincidence. */
 export function recall(message: string, notes: Note[]): Note[] {
+  const named = references(message);
+  const same = named.size ? notes.filter(({ text }) => [...references(text)].some((name) => named.has(name))) : [];
+  if (same.length) notes = same;
   const asked = terms(message);
   const held = notes.map((note) => ({ note, shared: [...terms(`${note.path} ${note.text}`)].filter((term) => asked.has(term)) }));
   const count = new Map<string, number>();
@@ -101,7 +110,7 @@ export function recall(message: string, notes: Note[]): Note[] {
   let left = RECALLED_CHARS;
   const weight = (term: string) => Math.log((notes.length + 1) / (count.get(term) as number));
   return held
-    .filter(({ shared }) => shared.length > 1)
+    .filter(({ shared }) => same.length || shared.length > 1)
     .map(({ note, shared }) => ({ note, score: shared.reduce((sum, term) => sum + weight(term), 0) }))
     .sort((a, b) => b.score - a.score)
     .slice(0, RECALLED)
@@ -109,10 +118,12 @@ export function recall(message: string, notes: Note[]): Note[] {
     .filter(({ text }) => (left -= text.length) >= 0);
 }
 
-/** An inbox prompt only names its item, so the words to look for are in the item file. */
+/** An inbox prompt only names its item, so the words and the thread to look for are in the item file. */
 function asked(prompt: string): string {
   const id = /^\[inbox ([\w.-]+)\]\n/.exec(prompt)?.[1];
-  return id ? (readJson(itemPath(inboxDir(), id), {}).text ?? "") : prompt;
+  if (!id) return prompt;
+  const { text = "", threadTs = "" } = readJson(itemPath(inboxDir(), id), {});
+  return `${text}\n${threadTs}`;
 }
 
 export default function memory(pi: Pick<ExtensionAPI, "on" | "registerTool">): void {

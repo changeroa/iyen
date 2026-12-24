@@ -14,13 +14,14 @@ import type { BudgetLimits } from "./supervision-observe.ts";
 import { Lessons, renderLessons } from "./lessons.ts";
 import { laneLaunchEnv, TokenFileError } from "./slack-token.ts";
 import { startupFailure } from "./startup-screen.ts";
-import { launchFinished, launchScreen, launchStatus } from "./launch-finished.ts";
+import { launchFinished, launchScreen, launchStatus, runsPi } from "./launch-finished.ts";
 import { closedMeanwhile } from "./sessions.ts";
 
 export type LaunchInput = {
   readonly key: string;
   readonly title: string;
   readonly brief: string;
+  readonly agentBrief?: string;
   readonly done: string;
   readonly thread?: string;
   readonly model?: string;
@@ -139,8 +140,7 @@ const startLane = async (
   draft: Lane,
   preamble: string,
 ): Promise<{ readonly lane: Lane; readonly startup: string }> => {
-  const model = input.model ?? deps.config.defaultModel;
-  const cwd = input.cwd ?? deps.config.defaultCwd;
+  const { model = deps.config.defaultModel, cwd = deps.config.defaultCwd } = input;
   await Bun.write(input.brief, preamble);
   const rts = runtimesOf(deps);
   const group = deps.config.laneWorkspace || undefined;
@@ -160,7 +160,7 @@ const startLane = async (
   // Registered before the agent starts: dori report refuses an unknown key, so a fast lane's first report would be lost.
   const lane: Lane = { ...draft, ...sessionFields(ref), ...(ref.runtime === "hc" ? { hcTerminal: ref.id } : {}) };
   const shown = await recordLaunch(deps, lane, pane);
-  const prompt = `${deps.config.launchKeywords}. Read and execute the lane brief at ${input.brief} in full. You are the ${input.key} lane; report as the brief's footer says.`;
+  const prompt = `${deps.config.launchKeywords}. Read and execute the lane brief at ${input.agentBrief ?? input.brief} in full. You are the ${input.key} lane; report as the brief's footer says.`;
   try {
     const command = fill(deps.config.agentCommand, { model, prompt }).map(quoteForPane).join(" ");
     await rts.for(ref).start(ref, hosted ? prompt : ref.runtime === "hc" ? "exec " + command : command);
@@ -193,12 +193,12 @@ const startupCheck = async (
   // the goal wait. A lookup error, a `shell` or any other status ends the launch below at once.
   if (ready(status) || (unreported(status) && !error)) {
     const marker = deps.config.goalMarker;
-    const hasGoal = (shown: string): boolean =>
-      goalShown(shown, marker) || laneGoalActive(deps.config.sessionsDir, cwd, key, started);
+    const hasGoal = async (shown: string): Promise<boolean> =>
+      goalShown(shown, marker) || laneGoalActive(deps.config.sessionsDir, cwd, key, started) || runsPi(rts, ref);
     const rechecks = Math.max(0, Math.ceil((deps.config.startupWaitSeconds * 1000 - FIRST_CHECK_MS) / RECHECK_MS));
     let shown = screen;
     let current = status;
-    for (let check = 0; !ready(current) || (marker && !hasGoal(shown)); check++) {
+    for (let check = 0; !ready(current) || (marker && !(await hasGoal(shown))); check++) {
       if (check >= rechecks) {
         const waited = Math.round((deps.clock.now() - started) / 1000);
         return ready(current)
@@ -222,7 +222,7 @@ const startupCheck = async (
       }
       // A late failure stops the agent. A working agent's own output may quote these phrases (a file or log it reads),
       // so only an idle agent with no goal is checked for one.
-      const failed = current !== "working" && !hasGoal(shown) ? startupFailure(shown) : null;
+      const failed = current !== "working" && !(await hasGoal(shown)) ? startupFailure(shown) : null;
       if (failed) return `STARTUP_ERROR ${key} ${pane}: ${failed}`;
     }
     return `STARTUP_OK ${key} ${pane}`;
