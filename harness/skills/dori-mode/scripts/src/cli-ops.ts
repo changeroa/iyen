@@ -122,11 +122,12 @@ export const opsCommands: Readonly<Record<string, Command>> = {
     console.log("LANE_WATCH_READY");
     const warn = (e: unknown) => [`LANE_WATCH_WARN ${String(e).slice(0, 200)}`];
     const told = new Map<string, string>();
+    const sent = new Map<string, string>();
     const unheard = new Set<string>();
     for (;;) {
       for (const line of await remoteTick(deps, unheard).catch(warn)) console.log(line);
       for (const line of await watchTick(deps).catch(warn)) console.log(line);
-      for (const line of await silenceTick(deps, told, unheard).catch(warn)) console.log(line);
+      for (const line of await silenceTick(deps, told, sent, unheard).catch(warn)) console.log(line);
       await Bun.sleep(30_000);
     }
   },

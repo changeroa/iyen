@@ -10,6 +10,48 @@ export type ExecOptions = {
 };
 export type Exec = (cmd: string, argv: readonly string[], options?: ExecOptions) => Promise<ExecResult>;
 
+/** Exit code of a program that was stopped at its time limit (as `timeout` reports it). */
+const TIMED_OUT = 124;
+
+/**
+ * What a program printed, and its exit code. `limitMs` also ends the wait for a child that keeps the output open after
+ * the program: its process group is killed (spawn it `detached`) and the output is no longer read. A program that had
+ * already exited keeps its own exit code.
+ */
+export const finish = async (
+  proc: Bun.Subprocess<Bun.SpawnOptions.Writable, "pipe", "pipe">,
+  limitMs?: number,
+): Promise<ExecResult> => {
+  const readers = [proc.stdout.getReader(), proc.stderr.getReader()];
+  const texts = ["", ""];
+  const drained = readers.map(async (reader, i) => {
+    const decoder = new TextDecoder();
+    for (;;) {
+      const { done, value } = await reader.read();
+      texts[i] += decoder.decode(value, { stream: !done });
+      if (done) return;
+    }
+  });
+  const ended = Promise.all([...drained, proc.exited]).then(() => false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<boolean>((resolve) => {
+    if (limitMs) timer = setTimeout(() => resolve(true), limitMs);
+  });
+  const late = await Promise.race([ended, limit]).finally(() => clearTimeout(timer));
+  const [stdout = "", stderr = ""] = texts;
+  if (!late) return { code: await proc.exited, stdout, stderr };
+  const { exitCode } = proc;
+  try {
+    process.kill(-proc.pid, "SIGKILL");
+  } catch {
+    // The group has ended: whatever holds the output left it.
+  }
+  for (const reader of readers) void reader.cancel().catch(() => undefined);
+  return exitCode === null
+    ? { code: TIMED_OUT, stdout, stderr: `killed after ${limitMs} ms (timeout)` }
+    : { code: exitCode, stdout, stderr };
+};
+
 export const spawnExec: Exec = async (cmd, argv, options) => {
   const proc = Bun.spawn([cmd, ...argv], {
     env: process.env,
@@ -19,12 +61,7 @@ export const spawnExec: Exec = async (cmd, argv, options) => {
     stdin: options?.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
   });
   options?.onSpawn?.(proc);
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { code, stdout, stderr };
+  return finish(proc);
 };
 
 /** A runtime CLI call that exited non-zero; the message carries the tool, its argv and the tool's own reason. */

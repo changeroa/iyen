@@ -59,7 +59,7 @@ export const remoteWorld = async (config: Partial<DoriConfig> = {}) => {
       return [
         ...(await remoteTick(deps, unheard)),
         ...(await watchTick(deps)),
-        ...(await silenceTick(deps, told, unheard)),
+        ...(await silenceTick(deps, told, undefined, unheard)),
       ];
     },
     /** A lane on jomarchy with its script there; `lane` runs it as the agent would, from the command in its footer. */
