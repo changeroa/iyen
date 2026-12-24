@@ -5,7 +5,6 @@ import { bootCheck, envSlackCheck } from "./boot.ts";
 import { type Command, die, every, slackAuth } from "./cli-context.ts";
 import { deadPaneTick, newDeadPaneState } from "./dead-panes.ts";
 import { startLaneEvents } from "./lane-bindings.ts";
-import { watchTick } from "./done-flow.ts";
 import { freshnessTick } from "./freshness.ts";
 import {
   acquireSlot,
@@ -19,13 +18,12 @@ import {
 import { guardTick, sampleHost, sampleLoadMemory } from "./host-guard.ts";
 import { fetchHttp } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
-import { remoteTick } from "./remote-lanes.ts";
 import { Reports } from "./reports.ts";
 import { canLaunch } from "./routing.ts";
 import { realClock, run } from "./run.ts";
-import { silenceTick } from "./silence.ts";
 import { syncRegistry } from "./sync.ts";
 import { formatVerifyPr, verifyPr } from "./verify-pr.ts";
+import { watchPass } from "./watch-pass.ts";
 import { Worklog } from "./worklog.ts";
 
 const sync: Command = async ({ values, deps }) => {
@@ -120,14 +118,9 @@ export const opsCommands: Readonly<Record<string, Command>> = {
   watch: async ({ deps }) => {
     if (deps.config.laneRuntime === "hc") await startLaneEvents(deps.registry);
     console.log("LANE_WATCH_READY");
-    const warn = (e: unknown) => [`LANE_WATCH_WARN ${String(e).slice(0, 200)}`];
-    const told = new Map<string, string>();
-    const sent = new Map<string, string>();
-    const unheard = new Set<string>();
+    const pass = watchPass(deps, console.log);
     for (;;) {
-      for (const line of await remoteTick(deps, unheard).catch(warn)) console.log(line);
-      for (const line of await watchTick(deps).catch(warn)) console.log(line);
-      for (const line of await silenceTick(deps, told, sent, unheard).catch(warn)) console.log(line);
+      await pass();
       await Bun.sleep(30_000);
     }
   },

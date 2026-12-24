@@ -20,7 +20,8 @@ test("lanes on three machines are alive while their terminals live, and each dea
 
     s.hub.finish("mac-mini/t1vf");
     s.hub.remove("jomarchy/t54");
-    expect(await s.tick()).toEqual(["DEAD_PANE jom jomarchy/t54", "DEAD_PANE mini mac-mini/t1vf"]);
+    // Lanes come in the order of their directory, which differs between file systems.
+    expect((await s.tick()).sort()).toEqual(["DEAD_PANE jom jomarchy/t54", "DEAD_PANE mini mac-mini/t1vf"]);
     s.hub.finish("t48");
     expect(await s.tick()).toEqual(["DEAD_PANE hub oracle-1/t48"]);
     expect(await s.tick()).toEqual([]);

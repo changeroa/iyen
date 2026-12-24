@@ -1,4 +1,5 @@
 // A stand-in for the hub's `hc`: terminals come from terms.json, `exec` runs here, and `down` makes it unreachable.
+// `hang` and `fail` hold words: a call with one of them never answers (a child keeps its output open), or is refused.
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -9,6 +10,9 @@ const args = process.argv.slice(2).filter((a) => a !== "--json");
 appendFileSync(dir + "/hub-calls", JSON.stringify(args) + "\\n");
 const fail = (kind, code) => { console.error(JSON.stringify({ error: { kind, message: kind } })); process.exit(code); };
 if (existsSync(dir + "/down")) fail("unavailable", 5);
+const hit = (name) => existsSync(dir + "/" + name) && readFileSync(dir + "/" + name, "utf8").split(" ").some((word) => args.includes(word));
+if (hit("hang")) Bun.spawnSync(["sleep", "30"], { stdout: "inherit", stderr: "inherit" });
+if (hit("fail")) fail("unavailable", 5);
 const file = dir + "/terms.json";
 const terms = JSON.parse(readFileSync(file, "utf8"));
 const [verb, id] = args;
@@ -41,10 +45,14 @@ export const fakeHub = (dir: string, ids: readonly string[]) => {
     finish: (id: string) => set({ ...read(), [id]: { state: "finished" } }),
     remove: (id: string) => set(Object.fromEntries(Object.entries(read()).filter(([key]) => key !== id))),
     down: () => writeFileSync(join(dir, "down"), ""),
-    up: () => rmSync(join(dir, "down")),
+    up: () => {
+      for (const name of ["down", "hang", "fail"]) rmSync(join(dir, name), { force: true });
+    },
+    hang: (...words: string[]) => writeFileSync(join(dir, "hang"), words.join(" ")),
+    fail: (...words: string[]) => writeFileSync(join(dir, "fail"), words.join(" ")),
     calls: (verb: string) =>
       (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [])
         .map((line) => JSON.parse(line) as string[])
-        .filter(([first]) => first === verb),
+        .filter((args) => args.includes(verb)),
   };
 };

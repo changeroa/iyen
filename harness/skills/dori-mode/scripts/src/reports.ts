@@ -63,13 +63,17 @@ export const reportState = (kind: ReportKind): ProgressState => {
   }
 };
 
-// The printed line goes to terminals, so escape sequences and other control characters are dropped from it (a CR or
-// newline becomes one space); the journal keeps the raw text.
-export const reportLine = (report: Report): string =>
-  `[REPORT] ${report.key} | ${report.kind} | ${Bun.stripANSI(report.text)
+// Text for a terminal or a log: escape sequences and other control characters are dropped, and a CR or newline becomes
+// one space.
+export const oneLine = (text: string): string =>
+  Bun.stripANSI(text)
     .replace(/\s*[\r\n]+\s*/g, " ")
     // biome-ignore lint/suspicious/noControlCharactersInRegex: the pattern deliberately matches control characters to reject or strip them
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")}`;
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
+
+/** The printed line; the journal keeps the raw text. */
+export const reportLine = (report: Report): string =>
+  `[REPORT] ${report.key} | ${report.kind} | ${oneLine(report.text)}`;
 
 export const parseEvent = (line: string, key: string): LaneEvent => {
   const value: unknown = JSON.parse(line);
@@ -146,9 +150,19 @@ export class Reports {
     appendFileSync(path, `${JSON.stringify(event)}\n`, { encoding: "utf8", mode: 0o600 });
   }
 
-  report(key: string, kind: ReportKind, text: string, now: number): Report {
+  private endsWith({ key, at, kind, text }: Report): boolean {
+    try {
+      const last = this.read(key)?.lastReport;
+      return last?.at === at && last.kind === kind && last.text === text;
+    } catch {
+      return false; // A damaged journal still takes new reports.
+    }
+  }
+
+  /** With an `id` the call can be made again after it failed or was cut off: what is already recorded stays single. */
+  report(key: string, kind: ReportKind, text: string, now: number, id?: string): Report {
     const report: Report = { type: "report", key, kind, text: text.trim(), at: new Date(now).toISOString() };
-    this.append(report);
+    if (id === undefined || !this.endsWith(report)) this.append(report);
     if (this.inboxDir) {
       // Standalone harness installations only need the runtime module when opted in.
       const local = join(import.meta.dir, "../../../../../runtime/inbox.mjs");
@@ -156,7 +170,7 @@ export class Reports {
       const inbox: unknown = require(path);
       if (!inbox || typeof inbox !== "object" || !("enqueue" in inbox) || typeof inbox.enqueue !== "function")
         throw new ReportError("missing inbox enqueue");
-      inbox.enqueue({ ...report, source: "lane", id: randomUUID() }, this.inboxDir);
+      inbox.enqueue({ ...report, source: "lane", id: id ?? randomUUID() }, this.inboxDir);
     }
     return report;
   }

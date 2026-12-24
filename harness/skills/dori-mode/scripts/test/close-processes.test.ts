@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
-import { closeLane, type FlowDeps } from "../src/done-flow.ts";
+import { closeLane, type FlowDeps, watchTick } from "../src/done-flow.ts";
 import type { Lane } from "../src/registry.ts";
 import type { Runner } from "../src/run.ts";
 import { depsFor, fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.ts";
@@ -150,4 +150,30 @@ test("an hc lane needs its own terminal id on the root; another runtime's inheri
   world.terminals = { t7: hcTerm({ pid: 100 }) };
   await closeLane(deps(), hcLane, "Done");
   expect(kills()).toEqual([["kill", "-TERM", "200", "201", "202"]]);
+});
+
+test("a bare hc number that names another program's terminal here is never killed or written to", async () => {
+  // Recorded before lanes kept their machine: t48 was a terminal of the hub's machine.
+  const old: Lane = {
+    ...lane,
+    ...{ pane: "t48", hcTerminal: "t48", sessionRef: { runtime: "hc", id: "t48" }, reportProtocol: "jsonl-v1" },
+  };
+  const touched = () => world.calls.filter((c) => c[0] === "hc" && c[2] !== "get");
+  for (const labels of [{ role: "lead" }, { "dori.lane": "other-lane" }] as Record<string, string>[]) {
+    world.terminals = { t48: hcTerm({ labels }) };
+    const r = await closeLane(deps(), old, "Done");
+    expect(r.closed).toBe(false);
+    expect(r.lines[0]).toStartWith("REFUSED demo-lane: terminal t48 on this machine belongs to ");
+    expect(r.lines[0]).toContain(deps().registry.path("demo-lane"));
+  }
+  const claim = { at: "2026-01-01T11:00:00.000Z", evidence: "e", emitted: true };
+  await deps().registry.write({ ...old, status: "done-claimed", claim });
+  expect((await watchTick(deps()))[0]).toStartWith("LANE_NOT_DONE demo-lane terminal t48 on this machine");
+  expect(touched()).toEqual([]);
+
+  world.terminals = { t48: hcTerm({ labels: { "dori.lane": "demo-lane" } }) };
+  tables = [BEFORE, AFTER];
+  const own = (await deps().registry.read("demo-lane")) ?? old;
+  expect((await closeLane(deps(), own, "Done")).closed).toBe(true);
+  expect(world.terminals).toEqual({});
 });

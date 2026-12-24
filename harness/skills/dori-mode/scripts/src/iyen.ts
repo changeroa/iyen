@@ -134,8 +134,8 @@ async function runLaunch(rest: string[]) {
       );
     }
     const runtime = new HcRuntime(
-      async (_cmd, argv) => {
-        const result = await run([hc, ...argv]);
+      async (_cmd, argv, options) => {
+        const result = await run([hc, ...argv], options?.timeoutMs ? { timeoutMs: options.timeoutMs } : {});
         return { code: result.code, stdout: result.out, stderr: result.err };
       },
       // The lead's $SHELL may not exist on the target (oracle-1 has no zsh), and agents installed per user (mise, bun)

@@ -6,7 +6,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { claimDone, type FlowDeps, hostRunner } from "./done-flow.ts";
+import { HUB_LIMIT_MS } from "../../../../src/runtime/hc/index.ts";
+import { claimDone, type FlowDeps } from "./done-flow.ts";
+import { hostRunner } from "./lane-host.ts";
 import { shellQuote } from "./launch-footer.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { isReportKind, reportLine, Reports } from "./reports.ts";
@@ -83,44 +85,52 @@ const cursor = (deps: FlowDeps, lane: Lane) => {
   };
 };
 
-const record = async (deps: FlowDeps, key: string, line: string): Promise<string[]> => {
+/** A line that can never be recorded. Any other failure to record one is tried again on the next pass. */
+class BadLine extends Error {}
+
+/** Recording a line again, after a failure or a restart in between, leaves one report or claim. */
+const record = async (deps: FlowDeps, { key, openedAt }: Lane, line: string): Promise<string[]> => {
   const [cmd, at = "", kind, body = ""] = line.split(" ");
   const text = Buffer.from(body, "base64").toString("utf8").trim();
-  if (!text) throw new Error("no text");
+  if (!text) throw new BadLine("no text");
   if (cmd === "report" && isReportKind(kind)) {
     // The lane's clock may run ahead; a report from the future would hide a silence.
     const now = deps.clock.now();
     const report = new Reports(deps.config.stateDir, deps.config.inboxDir).report(
       ...([key, kind, text, Math.min(Date.parse(at) || now, now)] as const),
+      `${key}-${Bun.hash(`${openedAt} ${line}`).toString(36)}`,
     );
     // Without the inbox nothing else tells the lead.
     return deps.config.inboxDir ? [] : [`LANE_REPORT ${reportLine(report)}`];
   }
-  if (cmd !== "claim-done") throw new Error("unknown record");
+  if (cmd !== "claim-done") throw new BadLine("unknown record");
   const lane = await deps.registry.read(key);
   // watchTick, which runs next, prints the claim.
-  if (lane && statusOf(lane) !== "closed") await claimDone(deps, lane, text);
+  if (lane && statusOf(lane) !== "closed" && lane.claim?.sentAt !== at) await claimDone(deps, lane, text, at);
   return [];
 };
 
-/** Records what the lane wrote since the last fetch and returns lines to print; throws when its machine cannot be asked. */
-export const fetchOutbox = async (deps: FlowDeps, lane: Lane, outbox: Outbox): Promise<string[]> => {
-  const got = await hostRunner(deps, lane)(["cat", outbox.path], { preserveOutput: true });
-  if (got.code !== 0) throw new Error((got.err || `cat exited ${got.code}`).slice(0, 160));
+/** `pending`: lines are left for the next pass. `unread`: the file could not be read, which may be its machine's fault. */
+export type Fetched = { readonly state: "heard" } | { readonly state: "pending" | "unread"; readonly why: string };
+
+/** Records what the lane wrote since the last fetch, and adds lines to print to `out`. */
+export const fetchOutbox = async (deps: FlowDeps, lane: Lane, outbox: Outbox, out: string[]): Promise<Fetched> => {
+  const got = await hostRunner(deps, lane)(["cat", outbox.path], { preserveOutput: true, timeoutMs: HUB_LIMIT_MS });
+  if (got.code !== 0) return { state: "unread", why: got.err || `cat exited ${got.code}` };
   // A line still being written has no newline yet; it is left for the next fetch.
   const lines = got.out.split("\n").slice(0, -1);
   const seen = cursor(deps, lane);
   const done = seen.read();
-  const out: string[] = [];
   // Fewer lines than were recorded: the file was started again.
   for (let i = lines.length < done ? 0 : done; i < lines.length; i++) {
     try {
-      out.push(...(await record(deps, lane.key, lines[i] ?? "")));
+      out.push(...(await record(deps, lane, lines[i] ?? "")));
     } catch (error) {
-      out.push(`LANE_REMOTE_WARN ${lane.key} outbox line ${i + 1}: ${String(error).slice(0, 160)}`);
+      if (!(error instanceof BadLine)) return { state: "pending", why: `outbox line ${i + 1}: ${String(error)}` };
+      out.push(`LANE_REMOTE_WARN ${lane.key} outbox line ${i + 1} skipped: ${error.message}`);
     }
     // After each line, also a bad one: repeating it on every tick would record a report again and again.
     seen.write(i + 1);
   }
-  return out;
+  return { state: "heard" };
 };

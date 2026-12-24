@@ -18,6 +18,9 @@ import { deliver, keys, read, typeIntoShell } from "./deliver.ts";
 import { probe } from "./probe.ts";
 import { close, create, type HcPlacement, list, selfRef, start } from "./sessions.ts";
 
+/** How long one call to a hub may take: a connection that went away without a word must not hold the caller. */
+export const HUB_LIMIT_MS = 20_000;
+
 export type HcRuntimeOptions = {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly sleep?: (ms: number) => Promise<void>;
@@ -52,7 +55,9 @@ export class HcRuntime implements SessionRuntime {
     const hub = ref.hub ?? (ref.id.includes("/") ? { hc: this.env["IYEN_HC_BIN"] || "hc", id: ref.id } : undefined);
     if (hub === undefined) return { exec: this.exec, id: ref.id };
     const exec: Exec = async (cmd, argv) =>
-      cmd === "hc" ? this.exec(hub.hc, argv) : { code: 127, stdout: "", stderr: `${cmd} runs on this machine only` };
+      cmd === "hc"
+        ? this.exec(hub.hc, argv, { timeoutMs: HUB_LIMIT_MS })
+        : { code: 127, stdout: "", stderr: `${cmd} runs on this machine only` };
     return { exec, id: hub.id };
   }
 

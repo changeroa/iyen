@@ -43,6 +43,12 @@ describe("exec", () => {
     expect(r).toEqual({ code: 4, stdout: "out", stderr: "err" });
   });
 
+  test("spawnExec ends a call at its time limit, also when a child keeps the output open", async () => {
+    const r = await spawnExec("sh", ["-c", "sleep 30 & wait"], { timeoutMs: 200 });
+    expect(r.code).toBe(124);
+    expect(r.stderr).toContain("timeout");
+  });
+
   test("spawnExec runs the process in the given cwd", async () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "dori-exec-cwd-")));
     expect((await spawnExec("pwd", [], { cwd: dir })).stdout.trim()).toBe(dir);

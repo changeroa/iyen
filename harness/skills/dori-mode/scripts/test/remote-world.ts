@@ -3,14 +3,12 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import type { DoriConfig } from "../src/config.ts";
-import { watchTick } from "../src/done-flow.ts";
 import { footer } from "../src/launch-footer.ts";
 import { installOutbox, outboxPaths } from "../src/outbox.ts";
 import type { Lane } from "../src/registry.ts";
-import { remoteTick } from "../src/remote-lanes.ts";
 import { Reports } from "../src/reports.ts";
 import { run } from "../src/run.ts";
-import { silenceTick } from "../src/silence.ts";
+import { watchPass } from "../src/watch-pass.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 import { fakeHub } from "./hub.ts";
 
@@ -38,7 +36,11 @@ export const remoteWorld = async (config: Partial<DoriConfig> = {}) => {
   // Programs of this machine are fakes; only the hub's command runs for real.
   const deps = {
     ...base,
-    run: ((argv, opts) => (argv[0] === hub.hc ? run(argv, opts) : base.run(argv, opts))) as typeof run,
+    run: ((argv, opts) => {
+      if (argv[0] !== hub.hc) return base.run(argv, opts);
+      // A shorter limit where there is one, so a hub that hangs is quick to test; a call without one hangs here too.
+      return run(argv, opts?.timeoutMs ? { ...opts, timeoutMs: Math.min(opts.timeoutMs, 1_500) } : opts);
+    }) as typeof run,
   };
   const open = (key: string, [id, there]: readonly [string, string], more: Partial<Lane> = {}): Lane => ({
     ...{ key, title: key, thread: `slack:C0/${key}`, brief: "/b.md", done: "merged acme/app#1", status: "working" },
@@ -46,21 +48,22 @@ export const remoteWorld = async (config: Partial<DoriConfig> = {}) => {
     ...{ sessionRef: { runtime: "hc", id, hub: { hc: hub.hc, id: there } } },
     ...more,
   });
-  const unheard = new Set<string>();
-  const told = new Map<string, string>();
+  const lines: string[] = [];
+  let pass = watchPass(deps, (line) => lines.push(line));
   return {
     ...{ state, hub, deps, clock, open, reports: new Reports(state.dir) },
     notified: () => w.calls.filter(([cmd]) => cmd === "notify"),
     localHc: () => w.calls.filter(([cmd]) => cmd === "hc"),
     lane: async (key: string) => (await deps.registry.read(key)) as Lane,
+    /** A watch started again: it knows only what is on disk. */
+    restart: () => {
+      pass = watchPass(deps, (line) => lines.push(line));
+    },
     /** One pass of the watch loop. */
     tick: async (minutes = 0) => {
       clock.at = T0 + minutes * MIN;
-      return [
-        ...(await remoteTick(deps, unheard)),
-        ...(await watchTick(deps)),
-        ...(await silenceTick(deps, told, undefined, unheard)),
-      ];
+      await pass();
+      return lines.splice(0);
     },
     /** A lane on jomarchy with its script there; `lane` runs it as the agent would, from the command in its footer. */
     remote: async (key: string) => {

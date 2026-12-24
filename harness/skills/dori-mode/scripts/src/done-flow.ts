@@ -6,7 +6,8 @@ import { type Lane, type Registry, sessionOf, StaleLaneError, statusOf, withStat
 import { type ChosenRuntimes, type Clock, iso, type Runner, runtimesOf } from "./run.ts";
 import { sendVerified } from "./sessions.ts";
 import { checkDone, type SignalIo } from "./signals.ts";
-import { laneProcesses, stopLeftovers } from "./lane-processes.ts";
+import { hostAnswers, hostRunner, discoverWorktrees, unpushedWork } from "./lane-host.ts";
+import { laneProcesses, notItsTerminal, stopLeftovers } from "./lane-processes.ts";
 import { Supervision } from "./supervision.ts";
 import { Lessons, type LessonInput } from "./lessons.ts";
 
@@ -28,21 +29,14 @@ const signalIo = (deps: FlowDeps, lane: Lane): SignalIo => ({
   ...deps.signalIo,
 });
 
-const HOST_TIMEOUT_MS = 60_000;
-/** Runs a program where the lane's files are: on its machine through the hub, or here. */
-export const hostRunner = (deps: FlowDeps, lane: Lane): Runner => {
-  const { outbox } = lane;
-  if (!outbox) return deps.run;
-  const prefix = [outbox.hc, "exec", ...(outbox.on ? ["--on", outbox.on] : []), "--"];
-  return (argv, opts) => deps.run([...prefix, ...argv], { timeoutMs: HOST_TIMEOUT_MS, ...opts });
-};
-
 const windowMs = (deps: FlowDeps): number => deps.config.closeAfterMin * 60_000;
 
-export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string): Promise<string> => {
+export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, sentAt?: string): Promise<string> => {
   const at = iso(deps.clock);
   await deps.registry.write(
-    withStatus(lane, "done-claimed", evidence, at, { claim: { at, evidence, emitted: false } }),
+    withStatus(lane, "done-claimed", evidence, at, {
+      claim: { at, evidence, emitted: false, ...(sentAt === undefined ? {} : { sentAt }) },
+    }),
   );
   const ref = sessionOf(lane);
   if (ref) {
@@ -57,10 +51,15 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string): P
   return `LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${evidence}`;
 };
 
-export const objectDone = async (deps: FlowDeps, lane: Lane, reasons: readonly string[]): Promise<string> => {
+export const objectDone = async (
+  deps: FlowDeps,
+  lane: Lane,
+  reasons: readonly string[],
+  tell = true,
+): Promise<string> => {
   const at = iso(deps.clock);
   await deps.registry.write(withStatus(lane, "not-done", reasons.join("; "), at, { objection: { at, reasons } }));
-  const ref = sessionOf(lane);
+  const ref = tell ? sessionOf(lane) : undefined;
   if (ref)
     await sendVerified(
       runtimesOf(deps),
@@ -71,68 +70,20 @@ export const objectDone = async (deps: FlowDeps, lane: Lane, reasons: readonly s
   return `LANE_NOT_DONE ${lane.key} ${reasons.join("; ")}`;
 };
 
-export const discoverWorktrees = async (
-  lane: Lane,
-  run: Runner,
-  extraRoots: readonly string[] = [],
-): Promise<string[]> => {
-  const found = new Set<string>(lane.worktrees ?? []);
-  const ours = (name: string) => name === lane.key || name.startsWith(`${lane.key}-`);
-  for (const root of new Set([lane.cwd ?? "", ...extraRoots].filter(Boolean))) {
-    const r = await run(["git", "-C", root, "worktree", "list", "--porcelain"]);
-    if (r.code !== 0) continue;
-    let path = "";
-    for (const line of r.out.split("\n")) {
-      if (line.startsWith("worktree ")) path = line.slice(9);
-      else if (
-        line.startsWith("branch ") &&
-        path !== root &&
-        (ours(line.split("/").pop() ?? "") || ours(path.split("/").pop() ?? ""))
-      )
-        found.add(path);
-    }
-  }
-  return [...found];
-};
-
-export const unpushedWork = async (deps: FlowDeps, lane: Lane): Promise<string[]> => {
-  const run = hostRunner(deps, lane);
-  const exists = lane.outbox ? () => true : (deps.exists ?? existsSync);
-  const reasons: string[] = [];
-  // A lane that works directly in its cwd has no worktree of its own, and discoverWorktrees only
-  // returns worktrees named after the lane key — so that lane used to be checked nowhere and its
-  // uncommitted changes passed the close. When the lane does have its own worktree its work is
-  // there, and cwd holds the human's checkout, which the lane must not be blocked on.
-  const owned = await discoverWorktrees(lane, run, lane.outbox ? [] : [deps.config.defaultCwd]);
-  const roots = owned.length ? owned : [lane.cwd ?? deps.config.defaultCwd];
-  for (const wt of roots) {
-    if (!exists(wt)) continue;
-    // A fallback cwd that is not a git checkout has nothing to push; it must not be reported as unreadable
-    // git state, which would hide the real objection underneath it. A worktree the lane owns is always
-    // checked: if its git state cannot be read, that blocks the close (#42).
-    if (!owned.length) {
-      const inside = await run(["git", "-C", wt, "rev-parse", "--is-inside-work-tree"]);
-      // Through the hub any code but git's own 128 is a failed call, not "no checkout".
-      if (lane.outbox && ![0, 128].includes(inside.code)) {
-        reasons.push(`unpushed work in ${wt} (git state unreadable)`);
-        continue;
-      }
-      if (inside.code !== 0 || inside.out.trim() !== "true") continue;
-    }
-    const dirty = await run(["git", "-C", wt, "status", "--porcelain", "--untracked-files=no"]);
-    const ahead = await run(["git", "-C", wt, "rev-list", "--count", "HEAD", "--not", "--remotes"]);
-    if (dirty.code !== 0 || ahead.code !== 0) reasons.push(`unpushed work in ${wt} (git state unreadable)`);
-    else if (dirty.out.trim() || Number(ahead.out.trim()) > 0) reasons.push(`unpushed work in ${wt}`);
-  }
-  return reasons;
-};
-
 export const closeLane = async (
   deps: FlowDeps,
   lane: Lane,
   note: string,
   lesson?: Pick<LessonInput, "rule" | "evidence">,
 ): Promise<{ readonly closed: boolean; readonly lines: string[] }> => {
+  const foreign = await notItsTerminal(deps.run, lane, sessionOf(lane));
+  if (foreign)
+    return {
+      closed: false,
+      lines: [
+        `REFUSED ${lane.key}: ${foreign}. If the lane runs on another machine, set "sessionRef" in ${deps.registry.path(lane.key)} to {"runtime":"hc","id":"<machine>/<terminal>","hub":{"hc":"<the hub's hc command>","id":"<its address on the hub>"}} and close it again`,
+      ],
+    };
   const exists = lane.outbox ? () => true : (deps.exists ?? existsSync);
   const checks = await checkDone(lane.done, deps.run, signalIo(deps, lane));
   const lines = checks.map((c) => `SIGNAL ${c.ok ? "OK " : "NOT"} ${c.signal} -> ${c.detail}`);
@@ -198,9 +149,14 @@ const closeSession = async (deps: FlowDeps, ref: SessionRef): Promise<string> =>
   }
 };
 
-const settle = async (deps: FlowDeps, lane: Lane, evidence: string): Promise<string> => {
+/** Undefined: the lane's machine stopped answering, which is no reason to send the work back, so the claim waits. */
+const settle = async (deps: FlowDeps, lane: Lane, evidence: string): Promise<string | undefined> => {
+  // Nobody is told: the message would be typed into that other terminal.
+  const foreign = await notItsTerminal(deps.run, lane, sessionOf(lane));
+  if (foreign) return objectDone(deps, lane, [foreign], false);
+  if (!(await hostAnswers(deps, lane))) return undefined;
   const blocked = await unpushedWork(deps, lane);
-  if (blocked.length) return objectDone(deps, lane, blocked);
+  if (blocked.length) return (await hostAnswers(deps, lane)) ? objectDone(deps, lane, blocked) : undefined;
   const failing = (await checkDone(lane.done, deps.run, signalIo(deps, lane)))
     .filter((c) => !c.ok)
     .map((c) => `${c.signal} -> ${c.detail}`);
@@ -217,7 +173,8 @@ const settle = async (deps: FlowDeps, lane: Lane, evidence: string): Promise<str
   return `LANE_CLOSED ${lane.key} ${result.lines.at(-1)?.split(" ").slice(2).join(" ") ?? ""}`;
 };
 
-export const watchTick = async (deps: FlowDeps): Promise<string[]> => {
+/** A lane in `unheard` is on a machine that did not answer just now (remote-lanes.ts), so its claim waits. */
+export const watchTick = async (deps: FlowDeps, unheard: ReadonlySet<string> = new Set()): Promise<string[]> => {
   const out: string[] = [];
   for (const listed of await deps.registry.list()) {
     if (statusOf(listed) !== "done-claimed" || !listed.claim) continue;
@@ -230,9 +187,9 @@ export const watchTick = async (deps: FlowDeps): Promise<string[]> => {
         out.push(`LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${claim.evidence}`);
       }
       if (deps.clock.now() - Date.parse(claim.at) < windowMs(deps)) continue;
-      // Its machine cannot be asked right now: that is no reason to send the work back, so the claim waits.
-      if (lane.outbox && (await hostRunner(deps, lane)(["true"])).code !== 0) continue;
-      out.push(await settle(deps, lane, claim.evidence));
+      if (unheard.has(lane.key)) continue;
+      const settled = await settle(deps, lane, claim.evidence);
+      if (settled !== undefined) out.push(settled);
     } catch (error) {
       // The lead objected or paused while the signals were read: the next tick judges the record as it is now.
       if (!(error instanceof StaleLaneError)) throw error;

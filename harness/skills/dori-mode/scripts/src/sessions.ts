@@ -142,6 +142,8 @@ export const sendVerified = async (
     await clock.sleep(700);
     const after = await statusLookup(rts, ref);
     if (after.error) console.error(`sendVerified ${ref.id}: status lookup failed: ${after.error}`);
+    // A hub that stopped answering would take its time limit on every attempt.
+    if (after.error && isRemote(ref)) return "unconfirmed";
     if (after.status === "working") return "delivered";
   }
   return "unconfirmed";

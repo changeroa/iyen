@@ -3,7 +3,13 @@ import type { SessionRef } from "../../../../src/runtime/types.ts";
 import type { BudgetLimits } from "./supervision-observe.ts";
 
 export type LaneStatus = "working" | "paused" | "done-claimed" | "verified-done" | "not-done" | "closed";
-export type Claim = { readonly at: string; readonly evidence: string; readonly emitted?: boolean };
+/** `sentAt`: when a lane on another machine wrote the claim, so the same line of its outbox is recorded once. */
+export type Claim = {
+  readonly at: string;
+  readonly evidence: string;
+  readonly emitted?: boolean;
+  readonly sentAt?: string;
+};
 export type Objection = { readonly at: string; readonly reasons: readonly string[] };
 export type HistoryEntry = { readonly at: string; readonly status: LaneStatus; readonly note: string };
 
