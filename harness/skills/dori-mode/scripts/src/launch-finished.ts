@@ -4,6 +4,7 @@ import type { SessionRef } from "../../../../src/runtime/types.ts";
 import { finished } from "./boot-monitors.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { Reports } from "./reports.ts";
+import { isRemote } from "./sessions.ts";
 import { startupScreen } from "./startup-screen.ts";
 
 export const launchFinished = async (deps: FlowDeps, key: string): Promise<boolean> => {
@@ -48,7 +49,7 @@ export const runsPi = async (rts: Runtimes, ref: SessionRef): Promise<boolean> =
  */
 export const launchStatus = async (rts: Runtimes, ref: SessionRef): Promise<{ status?: string; error?: string }> => {
   try {
-    if (ref.runtime === "hc" && ref.id.includes("/")) {
+    if (isRemote(ref)) {
       const probed = (await rts.for(ref).probe(ref)).status;
       return probed === "unknown" ? {} : { status: probed };
     }

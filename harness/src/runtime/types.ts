@@ -13,6 +13,8 @@ export type SessionRef = {
   readonly id: string;
   readonly group?: string;
   readonly container?: string;
+  /** hc only, for a terminal reached through a hub: the `hc` command that reaches the hub, and the terminal's address there. */
+  readonly hub?: { readonly hc: string; readonly id: string };
 };
 export type AgentStatus = "idle" | "working" | "blocked" | "error" | "done" | "unknown" | "shell" | "gone";
 export type AgentIdentity = { readonly agent?: string; readonly pgid?: number };

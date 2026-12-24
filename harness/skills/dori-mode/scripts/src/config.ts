@@ -36,6 +36,7 @@ export type DoriConfig = {
   readonly workspaces: readonly string[];
   readonly ignorePanes: readonly string[];
   readonly leadPane: string;
+  readonly leadTransport?: string;
   readonly defaultCwd: string;
   readonly agentCommand: ArgvTemplate;
   readonly defaultModel: string;

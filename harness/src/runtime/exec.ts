@@ -7,6 +7,8 @@ export type ExecOptions = {
   readonly onSpawn?: (proc: { kill(): void }) => void;
   readonly stdin?: string;
   readonly cwd?: string;
+  /** The call ends with code 124 after this long, see `finish`. */
+  readonly timeoutMs?: number;
 };
 export type Exec = (cmd: string, argv: readonly string[], options?: ExecOptions) => Promise<ExecResult>;
 
@@ -56,12 +58,13 @@ export const spawnExec: Exec = async (cmd, argv, options) => {
   const proc = Bun.spawn([cmd, ...argv], {
     env: process.env,
     ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(options?.timeoutMs ? { detached: true } : {}),
     stdout: "pipe",
     stderr: "pipe",
     stdin: options?.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
   });
   options?.onSpawn?.(proc);
-  return finish(proc);
+  return finish(proc, options?.timeoutMs);
 };
 
 /** A runtime CLI call that exited non-zero; the message carries the tool, its argv and the tool's own reason. */

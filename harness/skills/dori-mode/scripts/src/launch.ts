@@ -24,6 +24,7 @@ export type LaunchInput = {
   readonly agentBrief?: string;
   readonly done: string;
   readonly thread?: string;
+  readonly outbox?: NonNullable<Lane["outbox"]>;
   readonly model?: string;
   readonly cwd?: string;
   readonly budget?: BudgetLimits;
@@ -109,6 +110,7 @@ export const prepareLaunch = async (
     model,
     openedAt: iso(deps.clock),
     reportProtocol: "jsonl-v1",
+    ...(input.outbox ? { outbox: input.outbox } : {}),
     budget: {
       ...deps.config.supervision.defaults,
       ...deps.config.supervision.lanes?.[input.key],

@@ -1,4 +1,5 @@
 import type { SessionRef, TerminalKind } from "../../../../src/runtime/types.ts";
+import type { Lane } from "./registry.ts";
 import type { ChosenRuntimes, Runner } from "./run.ts";
 import { descendants, PS_ARGV, type Proc, parseProcs } from "./session-id.ts";
 
@@ -28,6 +29,25 @@ const notOwnedHere = async (run: Runner, ref: SessionRef, root: number): Promise
   return env.out.split(/\s+/).includes(marker)
     ? undefined
     : `session root ${root} on this host does not carry ${marker} (the session may run on another host)`;
+};
+
+/**
+ * Why the terminal is not this lane's, so nothing may be closed there. A record from before lanes kept their machine
+ * holds a bare number (`t48`) for a terminal of the hub's machine too, and here that number is another program's. The
+ * record does not name the machine, but launch labels each lane's terminal with its key.
+ */
+export const notItsTerminal = async (
+  run: Runner,
+  lane: Lane,
+  ref: SessionRef | undefined,
+): Promise<string | undefined> => {
+  if (ref?.runtime !== "hc" || ref.hub || ref.id.includes("/") || lane.reportProtocol !== "jsonl-v1") return undefined;
+  const got = await run(["hc", "--json", "get", ref.id]);
+  if (got.code !== 0) return undefined;
+  const { labels } = JSON.parse(got.out) as { labels?: Readonly<Record<string, string>> };
+  if (!labels || labels["dori.lane"] === lane.key) return undefined;
+  const owner = labels["dori.lane"] ? `lane ${labels["dori.lane"]}` : "another program";
+  return `terminal ${ref.id} on this machine belongs to ${owner}, not to this lane`;
 };
 
 /**

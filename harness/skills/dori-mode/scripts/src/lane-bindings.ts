@@ -37,8 +37,9 @@ export const startLaneEvents = async (
 ): Promise<LaneEventSource> => {
   const source: HcLaneEvents = new HcLaneEvents(connect, {
     onSync: async () => {
+      // This core never lists another machine's terminals (`machine/t7`); remote-lanes.ts asks the hub for those.
       for (const lane of await registry.open())
-        if (lane.hcTerminal && !source.tracks(lane.hcTerminal)) {
+        if (lane.hcTerminal && !lane.hcTerminal.includes("/") && !source.tracks(lane.hcTerminal)) {
           const dead = lane.hcTerminal;
           await registry.update(lane.key, (l) => ({ ...l, hcTerminal: undefined }));
           log(`DEAD_PANE ${lane.key} ${dead}`);

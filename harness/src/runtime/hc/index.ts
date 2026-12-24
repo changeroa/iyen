@@ -18,6 +18,9 @@ import { deliver, keys, read, typeIntoShell } from "./deliver.ts";
 import { probe } from "./probe.ts";
 import { close, create, type HcPlacement, list, selfRef, start } from "./sessions.ts";
 
+/** How long one call to a hub may take: a connection that went away without a word must not hold the caller. */
+export const HUB_LIMIT_MS = 20_000;
+
 export type HcRuntimeOptions = {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly sleep?: (ms: number) => Promise<void>;
@@ -43,6 +46,21 @@ export class HcRuntime implements SessionRuntime {
     this.log = options.log ?? ((line) => void process.stderr.write(`${line}\n`));
   }
 
+  /**
+   * Where a session is asked for: a terminal of another machine (`machine/t7`) through the hub it was opened on, else
+   * this core. A record without a hub is asked for through IYEN_HC_BIN. Only `hc` can be sent there: a pid the hub
+   * reports means nothing to this machine's `ps`.
+   */
+  private at(ref: SessionRef): { readonly exec: Exec; readonly id: string } {
+    const hub = ref.hub ?? (ref.id.includes("/") ? { hc: this.env["IYEN_HC_BIN"] || "hc", id: ref.id } : undefined);
+    if (hub === undefined) return { exec: this.exec, id: ref.id };
+    const exec: Exec = async (cmd, argv) =>
+      cmd === "hc"
+        ? this.exec(hub.hc, argv, { timeoutMs: HUB_LIMIT_MS })
+        : { code: 127, stdout: "", stderr: `${cmd} runs on this machine only` };
+    return { exec, id: hub.id };
+  }
+
   self(): SessionRef | undefined {
     return selfRef(this.env);
   }
@@ -57,7 +75,8 @@ export class HcRuntime implements SessionRuntime {
   }
 
   start(ref: SessionRef, command: string): Promise<void> {
-    return start(this.exec, ref.id, command);
+    const { exec, id } = this.at(ref);
+    return start(exec, id, command);
   }
 
   list(filter?: { readonly group?: string }): Promise<readonly SessionInfo[]> {
@@ -65,15 +84,18 @@ export class HcRuntime implements SessionRuntime {
   }
 
   probe(ref: SessionRef): Promise<Probe> {
-    return probe(this.exec, ref.id);
+    const { exec, id } = this.at(ref);
+    return probe(exec, id);
   }
 
   read(ref: SessionRef, lines: number, opts?: ReadOptions): Promise<string> {
-    return read(this.exec, ref.id, lines, opts?.unwrapped ?? false);
+    const { exec, id } = this.at(ref);
+    return read(exec, id, lines, opts?.unwrapped ?? false);
   }
 
   deliver(ref: SessionRef, text: string, opts?: DeliverOptions): Promise<DeliverOutcome> {
-    return deliver(this.exec, ref.id, text, opts);
+    const { exec, id } = this.at(ref);
+    return deliver(exec, id, text, opts);
   }
 
   /**
@@ -86,15 +108,18 @@ export class HcRuntime implements SessionRuntime {
   }
 
   typeIntoShell(ref: SessionRef, text: string): Promise<boolean> {
-    return typeIntoShell(this.exec, ref.id, text);
+    const { exec, id } = this.at(ref);
+    return typeIntoShell(exec, id, text);
   }
 
   keys(ref: SessionRef, names: readonly Key[]): Promise<void> {
-    return keys(this.exec, ref.id, names);
+    const { exec, id } = this.at(ref);
+    return keys(exec, id, names);
   }
 
   /** Kill then remove; hc has no container, so the scope does not change anything. */
   close(ref: SessionRef, _scope?: CloseScope): Promise<void> {
-    return close(this.exec, ref.id, this.sleep, this.log);
+    const { exec, id } = this.at(ref);
+    return close(exec, id, this.sleep, this.log);
   }
 }

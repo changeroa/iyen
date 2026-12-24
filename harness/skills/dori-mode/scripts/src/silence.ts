@@ -29,12 +29,14 @@ const lastHeard = (lane: Lane, reports: Reports): { readonly at: number; readonl
  * journal are watched: an adopted lane reports on its screen, so here it would always look silent. The moment a lane was
  * silent since is stored on it once the hook has succeeded, so neither the next tick nor a restarted watch repeats it,
  * and a failed send is tried again. `sent` keeps the same in memory for a record that could not be written. `told` keeps
- * a problem that lasts from being printed on every tick.
+ * a problem that lasts from being printed on every tick. A lane in `unheard` may have reported on a machine that cannot
+ * be asked now, so it waits.
  */
 export const silenceTick = async (
   deps: FlowDeps,
   told = new Map<string, string>(),
   sent = new Map<string, string>(),
+  unheard: ReadonlySet<string> = new Set(),
 ): Promise<string[]> => {
   const out: string[] = [];
   const problem = (key: string, reason: string, detail = ""): void => {
@@ -72,6 +74,7 @@ export const silenceTick = async (
   const { lanes, unreadable } = await deps.registry.scan();
   for (const path of unreadable) problem(basename(path, ".json"), "lane record unreadable");
   for (const { key } of lanes) {
+    if (unheard.has(key)) continue;
     try {
       await check(key);
     } catch (error) {

@@ -101,8 +101,8 @@ export const runtimesFor = (
   runner: Runner = run,
   clock: Clock = realClock,
 ): ChosenRuntimes => {
-  const exec: Exec = async (cmd, argv) => {
-    const r = await runner([cmd, ...argv]);
+  const exec: Exec = async (cmd, argv, options) => {
+    const r = await runner([cmd, ...argv], options?.timeoutMs ? { timeoutMs: options.timeoutMs } : {});
     return { code: r.code, stdout: r.out, stderr: r.err };
   };
   const make: Record<RuntimeKind, () => SessionRuntime> = {
