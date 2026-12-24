@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,3 +59,213 @@ else if (args[0] === 'exec' && process.env.MODE !== 'offline') {
     assert.equal(readFileSync(brief, 'utf8'), 'original brief\n');
   });
 }
+
+// A core with terminals and a herdr-app document (doc.get/doc.set over `hc connect`, with version checks). `send` fails:
+// the fake agent never starts, so a launch returns at once after placing its terminal and copying its brief.
+const fakeCore = `#!/usr/bin/env node
+const fs = require('node:fs');
+const env = process.env;
+const args = process.argv.slice(2).filter(arg => arg !== '--json');
+const stdin = ['connect', 'file'].includes(args[0]) ? fs.readFileSync(0, 'utf8') : '';
+const log = entry => fs.appendFileSync(env.CALLS, JSON.stringify(entry) + '\\n');
+const load = (file, empty) => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : empty;
+const out = value => console.log(JSON.stringify(value));
+const terms = load(env.TERMS, []);
+const option = name => args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
+log(args);
+if (args[0] === 'connect') {
+  for (const line of stdin.split('\\n').filter(Boolean)) {
+    const { id, method, params } = JSON.parse(line);
+    log(['rpc', method, params]);
+    const doc = load(env.DOC, { value: null, version: 0 });
+    if (method === 'doc.get') out({ jsonrpc: '2.0', id, result: doc });
+    else if (method !== 'doc.set') out({ jsonrpc: '2.0', id, result: {} });
+    else if (env.RACE && !fs.existsSync(env.RACE)) {
+      fs.writeFileSync(env.RACE, '');
+      fs.writeFileSync(env.DOC, JSON.stringify({ ...doc, version: doc.version + 1 }));
+      out({ jsonrpc: '2.0', id, error: { code: -32000, message: 'conflict', data: { kind: 'conflict' } } });
+    } else if (params.version !== doc.version) out({ jsonrpc: '2.0', id, error: { code: -32000, message: 'conflict', data: { kind: 'conflict' } } });
+    else {
+      fs.writeFileSync(env.DOC, JSON.stringify({ value: params.value, version: doc.version + 1 }));
+      out({ jsonrpc: '2.0', id, result: { version: doc.version + 1 } });
+    }
+  }
+} else if (args[0] === 'ls') out({ machines: [{ name: 'jomarchy', state: 'connected' }], terminals: args.includes('--label') ? [] : terms });
+else if (args[0] === 'run') {
+  const address = (option('--on') ? option('--on') + '/' : '') + 't' + (terms.length + 1);
+  const labels = Object.fromEntries(args.flatMap((arg, i) => arg === '--label' ? [args[i + 1].split(/=(.*)/s).slice(0, 2)] : []));
+  terms.push({ address, name: option('--name'), state: 'live', labels });
+  fs.writeFileSync(env.TERMS, JSON.stringify(terms));
+  out({ address, state: 'live' });
+} else if (args[0] === 'get') out(terms.find(t => t.address === args[1]) ?? {});
+else if (args[0] === 'label') out({});
+else if (args[0] === 'exec' && args.includes('printenv')) console.log('/home/tester');
+else if (args[0] === 'exec') {
+  const chart = args.find(s => s.startsWith('chart='));
+  out({ labels: ['time', chart === 'chart=system.load' ? 'load1' : 'avail'], data: [[Math.floor(Date.now() / 1000), 1]] });
+} else if (args[0] === 'file') {
+  fs.writeFileSync(env.COPY, stdin);
+  out({ path: args.at(-1) });
+} else process.exit(1);
+`;
+
+function core(t, doc) {
+  const dir = mkdtempSync(join(tmpdir(), 'iyen-core-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const files = { CALLS: join(dir, 'calls'), TERMS: join(dir, 'terms.json'), DOC: join(dir, 'doc.json'), COPY: join(dir, 'copy.md') };
+  writeFileSync(join(dir, 'hc'), fakeCore, { mode: 0o700 });
+  if (doc) writeFileSync(files.DOC, JSON.stringify(doc));
+  const env = { ...process.env, ...files, DORI_STATE_DIR: join(dir, 'state'), DORI_CONFIG: join(dir, 'absent.json') };
+  return {
+    dir,
+    env,
+    calls: () => readFileSync(files.CALLS, 'utf8').trim().split('\n').map(line => JSON.parse(line)),
+    spaces: () => JSON.parse(readFileSync(files.DOC, 'utf8')).value.spaces,
+    copy: () => readFileSync(files.COPY, 'utf8'),
+  };
+}
+
+test('iyen starts the lead in a new iyen space, and iyen lead reattaches it in the same space', t => {
+  const c = core(t);
+  const env = { ...c.env, PATH: `${c.dir}:${process.env.PATH}` };
+  const first = spawnSync(cli, [], { encoding: 'utf8', timeout: 12000, env });
+  assert.equal(first.status, 0, first.stderr);
+  const started = JSON.parse(first.stdout);
+  assert.equal(started.started, true);
+  assert.equal(started.spaceCreated, true);
+  assert.deepEqual(c.spaces(), [{ folder: '', id: started.space, name: 'iyen', tabs: [] }]);
+  const runs = c.calls().filter(([command]) => command === 'run');
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0][runs[0].indexOf('--name') + 1], 'lead');
+  assert.ok(runs[0].includes(`herdr.space=${started.space}`));
+
+  const again = spawnSync(cli, ['lead'], { encoding: 'utf8', timeout: 12000, env });
+  assert.equal(again.status, 0, again.stderr);
+  assert.deepEqual(JSON.parse(again.stdout), { lead: started.lead, started: false, space: started.space, spaceCreated: false });
+  assert.equal(c.calls().filter(([command]) => command === 'run').length, 1);
+  assert.equal(c.spaces().length, 1);
+});
+
+test('iyen names and reuses an unnamed space shown as iyen, re-reading after a raced write', t => {
+  const shown = { folder: '/Users/someone/iyen', id: 'sp1', name: '', tabs: [] };
+  const c = core(t, { value: { spaces: [shown] }, version: 9 });
+  const result = spawnSync(cli, ['lead'], { encoding: 'utf8', timeout: 12000,
+    env: { ...c.env, PATH: `${c.dir}:${process.env.PATH}`, RACE: join(c.dir, 'raced') } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).space, 'sp1');
+  assert.deepEqual(c.spaces(), [{ ...shown, name: 'iyen' }]);
+  assert.equal(c.calls().filter(([kind, method]) => kind === 'rpc' && method === 'doc.set').length, 2);
+});
+
+test('iyen launch places a remote lane in that machine\'s iyen space and gives it a brief under its home', t => {
+  // An unnamed space in /tmp is what the app shows as "tmp": never the iyen space.
+  const tmpSpace = { folder: '/tmp', id: 'sp0', name: '', tabs: [] };
+  const c = core(t, { value: { spaces: [tmpSpace] }, version: 4 });
+  const policy = join(c.dir, 'policy.json');
+  writeFileSync(policy, JSON.stringify({ version: 1, tasks: { coding: { jomarchy: ['omo'] } }, machines: {
+    jomarchy: { minMemoryBytes: 1, minDiskBytes: 2 ** 30, maxLoad1: 4, maxSessions: 4, memoryMetric: 'linux-available',
+      diskChart: 'disk_space./' } } }));
+  const env = { ...c.env, IYEN_HC_BIN: join(c.dir, 'hc'), IYEN_LAUNCH_HUB: 'oracle-1', IYEN_SPAWN_POLICY: policy };
+  delete env.IYEN_HERDR_SPACE;
+  const launch = key => {
+    const brief = join(c.dir, `${key}.md`);
+    writeFileSync(brief, `brief of ${key}\n`);
+    const result = spawnSync(cli, ['launch', key, '--task', 'coding', '--machine', 'jomarchy', '--agent', 'omo',
+      '--title', 'Check', '--brief', brief, '--done', 'merged o/r#1', '--cwd', '/tmp'], { encoding: 'utf8', timeout: 12000, env });
+    assert.equal(result.status, 3, result.stderr);
+    return { brief, session: JSON.parse(result.stdout).session };
+  };
+
+  const a = launch('remote-a');
+  const [space] = c.spaces().filter(s => s.name === 'iyen');
+  assert.match(space.id, /^sp[0-9a-f]{32}$/);
+  assert.deepEqual(c.spaces()[0], tmpSpace);
+  const rpcs = c.calls().filter(([kind, method]) => kind === 'rpc' && method.startsWith('doc.'));
+  assert.ok(rpcs.length > 0 && rpcs.every(([, , params]) => params.on === 'jomarchy'));
+  const run = c.calls().find(([command]) => command === 'run');
+  assert.equal(run[run.indexOf('--on') + 1], 'jomarchy');
+  assert.ok(run.includes(`herdr.space=${space.id}`));
+  assert.equal(a.session, 'jomarchy/t1');
+  assert.deepEqual(c.calls().find(([command]) => command === 'file'), ['file', 'write', '--on', 'jomarchy', '/home/tester/.dori/briefs/remote-a.md']);
+  assert.ok(c.copy().includes('brief of remote-a'));
+  const send = JSON.stringify(c.calls().find(([command]) => command === 'send'));
+  assert.ok(send.includes('/home/tester/.dori/briefs/remote-a.md'));
+  assert.ok(!send.includes(a.brief));
+
+  launch('remote-b');
+  assert.equal(c.spaces().filter(s => s.name === 'iyen').length, 1);
+  assert.ok(c.calls().filter(([command]) => command === 'run')[1].includes(`herdr.space=${space.id}`));
+  assert.ok(existsSync(join(c.dir, 'state', 'lanes')));
+});
+
+test('iyen launch on the hub itself (oracle-1) runs a login bash there and gives it a brief under the hub home', t => {
+  const c = core(t, { value: { spaces: [] }, version: 1 });
+  const policy = join(c.dir, 'policy.json');
+  writeFileSync(policy, JSON.stringify({ version: 1, tasks: { light: { 'oracle-1': ['omo'] } }, machines: {
+    'oracle-1': { minMemoryBytes: 1, minDiskBytes: 2 ** 30, maxLoad1: 4, maxSessions: 4, memoryMetric: 'linux-available',
+      diskChart: 'disk_space./' } } }));
+  const brief = join(c.dir, 'hub-a.md');
+  writeFileSync(brief, 'brief of hub-a\n');
+  const result = spawnSync(cli, ['launch', 'hub-a', '--task', 'light', '--machine', 'oracle-1', '--agent', 'omo',
+    '--title', 'Check', '--brief', brief, '--done', 'merged o/r#1', '--cwd', '/tmp'], { encoding: 'utf8', timeout: 12000,
+    env: { ...c.env, SHELL: '/bin/zsh', IYEN_HC_BIN: join(c.dir, 'hc'), IYEN_LAUNCH_HUB: 'oracle-1', IYEN_SPAWN_POLICY: policy } });
+  assert.equal(result.status, 3, result.stderr);
+  const run = c.calls().find(([command]) => command === 'run');
+  assert.ok(!run.includes('--on'));
+  assert.deepEqual(run.slice(-2), ['bash', '-l']);
+  assert.ok(!run.includes('/bin/zsh'));
+  assert.deepEqual(c.calls().find(([command]) => command === 'file'), ['file', 'write', '/home/tester/.dori/briefs/hub-a.md']);
+  assert.ok(c.copy().includes('brief of hub-a'));
+  const send = JSON.stringify(c.calls().find(([command]) => command === 'send'));
+  assert.ok(send.includes('/home/tester/.dori/briefs/hub-a.md'));
+  assert.ok(!send.includes(brief));
+});
+
+test('iyen launch starts an admitted pi with pi itself when the config names the lead\'s omo', t => {
+  const c = core(t, { value: { spaces: [] }, version: 1 });
+  const policy = join(c.dir, 'policy.json');
+  writeFileSync(policy, JSON.stringify({ version: 1, tasks: { coding: { jomarchy: ['pi'] } }, machines: {
+    jomarchy: { minMemoryBytes: 1, minDiskBytes: 2 ** 30, maxLoad1: 4, maxSessions: 4, memoryMetric: 'linux-available',
+      diskChart: 'disk_space./' } } }));
+  const config = join(c.dir, 'config.json');
+  writeFileSync(config, JSON.stringify({ agentCommand: ['/Users/someone/.local/bin/omo', '--model', '{model}', '{prompt}'] }));
+  const brief = join(c.dir, 'pi-a.md');
+  writeFileSync(brief, 'brief of pi-a\n');
+  const result = spawnSync(cli, ['launch', 'pi-a', '--task', 'coding', '--machine', 'jomarchy', '--agent', 'pi',
+    '--title', 'Check', '--brief', brief, '--done', 'merged o/r#1', '--cwd', '/tmp'], { encoding: 'utf8', timeout: 12000,
+    env: { ...c.env, DORI_CONFIG: config, IYEN_HC_BIN: join(c.dir, 'hc'), IYEN_LAUNCH_HUB: 'oracle-1', IYEN_SPAWN_POLICY: policy } });
+  assert.equal(result.status, 3, result.stderr);
+  const send = c.calls().find(([command]) => command === 'send');
+  assert.match(send.at(-1), /^exec pi '/);
+  assert.ok(!send.at(-1).includes('omo'));
+});
+
+test('iyen launch starts an admitted omo by name when the config gives the lead\'s own path to it', t => {
+  const c = core(t, { value: { spaces: [] }, version: 1 });
+  const policy = join(c.dir, 'policy.json');
+  writeFileSync(policy, JSON.stringify({ version: 1, tasks: { coding: { jomarchy: ['omo', 'agy'] } }, machines: {
+    jomarchy: { minMemoryBytes: 1, minDiskBytes: 2 ** 30, maxLoad1: 4, maxSessions: 4, memoryMetric: 'linux-available',
+      diskChart: 'disk_space./' } } }));
+  const config = join(c.dir, 'config.json');
+  const placed = join(c.dir, 'placed-by-hook');
+  writeFileSync(config, JSON.stringify({ agentCommand: ['/Users/someone/.local/bin/omo', '--model', '{model}', '{prompt}'],
+    hooks: { laneLaunched: ['touch', placed] } }));
+  const brief = join(c.dir, 'omo-a.md');
+  writeFileSync(brief, 'brief of omo-a\n');
+  const launch = agent => spawnSync(cli, ['launch', `${agent}-a`, '--task', 'coding', '--machine', 'jomarchy', '--agent', agent,
+    '--title', 'Check', '--brief', brief, '--done', 'merged o/r#1', '--cwd', '/tmp'], { encoding: 'utf8', timeout: 12000,
+    env: { ...c.env, DORI_CONFIG: config, IYEN_HC_BIN: join(c.dir, 'hc'), IYEN_LAUNCH_HUB: 'oracle-1', IYEN_SPAWN_POLICY: policy } });
+
+  const other = launch('agy');
+  assert.equal(other.status, 1);
+  assert.match(other.stderr, /does not match the admitted agent/);
+  assert.ok(!c.calls().some(([command]) => command === 'run'));
+
+  const result = launch('omo');
+  assert.equal(result.status, 3, result.stderr);
+  const send = c.calls().find(([command]) => command === 'send');
+  assert.match(send.at(-1), /^exec omo '?--model'? /);
+  assert.ok(!send.at(-1).includes('/Users/someone'));
+  // The launch already chose the iyen space; the lead's hook places only lanes of its own machine.
+  assert.ok(!existsSync(placed));
+});
