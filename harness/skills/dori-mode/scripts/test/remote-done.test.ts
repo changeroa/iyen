@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { closeLane, objectDone } from "../src/done-flow.ts";
@@ -125,11 +125,11 @@ test("the lead's objection to a claim that waits stands when the machine is back
 });
 
 test("an objection made while the machine is still checking is kept, and nothing is closed", async () => {
-  const s = await farLane('command ["sh","-c","touch started; while [ ! -e go ]; do sleep 0.02; done"]');
+  const s = await farLane('command ["sh","-c","while [ ! -e go ]; do sleep 0.02; done"]');
   try {
     await claimed(s);
     const pass = s.tick(7);
-    while (!existsSync(join(s.work, "started"))) await Bun.sleep(10);
+    await s.hub.asked("--timeout");
     await objectDone(s.deps, await s.lane(LANE), ["wrong branch"]);
     writeFileSync(join(s.work, "go"), "");
     expect(verbs(await pass)).toEqual([`LANE_CHANGED ${LANE}`]);
