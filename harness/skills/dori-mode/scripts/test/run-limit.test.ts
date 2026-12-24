@@ -12,8 +12,7 @@ test("a time limit holds when a child of the program keeps the output open, and 
   expect(hung.err).toContain("timeout");
   for (const { out } of [hung, left]) {
     expect(out).toMatch(/^\d+$/);
-    for (let i = 0; i < 50 && (await run(["ps", "-o", "stat=", "-p", out])).out.match(/^[^Z]/); i++)
-      await Bun.sleep(20);
-    expect((await run(["ps", "-o", "stat=", "-p", out])).out).not.toMatch(/^[^Z]/);
+    const gone = ["sh", "-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.02; done', "sh", out];
+    expect((await run(gone, { timeoutMs: 3_000 })).code).toBe(0);
   }
 });
