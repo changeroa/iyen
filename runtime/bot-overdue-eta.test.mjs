@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isPastDue, isResult, latestEtas, reportOverdue} from './bot-overdue-eta.mjs';
+import {isPastDue, isResult, latestEtas, reportOverdue, withoutSessionLine} from './bot-overdue-eta.mjs';
 
 const T0 = 1797000000;
 const post = (minute, text, user = 'UDEV') => ({user, ts: `${T0 + minute * 60}.000000`, text});
@@ -197,4 +197,15 @@ test('a delivered artifact stops the alerts even when the post starts with progr
   '<https://linear.app/iyen-team/issue/IYEN-1#comment-1|Linear에 판정을 남겼습니다>. 티켓은 In Progress를 유지합니다.',
   `${PR} 재검토 결과입니다.\n- **경로 보호 — 통과.** 상위 폴더도 보존됩니다.`,
  ]) assert.deepEqual(alertsAfter(post(12, text)), {overdue: 0, noresult: false}, text);
+});
+
+test('a trailing role-session line is not part of the post', () => {
+ const footer = '\n[role-session plan-1798093018.422089-1]';
+ for (const text of ['<https://github.com/a/b/pull/1>', '수정했습니다.', '확인 중입니다.', '착수: 알림 수정 / 예상 10분']) {
+  assert.equal(withoutSessionLine(text + footer), text);
+  assert.equal(withoutSessionLine(text + '\n' + footer + '\n').trim(), text);
+  assert.equal(isResult({text: text + footer}), isResult({text}), text);
+ }
+ assert.deepEqual(eta({...start, text: start.text + footer}), eta(start));
+ for (const text of ['[role-session a-1]\n이어서 씁니다.', '표시는 [role-session a-1]']) assert.equal(withoutSessionLine(text), text);
 });

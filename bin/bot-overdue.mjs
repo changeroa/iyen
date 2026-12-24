@@ -1,6 +1,6 @@
 import * as S from '../runtime/slack-common.mjs';
 import {idOf} from '../runtime/aspects/personal.mjs';
-import {isPastDue, latestEtas, reportOverdue, reportsPast} from '../runtime/bot-overdue-eta.mjs';
+import {isPastDue, latestEtas, reportOverdue, reportsPast, withoutSessionLine} from '../runtime/bot-overdue-eta.mjs';
 import {recheckHeldHandoff, reportHandoffs, unresolvedHandoff} from '../runtime/bot-overdue-handoff.mjs';
 import {canCheckHandoff, parseTurnStates, turnStateCommand} from '../runtime/bridge-turn-state.mjs';
 import {readOracle} from '../runtime/oracle-read.mjs';
@@ -38,7 +38,7 @@ const roleOf=Object.fromEntries(Object.entries(users).map(([k,v])=>[v,k]));
 const IYEN=idOf('iyeon','slack'),OWNER=idOf('owner','slack');
 // 결과를 알린 답(IYEN-64): 링크·파일이 있거나, 사과 머리말을 뺀 본문에 과거형 보고가 있으면 결과. 약속(할게요)·진행 중만이면 길이와 상관없이 접수.
 // 링크는 요청과 같은 키(IYEN-번호·PR 번호·커밋 SHA)가 답에 있을 때만, 과거형은 접수·사과 표현을 뺀 뒤에만 결과로 본다(PO 2026-12-21).
-const refKeys=t=>new Set((t.match(/IYEN-\d+|#\d+|pull\/\d+|\b[0-9a-f]{7,40}\b/gi)||[]).map(s=>s.toLowerCase().replace('pull/','#')));
+const refKeys=t=>new Set((withoutSessionLine(t).match(/IYEN-\d+|#\d+|pull\/\d+|\b[0-9a-f]{7,40}\b/gi)||[]).map(s=>s.toLowerCase().replace('pull/','#')));
 const related=(m,x)=>{const k=refKeys(m.text||'');if(!k.size)return true;for(const u of (x.text||'').match(/https?:\/\/[^\s>|]+/g)||[])for(const s of refKeys(u))if(k.has(s))return true;return false;}; // 키는 링크 주소 안에 있어야 한다(본문에만 있으면 무관 링크로 본다)
 const done=(x,m)=>(x.files||[]).length>0||(/https?:\/\//.test(x.text||'')&&related(m,x))||reportsPast(x.text||'');
 const candidates=new Map();

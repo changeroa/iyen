@@ -27,6 +27,12 @@ test('only a completed response with explicit next work and no handoff is a cand
  ]) assert.equal(hit(options), null, JSON.stringify(options));
 });
 
+test('a trailing role-session line neither hides a closing line nor a missing handoff', () => {
+ const footer = '\n[role-session plan-1798093018.422089-1]';
+ assert.equal(hit({messages:[{...message, text:`${text} / 종료${footer}`}]}), null);
+ assert.deepEqual(hit({messages:[{...message, text:text + footer}]}), hit());
+});
+
 test('owner waits and closed or unrelated issues do not alert; a timed hold resumes at expiry', async () => {
  const issue = {identifier:'FIXTURE-1', state:{name:'To Do'},
   attachments:{nodes:[{url:'https://example.slack.com/archives/C0TEST/p1797000000000001'}]}};
