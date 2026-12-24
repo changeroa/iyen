@@ -111,7 +111,9 @@ export class Registry {
     await this.exclusive(lane.key, () => {
       const stored = this.stored(lane.key);
       if (stored && !follows(stored, lane)) throw new StaleLaneError(lane.key, statusOf(stored));
-      this.replace(stored && lane.sessionRef?.runtime === "hc" ? { ...lane, hcTerminal: stored.hcTerminal } : lane);
+      // Set only through update(): a caller that read the lane before the change must not undo it.
+      const kept = stored ? { ...lane, silenceAlertedFor: stored.silenceAlertedFor } : lane;
+      this.replace(stored && lane.sessionRef?.runtime === "hc" ? { ...kept, hcTerminal: stored.hcTerminal } : kept);
     });
   }
 

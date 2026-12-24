@@ -89,6 +89,19 @@ test("a failed send is tried again on the next tick and named once", async () =>
   }
 });
 
+test("a writer that still holds the lane as it was before the alert does not bring the alert back", async () => {
+  const { state, tickAt, sent, deps } = await world();
+  try {
+    const old = await deps.registry.read("quiet-lane");
+    expect(await tickAt(120)).toHaveLength(1);
+    await deps.registry.write({ ...(old ?? base), lastNudgeAt: 1 });
+    expect(await tickAt(121)).toEqual([]);
+    expect(sent()).toHaveLength(1);
+  } finally {
+    state.done();
+  }
+});
+
 test("lanes that are not at work, and lanes without a thread, are never told", async () => {
   const at = new Date(T0).toISOString();
   for (const patch of [
