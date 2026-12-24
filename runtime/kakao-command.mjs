@@ -1,9 +1,9 @@
+import {outbound} from './outbound.mjs';
 import {assertLeadMay} from './lead-mode.mjs';
 import {activeContext} from './inbox.mjs';
 // ~/.dori/bin/kakao accept|finish --event ID | send --text TEXT | allow --user KEY [--name NAME] | deny --user KEY | users
-import {configPath,config,api,atomic,json,locked} from './kakao-common.mjs';
+import {configPath,config,api,atomic,json} from './kakao-common.mjs';
 import {EVENT_RE} from './kakao-service.mjs';
-import {randomUUID} from 'node:crypto';
 const [command,...args]=process.argv.slice(2);
 const opt=k=>{const at=args.indexOf('--'+k);return at<0?undefined:args[at+1];};
 try{
@@ -22,14 +22,10 @@ try{
   const external=cfg.dispatch==='external',active=external?null:await json(cfg.stateDir+'/active-event.json',{});
   const event=external?activeContext('kakao',configPath(),opt('event')):active.id?await json(cfg.stateDir+'/inbox/'+active.id+'.json',null):null;
   if(!event||event.kind!=='message'||event.status==='handled'||(!external&&await json(cfg.stateDir+'/receipts/'+event.id+'.finish.json',null)))throw new Error('event_context_required');
-  await mkdirOutbound(cfg);
-  await locked(cfg.stateDir+'/kakao-send.lock',async()=>{
-   const attempt=randomUUID(),path=cfg.stateDir+'/outbound/'+attempt+'.json';
-   await atomic(path,{attempt,eventId:event.id,status:'intent',at:new Date().toISOString()});
-   const r=await api(cfg,'POST','/dori/reply',{eventId:event.id,text:text.slice(0,1000)});
-   await atomic(path,{attempt,eventId:event.id,status:'delivered',mode:r.mode,callback:r.callback,at:new Date().toISOString()});
-   console.log((r.mode==='callback'?'SENT_CALLBACK ':'QUEUED_NEXT_MESSAGE ')+event.id+(r.callback&&r.mode!=='callback'?' callback='+r.callback.status:''));
-  });
+  await outbound({stateDir:cfg.stateDir,service:'kakao',fields:{eventId:event.id},send:async()=>{
+   const {mode,callback}=await api(cfg,'POST','/dori/reply',{eventId:event.id,text:text.slice(0,1000)});
+   return {mode,callback};
+  },after:({mode,callback})=>console.log((mode==='callback'?'SENT_CALLBACK ':'QUEUED_NEXT_MESSAGE ')+event.id+(callback&&mode!=='callback'?' callback='+callback.status:''))});
  }else if(command==='allow'||command==='deny'){
   const user=opt('user');if(!user||user.length>80)throw new Error('invalid_user');
   const r=await api(cfg,'POST','/dori/'+command,{userKey:user,name:opt('name')});
@@ -38,4 +34,3 @@ try{
   console.log(JSON.stringify(await api(cfg,'GET','/dori/users'),null,1));
  }else throw new Error('unknown_command');
 }catch(e){console.error(e.message);process.exitCode=1;}
-async function mkdirOutbound(cfg){const {mkdir}=await import('node:fs/promises');await mkdir(cfg.stateDir+'/outbound',{recursive:true,mode:0o700});}

@@ -6,9 +6,9 @@
 // node linear-decisions.mjs ask <KEY> --file <question.txt>
 // node linear-decisions.mjs decide <KEY> --question-id <comment id> --decision "<확정 내용>" --at <RFC 3339> --source dm|decision-inbox
 import {readFile} from 'node:fs/promises';
-import {spawn} from 'node:child_process';
 import {readJson,root} from './inbox.mjs';
 import {assertLeadMay} from './lead-mode.mjs';
+import {run} from './slack-common.mjs';
 
 // The `결정 대기` label id is team-specific; dui.config.json overrides the IYEN default.
 export const WAIT_LABEL_ID=readJson(process.env.DUI_CONFIG??root+'/dui.config.json')?.linear.waitLabelId??'30caebed-4361-4abc-83d8-b4153eccbc79';
@@ -29,15 +29,10 @@ export async function readGql(query,variables={}){
 
 const REMOTE='cd ~/roles && node --input-type=module -e \'import {gql} from "./lib/linear-api.mjs";let s="";for await(const c of process.stdin)s+=c;'
  +'const {query,variables}=JSON.parse(s);console.log(JSON.stringify(await gql("iyen",query,variables)));\'';
-export function writeGql(query,variables={}){
- return new Promise((resolve,reject)=>{
-  const p=spawn('ssh',['-o','ConnectTimeout=15','oracle-1',REMOTE],{stdio:['pipe','pipe','pipe']});
-  let out='',err='';p.stdout.on('data',d=>{out+=d;});p.stderr.on('data',d=>{err+=d;});
-  const timer=setTimeout(()=>{p.kill('SIGTERM');reject(new Error('linear_write_timeout'));},45000);
-  p.on('error',reject);
-  p.on('close',code=>{clearTimeout(timer);if(code!==0)return reject(new Error('linear_write_failed:'+err.trim().slice(-300)));resolve(JSON.parse(out.trim().split('\n').at(-1)));});
-  p.stdin.end(JSON.stringify({query,variables}));
- });
+export async function writeGql(query,variables={}){
+ const {code,out,err}=await run(['ssh','-o','ConnectTimeout=15','oracle-1',REMOTE],{},45000,JSON.stringify({query,variables}));
+ if(code!==0)throw new Error('linear_write_failed:'+err.trim().slice(-300));
+ return JSON.parse(out.trim().split('\n').at(-1));
 }
 
 export const isWaiting=issue=>(issue.labels?.nodes??[]).some(l=>l.id===WAIT_LABEL_ID);

@@ -1,4 +1,4 @@
-import {readFile,writeFile,mkdir,unlink,rm} from 'node:fs/promises';
+import {readFile,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {unlinkSync} from 'node:fs';
@@ -10,6 +10,7 @@ import {notify,PROCESSING_ALERT_MS,recover,track} from './slack-stuck.mjs';
 import * as pane from './lead-pane.mjs';
 import {readLease} from './pi-lead/lease.ts';
 import {leadLink} from './pi-lead/link.ts';
+import {serviceLock} from './service-lock.mjs';
 import {tickWakes} from './pi-lead/wake.ts';
 import {haltPath} from './pi-lead/subscription.ts';
 
@@ -197,21 +198,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  };
 }
 
-// Serialize stale PID reclamation too: two launchers must not unlink each other's new lock.
-export async function acquire(dir){
- await mkdir(dir,{recursive:true,mode:0o700});
- const path=join(dir,'dispatcher.lock');
- await locked(path,async()=>{
-  const pid=await json(path,null);
-  if(pid){
-   try{process.kill(pid,0);throw new Error('dispatcher_already_running');}
-   catch(e){if(e.code!=='ESRCH')throw e;}
-   await unlink(path);
-  }
-  await writeFile(path,String(process.pid),{flag:'wx',mode:0o600});
- });
- return ()=>unlink(path);
-}
+export const acquire=dir=>serviceLock(join(dir,'dispatcher.lock'));
 if(import.meta.main){
  const dir=inboxDir(),configFile=process.env.DORI_SLACK_CONFIG??join(root,'slack-runtime.json');
  const slack=readJson(configFile,{}),cfg={...slack,...settings()};

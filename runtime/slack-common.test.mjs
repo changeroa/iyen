@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {api,config,configPath,selectedConfigPath} from './slack-common.mjs';
+import {api,config,configPath,run,selectedConfigPath} from './slack-common.mjs';
 
 async function fixture(fn){
  const dir=await mkdtemp(join(tmpdir(),'slack-common-test-'));
@@ -68,3 +68,16 @@ test('invalid methods cannot escape the trusted Slack API origin/path',()=>fixtu
   await assert.rejects(api('xoxb-fake',method),{message:'invalid_api_method'});
  assert.equal(calls.length,0);
 }));
+
+test('file methods send form fields and other writes send JSON',()=>fixture(async({calls})=>{
+ await api('xoxp-t','files.info',{file:'F1'});await api('xoxp-t','reactions.add',{name:'eyes'});
+ const [file,reaction]=calls.map(c=>c.options);
+ assert.equal(String(file.body),'file=F1');assert.equal(file.headers['Content-Type'],undefined);
+ assert.equal(reaction.body,'{"name":"eyes"}');assert.match(reaction.headers['Content-Type'],/json/);
+}));
+
+test('run passes input on, and a command that ignores it is judged by its exit code',async()=>{
+ assert.deepEqual(await run(['cat'],{},5000,'한글'),{code:0,out:'한글',err:''});
+ assert.equal((await run(['sh','-c','exit 4'],{},5000,'x'.repeat(1e6))).code,4);
+ await assert.rejects(run(['sleep','30'],{},100),/command_timeout/);
+});
