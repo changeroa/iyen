@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {classify,etaRunning,signalCommand,stallLine,sweep,turnFailure} from './stall-sweep.mjs';
 import {threadOf} from './ticket-thread.mjs';
+import {WAIT_LABEL_ID} from './linear-decisions.mjs';
 
 const NOW=Date.parse('2026-12-16T06:00:00Z');
 const ts=minAgo=>String((NOW-minAgo*60000)/1000);
@@ -91,11 +92,11 @@ function setup(t,h={}){
   const next=page+size<h.messages.length?String(page+size):'';
   return Response.json({ok:true,messages:h.messages.slice(page,page+size),response_metadata:{next_cursor:next}});
  };
- h.at=async(minute,{description=''}={})=>{
+ h.at=async(minute,{description='',labels=[]}={})=>{
   const now=min(minute);Date.now=()=>now;
   const row=role=>({version:1,role,updatedAt:now-h.age,active:role==='dev'?h.active:null,pending:role==='dev'?h.pending:[]});
   const r=await sweep({now,
-   loadIssues:async()=>[{identifier:'IYEN-1',state:{name:'In Progress'},attachments:{nodes:[{url:LINK}]},description}],
+   loadIssues:async()=>[{identifier:'IYEN-1',state:{name:h.issueState??'In Progress'},labels:{nodes:labels},attachments:{nodes:[{url:LINK}]},description}],
    loadSignals:async()=>{h.reads++;return h.down?'':[...ROLES.map(role=>role+'\t'+JSON.stringify(row(role))),
     ...[...h.turns,...h.alerts].map(x=>JSON.stringify(x))].join('\n');}});
   return r.delivered?.text??null;
@@ -187,4 +188,45 @@ test('the newest post counts in a thread longer than one Slack page',async t=>{
 test('oracle-1 is asked for all three records in one command that succeeds without the files',()=>{
  for(const part of ['turn-state-','turns.jsonl','alerts.jsonl'])assert.ok(signalCommand.includes(part));
  assert.ok(signalCommand.endsWith('; true'));
+});
+
+const HANDOFF=`<@${PO}> 검토 부탁드립니다.`;
+const ready={...issue,state:{name:'Ready'}};
+
+test('a Ready ticket quiet after a handoff is a stall at 31 min, not at 29 min',()=>{
+ assert.equal(run([{user:BOT,ts:ts(31),text:HANDOFF}],ready),'no message for 31 min while Ready');
+ assert.equal(run([{user:BOT,ts:ts(29),text:HANDOFF}],ready),null);
+});
+
+test('a running ETA keeps a quiet Ready ticket out',()=>{
+ assert.equal(run([{user:BOT,ts:ts(31),text:`착수: 구현 / 예상 60분 ${HANDOFF}`}],ready),null);
+});
+
+test('the quiet clock covers To Do, Ready and In Progress, not 검수 or Backlog',()=>{
+ const quiet=[{user:BOT,ts:ts(31),text:HANDOFF}];
+ for(const name of ['To Do','Ready','In Progress'])assert.equal(run(quiet,{...issue,state:{name}}),`no message for 31 min while ${name}`);
+ for(const name of ['검수','Backlog'])assert.equal(run(quiet,{...issue,state:{name}}),null,name);
+});
+
+test('a quiet Ready ticket is alerted once, after its running turn ends',async t=>{
+ const h=setup(t,{issueState:'Ready',messages:[post(-31,BOT,HANDOFF)],active:turnIn(ROOT,{startedAt:NOW})});
+ assert.equal(await h.at(0),null);
+ h.active=null;h.turns=[{key:KEY,endedAt:min(1)}];
+ assert.match(await h.at(30),/no message for 61 min while Ready$/);
+ for(const m of [90,600])assert.equal(await h.at(m),null);
+});
+
+test('the 결정 대기 label keeps a quiet Ready ticket out',async t=>{
+ const h=setup(t,{issueState:'Ready',messages:[post(-31,BOT,HANDOFF)]});
+ assert.equal(await h.at(0,{labels:[{id:WAIT_LABEL_ID}]}),null);
+});
+
+test('an unexpired stall-hold-until keeps a quiet Ready ticket out',async t=>{
+ const h=setup(t,{issueState:'Ready',messages:[post(-31,BOT,HANDOFF)]});
+ assert.equal(await h.at(0,{description:'stall-hold-until: '+new Date(min(120)).toISOString()}),null);
+});
+
+test('a bot 할 일: 없음 hold keeps a quiet Ready ticket out',async t=>{
+ const h=setup(t,{issueState:'Ready',messages:[post(-40,PO,'보류합니다. 할 일: 없음'),post(-31,BOT,HANDOFF)]});
+ assert.equal(await h.at(0),null);
 });
