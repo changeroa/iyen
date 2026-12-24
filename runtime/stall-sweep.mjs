@@ -12,7 +12,7 @@ import {threadStatus,turnStateCommand} from './bridge-turn-state.mjs';
 import {readOracle} from './oracle-read.mjs';
 
 export const QUIET_MIN=30,DEDUPE_MIN=60;
-const ACTIVE_STATES=new Set(['To Do','In Progress','In Review']);
+const ACTIVE_STATES=new Set(['To Do','In Progress','In Review','검수']);
 
 // An ETA ("예상 N분") still runs while its message time plus N minutes is in the future.
 export function etaRunning(messages,now){

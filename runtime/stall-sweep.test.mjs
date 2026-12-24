@@ -39,6 +39,13 @@ test('a thread quiet for 30 min on an assigned active ticket is a stall unless a
  assert.equal(run([{user:BOT,ts:ts(90),text:`착수합니다. 예상 60분 <@${LEAD}>`}]),'no message for 90 min while In Progress');
 });
 
+test('a 검수 ticket quiet after a handoff is a stall unless an ETA still runs (IYEN-186)',()=>{
+ const review={...issue,state:{name:'검수'}};
+ assert.equal(run([{user:BOT,ts:ts(31),text:`<@${PO}> 검수 부탁드립니다.`}],review),'no message for 31 min while 검수');
+ assert.equal(run([{user:BOT,ts:ts(29),text:`<@${PO}> 검수 부탁드립니다.`}],review),null);
+ assert.equal(run([{user:BOT,ts:ts(31),text:`착수: 검수 / 예상 60분 <@${PO}>`}],review),null);
+});
+
 test('a bot hold (할 일: 없음) stops the quiet clock until a human writes after it',()=>{
  const hold=[{user:PO,ts:ts(120),text:'보류합니다. 할 일: 없음'},{user:LEAD,ts:ts(100),text:'확인'},{user:PO,ts:ts(90),text:`<@${LEAD}> 확인 부탁드려요`}];
  assert.equal(classify({issue,messages:hold,now:NOW,botIds,owners,lead:LEAD}),null);
@@ -95,7 +102,7 @@ function setup(t,h={}){
   const now=min(minute);Date.now=()=>now;
   const row=role=>({version:1,role,updatedAt:now-h.age,active:role==='dev'?h.active:null,pending:role==='dev'?h.pending:[]});
   const r=await sweep({now,
-   loadIssues:async()=>[{identifier:'IYEN-1',state:{name:'In Progress'},attachments:{nodes:[{url:LINK}]},description}],
+   loadIssues:async()=>[{identifier:'IYEN-1',state:{name:h.stateName??'In Progress'},attachments:{nodes:[{url:LINK}]},description}],
    loadSignals:async()=>{h.reads++;return h.down?'':[...ROLES.map(role=>role+'\t'+JSON.stringify(row(role))),
     ...[...h.turns,...h.alerts].map(x=>JSON.stringify(x))].join('\n');}});
   return r.delivered?.text??null;
@@ -111,6 +118,13 @@ test('no alert while a role bot runs or is queued in the thread; the alert comes
  Object.assign(h,{active:turnIn('1797000009.000001',{startedAt:NOW}),pending:[]});
  assert.match(await h.at(60),/without a next owner$/,'a turn in another thread does not count');
  assert.equal(h.reads,3,'one read of oracle-1 per sweep');
+});
+
+test('the sweep delivers a STALL for a quiet 검수 ticket only once no turn runs (IYEN-186)',async t=>{
+ const h=setup(t,{stateName:'검수',messages:[post(-1,BOT,`<@${PO}> 검수 부탁드립니다.`)],active:turnIn(ROOT,{startedAt:NOW})});
+ assert.equal(await h.at(30),null);
+ h.active=null;
+ assert.match(await h.at(60),/^\[STALL\] IYEN-1 \S+ no message for 61 min while 검수$/);
 });
 
 test('a turn_failed record does not alert while the retry runs',async t=>{
