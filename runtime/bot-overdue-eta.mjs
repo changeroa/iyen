@@ -95,13 +95,15 @@ function statesVerdict(sentence) {
 }
 
 // 종료 줄의 결정 부분에만 적은 판정: "결정: PR #119 기획 점검 불통과 / 할 일: …". 판정어로 절이 끝나야 하고("CI 통과 후 병합"은 계획),
-// CI만의 통과는 상태다. "리뷰·CI 통과"는 검수 판정으로 센다.
+// CI만의 통과는 상태다. "리뷰·CI 통과"와 "검수와 CI 통과", CI가 아닌 "기획 검사 통과"는 검수 판정으로 센다.
+// 무엇을 통과해야 하는지 정한 결정("Done 조건은 사례 검증 통과")은 판정이 아니다.
 const CLOSING = /^(?:<@\w+>\s*)?결정:\s*/;
-const CLOSING_VERDICT = /(?<!(?:^|[^·])(?:CI|빌드|테스트|검사|체크)(?:은|는|이|가|도)?\s(?:(?:모두|전부)\s)?)(?<![야면] |일부 |부분 )(?:불통과|통과)(?=$|\s*[.,(—]|\s\/|입니다|예요|이에요|(?:로)?\s?(?:확정|판정|유지))/;
+const CLOSING_VERDICT = /(?<!(?:^|[^·])(?<!(?:검수|검토|리뷰|검사|점검)[와과]\s)(?:CI|빌드|테스트|체크|(?:CI|빌드|타입|린트)\s검사)(?:은|는|이|가|도)?\s(?:(?:모두|전부)\s)?)(?<![야면] |일부 |부분 )(?:불통과|통과)(?=$|\s*[.,(—]|\s\/|입니다|예요|이에요|(?:로)?\s?(?:확정|판정|유지))/;
+const CONDITION = /(?:조건|요건|전제|목표)(?:은|는|이|을|으로|:)|(?:Done|병합|배포|완료|전환|승인)(?:\s?기준)?(?:은|는)\s/;
 function closesWithVerdict({plain}) {
  if (!CLOSING.test(plain)) return false;
  const decision = plain.replace(CLOSING, '').split(/\s\/\s*할 일/)[0];
- return NUMBER.test(decision) && CLOSING_VERDICT.test(decision) && ![QUOTED, EXISTING, DEFERRED, PENDING].some(rule => rule.test(decision));
+ return NUMBER.test(decision) && CLOSING_VERDICT.test(decision) && ![QUOTED, EXISTING, DEFERRED, PENDING, CONDITION].some(rule => rule.test(decision));
 }
 
 function isVerdict({plain}) {
