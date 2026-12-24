@@ -7,7 +7,7 @@ import { ReportError, Reports } from "./reports.ts";
 
 const SILENT_MS = 2 * 60 * 60_000;
 /** A hook that hangs must not stop the watch, which also settles done claims. */
-const HOOK_TIMEOUT_MS = 60_000;
+export const HOOK_TIMEOUT_MS = 60_000;
 
 const kst = (at: number): string =>
   `${new Date(at).toLocaleString("sv-SE", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" })} KST`;

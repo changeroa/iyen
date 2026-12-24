@@ -3,6 +3,8 @@ import type { Lane } from "./registry.ts";
 import type { ChosenRuntimes, Runner } from "./run.ts";
 import { descendants, PS_ARGV, type Proc, parseProcs } from "./session-id.ts";
 
+const HC_LIMIT_MS = 20_000;
+
 /** A string is why the table could not be read. */
 type Snapshot = readonly Proc[] | string;
 
@@ -42,7 +44,9 @@ export const notItsTerminal = async (
   ref: SessionRef | undefined,
 ): Promise<string | undefined> => {
   if (ref?.runtime !== "hc" || ref.hub || ref.id.includes("/") || lane.reportProtocol !== "jsonl-v1") return undefined;
-  const got = await run(["hc", "--json", "get", ref.id]);
+  const got = await run(["hc", "--json", "get", ref.id], { timeoutMs: HC_LIMIT_MS });
+  // Without an answer nothing may be closed, and the lane is not at fault either: the caller tries again later.
+  if (got.code === 124) throw new Error(`terminal ${ref.id} could not be checked: ${got.err}`);
   if (got.code !== 0) return undefined;
   const { labels } = JSON.parse(got.out) as { labels?: Readonly<Record<string, string>> };
   if (!labels || labels["dori.lane"] === lane.key) return undefined;

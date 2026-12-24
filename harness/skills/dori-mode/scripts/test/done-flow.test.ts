@@ -153,3 +153,50 @@ test("closing directly refuses while a signal is not live and leaves the pane al
   expect(r.lines.at(-1)).toStartWith("REFUSED demo-lane");
   expect(closedVia()).toHaveLength(0);
 });
+
+test("reasons with a backtick or $( reach the lane with those characters replaced, and are recorded as they were", async () => {
+  world.panes = [{ pane_id: "w:p1", workspace_id: "w", agent: "pi", agent_status: "idle" }];
+  const reason = "exit 1: run `make $(TARGET)` first";
+  expect(await objectDone(at(T0), lane, [reason])).toBe(`LANE_NOT_DONE demo-lane ${reason}`);
+  expect(sent(world)).toEqual([
+    "[LEAD] not done: exit 1: run 'make $ (TARGET)' first; keep working, claim again when fixed",
+  ]);
+  expect((await at(T0).registry.read("demo-lane"))?.objection?.reasons).toEqual([reason]);
+});
+
+test("a lane whose check throws is named, and the lines of the lanes around it are still printed", async () => {
+  const claim = { at: new Date(T0).toISOString(), evidence: "e", emitted: false };
+  const keys = ["a-lane", "broken", "z-lane"];
+  // `broken` reads its pull request, whose answer here is not JSON.
+  for (const key of keys)
+    await at(T0).registry.write({
+      ...lane,
+      ...{ key, status: "done-claimed", claim, done: key === "broken" ? "merged acme/app#1" : "closed acme/app#2" },
+    });
+  const deps = at(T0 + 6 * MIN);
+  const run: typeof deps.run = async (argv, opts) =>
+    argv[0] === "gh" && argv[1] === "pr" ? { code: 0, out: "<html>", err: "" } : deps.run(argv, opts);
+  const lines = await watchTick({ ...deps, run });
+  expect(lines.map((line) => line.split(" ").slice(0, 2).join(" ")).sort()).toEqual([
+    "LANE_CLOSED a-lane",
+    "LANE_CLOSED z-lane",
+    "LANE_DONE_CLAIMED a-lane",
+    "LANE_DONE_CLAIMED broken",
+    "LANE_DONE_CLAIMED z-lane",
+    "LANE_WATCH_WARN broken",
+  ]);
+  expect((await deps.registry.read("broken"))?.status).toBe("done-claimed");
+});
+
+test("the network checks of a claim and the thread hook have a time limit", async () => {
+  const deps = at(T0);
+  const limits = new Map<string, number | undefined>();
+  const run: typeof deps.run = async (argv, opts) => {
+    limits.set(argv.slice(0, 2).join(" "), opts?.timeoutMs);
+    return argv[0] === "npm" ? { code: 0, out: '"1.0.0"', err: "" } : deps.run(argv, opts);
+  };
+  const done = `${lane.done}; published pkg@1.0.0`;
+  expect((await closeLane({ ...deps, run }, { ...lane, done }, "note")).closed).toBe(true);
+  for (const call of ["gh pr", "gh issue", "npm view", "notify chat:team/123"])
+    expect([call, limits.get(call)]).toEqual([call, expect.any(Number)]);
+});

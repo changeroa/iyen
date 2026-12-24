@@ -44,9 +44,10 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
   } catch (e) {
     return { signal: s, ok: false, detail: e instanceof SignalSyntaxError ? e.message : String(e) };
   }
+  const limit = { timeoutMs: COMMAND_TIMEOUT_MS };
   switch (sig.kind) {
     case "merged": {
-      const r = await run(["gh", "pr", "view", sig.n, "--repo", sig.repo, "--json", "state,mergeCommit"]);
+      const r = await run(["gh", "pr", "view", sig.n, "--repo", sig.repo, "--json", "state,mergeCommit"], limit);
       const j = r.code === 0 ? (JSON.parse(r.out) as { state?: string; mergeCommit?: { oid?: string } | null }) : {};
       const sha = j.mergeCommit?.oid ?? "";
       return {
@@ -56,12 +57,12 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
       };
     }
     case "closed": {
-      const r = await run(["gh", "issue", "view", sig.n, "--repo", sig.repo, "--json", "state"]);
+      const r = await run(["gh", "issue", "view", sig.n, "--repo", sig.repo, "--json", "state"], limit);
       const j = r.code === 0 ? (JSON.parse(r.out) as { state?: string }) : {};
       return { signal: s, ok: j.state === "CLOSED", detail: j.state ?? (r.err || "no answer") };
     }
     case "published": {
-      const r = await run(["npm", "view", `${sig.pkg}@${sig.version}`, "version", "--json"]);
+      const r = await run(["npm", "view", `${sig.pkg}@${sig.version}`, "version", "--json"], limit);
       // npm 12 prints `version --json` as an array, older npm as a bare string.
       const ok = r.code === 0 && publishedVersions(r.out).includes(sig.version);
       return {
@@ -71,7 +72,7 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
       };
     }
     case "command": {
-      const r = await run(sig.argv, { ...(io.cwd ? { cwd: io.cwd } : {}), timeoutMs: COMMAND_TIMEOUT_MS });
+      const r = await run(sig.argv, { ...(io.cwd ? { cwd: io.cwd } : {}), ...limit });
       if (r.code !== 0)
         return { signal: s, ok: false, detail: `exit ${r.code}: ${short(r.err || r.out) || "no output"}` };
       if (sig.stdout && !sig.stdout.test(r.out))

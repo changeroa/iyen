@@ -8,6 +8,7 @@ import { sendVerified } from "./sessions.ts";
 import { checkDone, type SignalIo } from "./signals.ts";
 import { hostAnswers, hostRunner, discoverWorktrees, unpushedWork } from "./lane-host.ts";
 import { laneProcesses, notItsTerminal, stopLeftovers } from "./lane-processes.ts";
+import { HOOK_TIMEOUT_MS } from "./silence.ts";
 import { Supervision } from "./supervision.ts";
 import { Lessons, type LessonInput } from "./lessons.ts";
 
@@ -51,6 +52,9 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, se
   return `LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${evidence}`;
 };
 
+/** Reasons quote program output, and `sendVerified` refuses text with a backtick or `$(`. */
+const sendable = (text: string): string => text.replaceAll("`", "'").replaceAll("$(", "$ (");
+
 export const objectDone = async (
   deps: FlowDeps,
   lane: Lane,
@@ -65,7 +69,7 @@ export const objectDone = async (
       runtimesOf(deps),
       deps.clock,
       ref,
-      `[LEAD] not done: ${reasons.join("; ")}; keep working, claim again when fixed`,
+      `[LEAD] not done: ${sendable(reasons.join("; "))}; keep working, claim again when fixed`,
     );
   return `LANE_NOT_DONE ${lane.key} ${reasons.join("; ")}`;
 };
@@ -101,7 +105,9 @@ export const closeLane = async (
   const cleanup: string[] = [];
   const hook = deps.config.hooks.threadDone;
   if (hook && lane.thread !== "none") {
-    const r = await deps.run(fill(hook, { thread: lane.thread, text: note, key: lane.key }));
+    const r = await deps.run(fill(hook, { thread: lane.thread, text: note, key: lane.key }), {
+      timeoutMs: HOOK_TIMEOUT_MS,
+    });
     cleanup.push(r.code === 0 ? "thread marked done" : `thread hook failed: ${r.err.slice(0, 160)}`);
   }
   const ref = sessionOf(lane);
@@ -191,9 +197,13 @@ export const watchTick = async (deps: FlowDeps, unheard: ReadonlySet<string> = n
       const settled = await settle(deps, lane, claim.evidence);
       if (settled !== undefined) out.push(settled);
     } catch (error) {
-      // The lead objected or paused while the signals were read: the next tick judges the record as it is now.
-      if (!(error instanceof StaleLaneError)) throw error;
-      out.push(`LANE_CHANGED ${lane.key} ${error.message}`);
+      // Stale: the lead objected or paused while the signals were read. The next tick judges the record as it is now.
+      // Any other error is this lane's alone: thrown, it would lose the lines of the lanes before it.
+      out.push(
+        error instanceof StaleLaneError
+          ? `LANE_CHANGED ${lane.key} ${error.message}`
+          : `LANE_WATCH_WARN ${lane.key} ${String(error).slice(0, 200)}`,
+      );
     }
   }
   return out;
