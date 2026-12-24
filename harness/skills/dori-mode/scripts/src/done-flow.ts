@@ -96,7 +96,10 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, lesson
 const signalLine = (c: Check): string =>
   `SIGNAL ${c.ok ? "OK " : c.unreached ? "???" : "NOT"} ${c.signal} -> ${c.detail}`;
 
-/** Closes a lane whose terminal and Done signals the caller has just checked; nothing is asked a second time. */
+/**
+ * Closes a lane whose terminal and Done signals the caller has just checked: neither check is repeated. hc is still asked
+ * for the terminal's processes and told to close it; when it does not answer in time, the receipt says so.
+ */
 const closeChecked = async (
   deps: FlowDeps,
   lane: Lane,

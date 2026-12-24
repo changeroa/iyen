@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { Exec } from "../src/runtime/exec.ts";
 import { type HcError, hcCall } from "../src/runtime/hc/exec.ts";
 import { terminal } from "./fake-hc.ts";
 import { rig, T1 } from "./hc-rig.ts";
@@ -137,6 +138,17 @@ describe("hcCall", () => {
     });
     const err = await hcCall(exec, ["get", "t5"]).catch((e: unknown) => e);
     expect(err).toMatchObject({ kind: "not_found", hint: "see ls", reason: "no terminal" });
+  });
+
+  test("a question to hc has a time limit; starting a terminal and sending to one have none", async () => {
+    const limits: Record<string, number | undefined> = {};
+    const exec: Exec = async (_cmd, [, verb = ""], options) => {
+      limits[verb] = options?.timeoutMs;
+      return { code: 0, stdout: "{}", stderr: "" };
+    };
+    for (const verb of ["get", "read", "ls", "kill", "rm", "run", "send"]) await hcCall(exec, [verb]);
+    const [limit, none] = [20_000, undefined];
+    expect(limits).toEqual({ get: limit, read: limit, ls: limit, kill: limit, rm: limit, run: none, send: none });
   });
 
   test("redacts the delivered text; with no JSON the kind falls back to hc's exit-code table", async () => {

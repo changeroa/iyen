@@ -2,6 +2,11 @@
 import type { Exec, ExecResult } from "../exec.ts";
 import { ToolError } from "../exec.ts";
 
+/** How long one question to hc may take: a core or a connection that hangs must not hold the caller. */
+export const HC_LIMIT_MS = 20_000;
+/** The calls hc answers at once. `run` starts a program, and `send` may wait for a person's draft: neither has a limit. */
+const AT_ONCE: ReadonlySet<string | undefined> = new Set(["get", "read", "ls", "kill", "rm"]);
+
 /** Exit codes per error kind (hc's rpc table), read only when stderr carries no JSON. */
 const KIND_BY_EXIT: Readonly<Record<number, string>> = {
   2: "usage",
@@ -60,7 +65,7 @@ export async function hcCall(
   options: HcCallOptions = {},
 ): Promise<Record<string, unknown>> {
   const full = ["--json", ...argv];
-  const result = await exec("hc", full);
+  const result = await exec("hc", full, AT_ONCE.has(argv[0]) ? { timeoutMs: HC_LIMIT_MS } : undefined);
   if (result.code !== 0) {
     const shown = options.redact === undefined ? full : full.map((a) => (a === options.redact ? "<text>" : a));
     throw errorOf(shown, result);
