@@ -13,15 +13,21 @@ export const reportsPast = text => PAST.test(withoutAck(text));
 // 착수·지연 글은 예상 시간이 없어도 답이 아니다.
 const PROGRESS = /^\s*(?:<@\w+>\s*)*(?:착수|지연)\s*:/;
 
-// 봇별 마지막 약속. 약속 뒤에 같은 봇이 착수·지연이 아닌 글을 올리면 문장을 읽지 않고 답한 것으로 본다(done, IYEN-186).
-// 중간 보고만 하고 멈춘 일은 stall-sweep이 본다.
+// 답은 멘션, 링크, 파일, `결정:` 줄 가운데 하나가 있는 글이다. 문장은 읽지 않는다(IYEN-186).
+const MARKER = /<@\w+|https?:\/\/|^[ \t]*\*?결정\*?[ \t]*:/m;
+const isAnswer = m => {
+ const text = withoutSessionLine(m.text || '');
+ return !PROGRESS.test(text) && (MARKER.test(text) || m.files?.length > 0);
+};
+
+// 봇별 마지막 약속. 약속 뒤에 같은 봇이 답을 올리면 done이다.
 export function latestEtas(messages, since = 0) {
  const etas = {};
  for (const m of messages ?? []) {
   if (!m.user || +m.ts < since) continue;
   const notice = (m.text || '').match(NOTICE);
   if (notice) etas[m.user] = {ts: +m.ts, min: +notice[2], delayed: notice[1] !== '착수', done: false};
-  else if (etas[m.user] && !PROGRESS.test(withoutSessionLine(m.text || ''))) etas[m.user].done = true;
+  else if (etas[m.user] && isAnswer(m)) etas[m.user].done = true;
  }
  return etas;
 }

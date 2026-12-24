@@ -28,7 +28,7 @@ test('quoted or cited notices set no deadline', () => {
 });
 
 test('a post by the same bot stops the alert, before or after a delay', () => {
- const result = minute => post(minute, '확인 중입니다.');
+ const result = minute => post(minute, '<@U0> 확인 중입니다.');
  assert.equal(pastDue([start, result(5)], 60), false);
  assert.equal(pastDue([start, delay, result(20)], 60), false);
  assert.equal(pastDue([start, post(5, '확인했습니다.', 'UPLAN')], 60), true);
@@ -77,16 +77,19 @@ const answers = (...messages) => {
  assert.deepEqual(sweep({}, [start, ...messages], 60), [], messages.at(-1).text);
 };
 
-test('any other post by the same bot is an answer, whatever it says (IYEN-186)', () => {
+const PULL = 'https://github.com/example/repo/pull/1';
+
+test('a post with a mention, a link, a file or a 결정: line is an answer, whatever it says (IYEN-186)', () => {
  for (const text of [
-  '확인 중입니다.',
-  '아직 끝나지 않았습니다. 곧 올릴게요.',
-  '<@U0> 어느 쪽인지 정해 주세요.',
-  '착수한 구현은 진행 중입니다.',
-  '지연이 있었지만 끝냈습니다.',
-  '확인했습니다.\n지연: CI 대기',
-  '',
+  '<@U0> 아직 끝나지 않았습니다. 곧 올릴게요.',
+  `<${PULL}|PR #1> 확인 중입니다.`,
+  `${PULL}`,
+  '결정: 보류합니다.',
+  '확인했습니다.\n*결정:* 그대로 둡니다. / 할 일: 없음 / 종료',
+  '착수한 구현은 <@U0> 확인해 주세요.',
+  '확인했습니다.\n지연: CI 대기 <@U0>',
  ]) answers(post(5, text));
+ answers({...post(5, ''), files: [{id: 'F1'}]});
 });
 
 // 원 사례의 앞부분 형태만 남긴 가림본이다(저장소가 공개).
@@ -99,20 +102,24 @@ test('the original cases that raised false alerts are answers (IYEN-186)', () =>
   `<@U0> IYEN-1 후속 수정 ${PR}(head \`0000000\`)을 검사해 주세요. ○○을 없애고 다시 시도합니다.`,
   `<@U0> ${PR}(커밋 \`0000000\`)은 수용 기준 1~7을 모두 통과했으니 병합을 부탁드립니다.\n\n1. 통과: ○○`,
  ]) answers(post(5, text));
- answers({...post(5, '시안'), files: [{id: 'F1'}]});
 });
 
 test('no post, notices only, other authors or earlier posts keep the alerts (IYEN-186)', () => {
  stays();
  for (const text of [
-  '착수: 다음 수정',
-  '지연: CI 대기',
+  '끝냈습니다.',
+  '확인 중입니다. 결정: 아직 없습니다.',
+  '끝냈습니다.\n[role-session dev-1798093018.422089-1]',
+  '착수: 다음 수정 <@U0>',
+  `지연: CI 대기 ${PULL}`,
+  '결정 대기 중입니다.',
   '<@U0> 착수: 다음 수정',
   '<@U0> <@U1> 지연 : CI 대기',
-  '착수: 다음 수정\n[role-session dev-1798093018.422089-1]',
+  '착수: 다음 수정 <@U0>\n[role-session dev-1798093018.422089-1]',
  ]) stays(post(5, text));
- stays(post(5, '끝냈습니다.', 'UPLAN'), post(6, '확인했습니다.', 'UHUMAN'));
- const messages = [post(0, '끝냈습니다.'), post(1, '착수: 알림 수정 / 예상 10분')];
+ stays(post(5, '<@U0> 끝냈습니다.', 'UPLAN'), post(6, '<@U0> 확인했습니다.', 'UHUMAN'));
+ stays({...post(5, '착수: 시안'), files: [{id: 'F1'}]});
+ const messages = [post(0, '<@U0> 끝냈습니다.'), post(1, '착수: 알림 수정 / 예상 10분')];
  assert.equal(eta(...messages).done, false);
  assert.equal(pastDue(messages, 60), true);
 });
@@ -122,7 +129,7 @@ test('a delay after a mention renews the deadline, and a later ordinary post ans
  assert.deepEqual(eta(start, late), {ts: T0 + 8 * 60, min: 20, delayed: true, done: false});
  assert.equal(pastDue([start, late], 28), false);
  assert.equal(pastDue([start, late], 29), true);
- assert.equal(eta(start, late, post(12, '확인했습니다.')).done, true);
+ assert.equal(eta(start, late, post(12, '<@U0> 확인했습니다.')).done, true);
 });
 
 test('a trailing role-session line is not part of the post', () => {
