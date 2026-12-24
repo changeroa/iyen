@@ -98,19 +98,20 @@ test('isolates the opt-in worker and preserves citation validation and the Claud
   assert.deepEqual(await invoke({ token: 'env-fixture', expected: 'env-fixture' }), { id, status: 'completed', ...completion });
 });
 
-for (const [name, piError, reason] of [
+const checkLogin = 'Check the pinned CLI, local subscription login and Claude Usage before delegating again with a new ID.';
+const refreshGate = 'Confirm in Claude Usage that the subscription is active and extra usage is off. Only then, on the worker, create or refresh the owner-only confirmation file with `cfg="$HOME/.config/iyen/claude-subscription"; (umask 077; touch "$cfg/extra-usage-off")` and delegate again with a new ID.';
+for (const [name, piError, reason, resume = checkLogin] of [
   ['an expired login', 'Claude subscription login expired. Sign in again on this device.', 'Claude subscription login expired.'],
   ['an unverified login', 'Sign in to an active Claude subscription on this device with claude auth login.', 'Claude subscription login was not verified.'],
   ['a used-up allowance', 'Claude subscription allowance exhausted or extra usage requested. Check Claude Usage before trying again.', 'Claude subscription allowance exhausted or extra usage requested.'],
-  ['a missing or stale gate', 'Confirm the active plan and turn off extra usage before enabling the local Claude subscription gate.', 'Local confirmation that extra usage is off is missing or stale.'],
+  ['a missing or stale gate', 'Confirm the active plan and turn off extra usage before enabling the local Claude subscription gate.', 'Local confirmation that extra usage is off is missing or stale.', refreshGate],
   ['any other provider failure', 'Claude subscription request stopped. Check local Claude status and Usage before trying again.', 'Pi could not verify completion through Claude subscription.'],
 ]) {
   test(`blocks a subscription task on ${name} with its reason and next action`, async (t) => {
     // The messages must stay the ones the provider really sends.
     assert.ok((await readFile(new URL('../pi-subscription/provider.mjs', import.meta.url), 'utf8')).includes(piError));
     const { invoke } = await fixture(t, { subscription: true, piError });
-    assert.deepEqual(await invoke({ token: 'env-fixture', expected: 'env-fixture' }), { id, status: 'blocked', reason,
-      resume: 'Check the pinned CLI, local subscription login and Claude Usage before delegating again with a new ID.' });
+    assert.deepEqual(await invoke({ token: 'env-fixture', expected: 'env-fixture' }), { id, status: 'blocked', reason, resume });
   });
 }
 

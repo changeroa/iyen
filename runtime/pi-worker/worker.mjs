@@ -210,7 +210,10 @@ async function run() {
         stderr.includes('allowance exhausted') ? 'Claude subscription allowance exhausted or extra usage requested.' :
         stderr.includes('subscription gate') ? 'Local confirmation that extra usage is off is missing or stale.' :
         'Pi could not verify completion through Claude subscription.';
-      return blocked(reason, 'Check the pinned CLI, local subscription login and Claude Usage before delegating again with a new ID.');
+      const resume = stderr.includes('subscription gate') ?
+        'Confirm in Claude Usage that the subscription is active and extra usage is off. Only then, on the worker, create or refresh the owner-only confirmation file with `cfg="$HOME/.config/iyen/claude-subscription"; (umask 077; touch "$cfg/extra-usage-off")` and delegate again with a new ID.' :
+        'Check the pinned CLI, local subscription login and Claude Usage before delegating again with a new ID.';
+      return blocked(reason, resume);
     }
     blocked('Pi did not produce a verifiable source result.', 'Check the Pi session and requested source files before delegating again with a new ID.');
   } finally {
