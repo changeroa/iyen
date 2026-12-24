@@ -1,5 +1,6 @@
 import {isWaiting, readGql} from './linear-decisions.mjs';
 import {holdDeadline, threadOf} from './ticket-thread.mjs';
+import {withoutSessionLine} from './bot-overdue-eta.mjs';
 
 const ACTIVE = new Set(['To Do', 'In Progress', 'In Review']);
 // An open ticket alone does not make an informational reply a handoff. Require explicit next work.
@@ -10,7 +11,7 @@ const PARKED = /할 일\s*:\s*없음|(?:^|[\s/])종료\s*$|(?:보류|대기)(?:�
 
 function handoffEvidence(reply, role, nowMs, owners) {
  if (!reply || !(+reply.ts * 1000 <= nowMs)) return null;
- const text = reply.text ?? '';
+ const text = withoutSessionLine(reply.text ?? '');
  if (PARKED.test(text) || [...text.matchAll(/<@([A-Z0-9]+)>/g)].some(([, id]) => owners.has(id))) return null;
  const readyIssue = role === 'plan' ? READY_NOTICE.exec(text)?.[1] : null;
  if (readyIssue) return {readyIssue};

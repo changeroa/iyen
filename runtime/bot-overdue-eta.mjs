@@ -1,3 +1,6 @@
+// 역할 봇이 글 끝에 붙이는 세션 표시 줄(agent-team #120)은 본문이 아니다.
+export const withoutSessionLine = text => text.replace(/(?:^|\n)[ \t]*\[role-session [^\]\n]+\]\s*$/, '');
+
 // 자기 착수·지연 글만 약속으로 본다. 남의 예상 시간을 인용한 글은 세지 않는다.
 // 지연 알림(`지연: <이유> / 예상 N분`)은 완료가 아니라 그 글 시각부터 기한을 다시 잡는 약속이다(팀 규칙 "착수 알림과 예상 시간").
 const NOTICE = /^\s*(?:<@\w+>\s*)?(착수|지연\s*:)[^\n]*예상\s*(\d+)\s*분/;
@@ -77,7 +80,7 @@ function isVerdict({plain}) {
 
 export function isResult({text = '', files = []}) {
  if (files.length) return true;
- const sentences = text.split(/(?<=[.!?]\*{0,2})\s+|\n+/).filter(raw => raw.trim()).map(readSentence);
+ const sentences = withoutSessionLine(text).split(/(?<=[.!?]\*{0,2})\s+|\n+/).filter(raw => raw.trim()).map(readSentence);
  const status = sentences.filter(s => STATUS_LINE.test(s.plain));
  if (status.some(s => s.linked && SUBMITTED_STATUS.test(s.raw))) return true;
  const body = sentences.filter(s => !STATUS_LINE.test(s.plain) && !QUOTED.test(s.plain));

@@ -23,6 +23,12 @@ test('a bot message that hands off to a role, 이연 or says 할 일: 없음 is 
  assert.equal(run([{user:BOT,ts:ts(2),text:'정리 끝. 할 일: 없음'}]),null);
 });
 
+test('a trailing role-session line does not change the verdict',()=>{
+ const footer='\n[role-session dev-1798093018.422089-1]';
+ for(const text of ['테스트 통과했습니다.',`<@${PO}> 검토 부탁드립니다.`,'정리 끝. 할 일: 없음'])
+  assert.equal(run([{user:BOT,ts:ts(2),text:text+footer}]),run([{user:BOT,ts:ts(2),text}]),text);
+});
+
 test('a thread quiet for 30 min on an assigned active ticket is a stall unless an ETA still runs',()=>{
  const quiet=[{user:HUMAN,ts:ts(31),text:`<@${BOT}> 이거 해줘`}];
  assert.equal(run(quiet),'no message for 31 min while In Progress');
