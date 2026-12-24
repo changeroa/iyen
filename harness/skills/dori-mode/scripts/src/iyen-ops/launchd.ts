@@ -1,9 +1,9 @@
 import { DISPATCHER_PLIST, LAUNCHD_DISPATCHER, LAUNCHD_DOMAIN, SERVICE_PREFIX } from "./config.ts";
 import { sh } from "./io.ts";
 
-export async function bootoutDispatcher(): Promise<number> {
-  const r = await sh(["launchctl", "bootout", `${LAUNCHD_DOMAIN}/${LAUNCHD_DISPATCHER}`]);
-  return r.code;
+export async function dispatcherLoaded(): Promise<boolean> {
+  const r = await sh(["launchctl", "print", `${LAUNCHD_DOMAIN}/${LAUNCHD_DISPATCHER}`]);
+  return r.code === 0;
 }
 
 export async function bootstrapDispatcher(): Promise<number> {

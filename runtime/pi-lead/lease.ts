@@ -9,7 +9,7 @@ export type Lease = { epoch: number; pid: number; started: string | null; sessio
 export const leasePath = (dir: string): string => join(dir, "lead-lease.json");
 export const readLease = (dir: string): Promise<Lease | null> => json(leasePath(dir), null);
 
-const startOf = (pid: number): Promise<string | null> =>
+export const startOf = (pid: number): Promise<string | null> =>
   new Promise((resolve, reject) =>
     execFile("ps", ["-o", "lstart=", "-p", String(pid)], { env: { ...process.env, LC_ALL: "C" } }, (error, stdout) =>
       error && error.code !== 1 ? reject(error) : resolve(stdout.trim() || null),

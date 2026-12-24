@@ -82,10 +82,12 @@ const owedNote=e=>'\n아직 빚진 보고예요('+e.owed.count+'번째). 그때 
 const past=e=>(e.owed?owedNote(e):'')+(e.restarted||e.owed?sentFor(e):'');
 const reminder=(e,path)=>'[QUEUE] '+e.eventId+' 아직 끝나지 않은 항목이에요. '+(e.restarted?'리드가 다시 시작됐어요. ':'')+path+' 의 지시를 이어서 처리해 주세요.'+(e.owed?owedNote(e):'')+sentFor(e);
 
+export const ownerAlert=(cfg,slack)=>info=>notify(cfg,info,slack?.userSecret&&info.reason!=='blocked'?async text=>api(await secret(slack,slack.userSecret),'chat.postMessage',{channel:cfg.alertChannel??'@owner-dm',text}):null);
+
 export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date.now,
  link=cfg.leadTransport==='pi'?leadLink(dir):null,
  deliver=link?(_pane,text)=>push(dir,link,text):pane.deliver,leadState=link?()=>link.state():pane.leadState,
- alert=info=>notify(cfg,info,slack?.userSecret&&info.reason!=='blocked'?async text=>api(await secret(slack,slack.userSecret),'chat.postMessage',{channel:cfg.alertChannel??'@owner-dm',text}):null)}){
+ alert=ownerAlert(cfg,slack)}){
  let running=false;
  const trackers=new Map(),paneId=cfg.leadPane;
  const monitor=cfg.leadTransport==='monitor';

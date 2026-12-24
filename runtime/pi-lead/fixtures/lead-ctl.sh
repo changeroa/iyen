@@ -1,0 +1,41 @@
+#!/bin/bash
+# The stop and start-pi of the machine's lead script, which is not in this repository, for a test home.
+set -euo pipefail
+lease=$HOME/.dori/state/unified-inbox/lead-lease.json
+code=$(cd "$(dirname "$0")/../.." && pwd)
+state() { hc get lead --json 2>/dev/null | jq -r '.state // empty' || true; }
+holder() {
+  local pid
+  pid=$(jq -r .pid "$lease" 2>/dev/null || true)
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo "$pid"; fi
+}
+
+case $1 in
+stop)
+  pid=$(holder)
+  if [ -n "$pid" ]; then
+    kill -TERM "$pid"
+    for _ in $(seq 30); do [ -n "$(holder)" ] || break; sleep 0.1; done
+    [ -z "$(holder)" ] || { echo "STOP: process $pid is still running" >&2; exit 1; }
+  fi
+  if [ -e "$HOME/stop-fails" ]; then rm "$HOME/stop-fails"; exit 1; fi
+  for _ in $(seq 50); do
+    [ "$(state)" = live ] || break
+    hc keep lead --off >/dev/null 2>&1 || true
+    hc kill lead >/dev/null 2>&1 || true
+    sleep 0.1
+  done
+  hc rm lead >/dev/null 2>&1 || true
+  [ -z "$(state)" ]
+  ;;
+start-pi)
+  hc run --bg --keep --no-parent --name lead --label role=lead --cwd "$HOME" -- \
+    env HOME="$HOME" PATH="$PATH" node "$code/pi-lead/start.ts" >/dev/null
+  for _ in $(seq 300); do
+    if [ -n "$(holder)" ] && [ -S "$(dirname "$lease")/lead.sock" ]; then exit 0; fi
+    if hc read lead 2>/dev/null | grep -q 'pi lead not started'; then exit 1; fi
+    sleep 0.1
+  done
+  exit 1
+  ;;
+esac
