@@ -209,3 +209,33 @@ test('a trailing role-session line is not part of the post', () => {
  assert.deepEqual(eta({...start, text: start.text + footer}), eta(start));
  for (const text of ['[role-session a-1]\n이어서 씁니다.', '표시는 [role-session a-1]']) assert.equal(withoutSessionLine(text), text);
 });
+
+test('a verdict post with a PR number and no link stops the alert (IYEN-179)', () => {
+ const {verdictPosts: {posts}} = JSON.parse(readFileSync(new URL('./fixtures/bot-overdue-posts.json', import.meta.url), 'utf8'));
+ assert.equal(posts.length, 2);
+ for (const real of posts) {
+  const messages = [post(0, '착수: PR #281 대조 / 예상 10분'), post(5, real.text)];
+  assert.equal(isResult(real), true, real.ts);
+  assert.equal(eta(...messages).done, true, real.ts);
+  assert.equal(pastDue(messages, 60), false, real.ts);
+ }
+});
+
+test('a present verdict on a numbered PR or issue is a result, unlike promises, CI status and past verdicts', () => {
+ for (const [text, expected] of [
+  ['PR #281은 아직 불통과예요', true],
+  ['#244는 수용 기준 불통과예요', true],
+  ['IYEN-179는 검수 통과예요', true],
+  ['PR #281은 아직 불통과예요. CI가 통과하면 병합해 주세요', true],
+  ['PR #281은 대조를 통과했어요. CI가 통과하면 병합해 주세요.', true],
+  ['PR #281의 CI가 통과하면 알릴게요', false],
+  ['PR #281의 quick은 통과했고 desktop은 대기 중이에요', false],
+  ['PR #281 대조를 시작해요. 통과·불통과는 끝나면 알릴게요', false],
+  ['앞서 PR #281은 불통과였어요', false],
+  ['PR #281의 CI는 통과예요', false],
+  ['IYEN-179 수용 기준 초안입니다. 알림이 울리면 불통과입니다.', false],
+  ['IYEN-179에서 응답에 필드가 없어야 통과입니다', false],
+  ['IYEN-179 판정은 아직이에요. 무한 대기는 불통과입니다.', false],
+  ['이전에 지적한 충돌이 해소됐으며, IYEN-151의 수용 기준 3개를 모두 통과했습니다.', true],
+ ]) assert.equal(isResult({text}), expected, text);
+});
