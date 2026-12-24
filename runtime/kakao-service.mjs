@@ -1,9 +1,10 @@
+import {lockOrExit} from './service-lock.mjs';
 import {enqueue} from './inbox.mjs';
 // Dori KakaoTalk inbound adapter: pulls events from the oracle-1 skill server and dispatches
 // DORI_KAKAO_EVENT prompts to the lead pane, mirroring discord-service.mjs.
 import {configPath,config,api,atomic,json} from './kakao-common.mjs';
 import {leadState,deliver} from './lead-pane.mjs';
-import {mkdir,readdir,readFile,writeFile,unlink} from 'node:fs/promises';
+import {mkdir,readdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 
@@ -16,15 +17,7 @@ export {promptFor};
 async function main(){
 const cfg=await config();
 for(const dir of ['inbox','receipts'])await mkdir(cfg.stateDir+'/'+dir,{recursive:true,mode:0o700});
-const lockPath=cfg.stateDir+'/kakao-service.lock';
-try{await writeFile(lockPath,String(process.pid),{flag:'wx',mode:0o600});}
-catch(e){
- if(e.code!=='EEXIST')throw e;
- const pid=Number(await readFile(lockPath,'utf8'));let alive=false;
- try{if(pid){process.kill(pid,0);alive=true;}}catch{}
- if(alive){console.error('already_running');process.exit(1);}
- await unlink(lockPath);await writeFile(lockPath,String(process.pid),{flag:'wx',mode:0o600});
-}
+const unlock=await lockOrExit(cfg.stateDir+'/kakao-service.lock');
 let health={pid:process.pid,enabled:cfg.enabled,startedAt:new Date().toISOString(),polls:0,pollError:null};
 const status=patch=>{health={...health,...patch,updatedAt:new Date().toISOString()};return atomic(cfg.stateDir+'/kakao-health.json',health);};
 let busy=false;
@@ -85,8 +78,8 @@ if(cfg.dispatch!=='external')for(const name of await readdir(cfg.stateDir+'/inbo
  if(e?.status==='dispatching')await atomic(path,{...e,status:'blocked',reason:'restart_during_ambiguous_submission'});
 }
 await status({});console.log('START enabled='+cfg.enabled);
-if(process.argv.includes('--once')){await tick();await unlink(lockPath);process.exit(0);}
+if(process.argv.includes('--once')){await tick();await unlock();process.exit(0);}
 const timer=setInterval(()=>void tick(),cfg.pollMs??5000);void tick();
-for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{clearInterval(timer);void status({stoppedAt:new Date().toISOString()}).then(()=>unlink(lockPath)).finally(()=>process.exit(0));});
+for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{clearInterval(timer);void status({stoppedAt:new Date().toISOString()}).then(()=>unlock()).finally(()=>process.exit(0));});
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await main();

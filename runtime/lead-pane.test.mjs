@@ -200,3 +200,73 @@ test('history markers and transcript prompts are not live state',()=>{
  assert.equal(screenState('── Running eval (8s esc to interrupt)\n❯\n────────────────\nfooter').state,'busy');
  assert.equal(screenState(composer('')+'↗ eval 1: detached').state,'busy');
 });
+
+const hcTerminal=(state='live',status=null)=>ok(JSON.stringify({address:'t9',state,status}));
+function hcScripted(steps){
+ const calls=[];
+ const next=bin=>async args=>{
+  calls.push([bin,...args]);const [verb,result]=steps.shift()??[];
+  assert.equal([bin,args[0]].join(' '),verb);
+  return result;
+ };
+ return {calls,...createLeadPane({run:next('herdr'),hc:next('hc'),settle:async()=>{calls.push(['settle']);}})};
+}
+test('hc address reads state from herdr-core, never herdr',async()=>{
+ const h=hcScripted([['hc get',hcTerminal()],['hc read',ok(fixtures.idle)]]);
+ assert.equal(await h.leadState('hc:t9'),'idle');
+ assert.deepEqual(h.calls[0],['hc','get','t9','--json']);
+ assert.deepEqual(h.calls[1],['hc','read','t9']);
+});
+for(const [name,result] of Object.entries({unknown:absent,finished:hcTerminal('finished')})){
+ test('hc '+name+' terminal is missing and never typed into',async()=>{
+  assert.equal(await hcScripted([['hc get',result]]).leadState('hc:t9'),'missing');
+  const h=hcScripted([['hc get',result]]);
+  assert.equal(await h.deliver('hc:t9','message'),'failed');
+  assert.equal(h.calls.length,1);
+ });
+}
+test('hc blocked status is busy without reading the screen',async()=>{
+ const h=hcScripted([['hc get',hcTerminal('live',{state:'blocked'})]]);
+ assert.equal(await h.deliver('hc:t9','message'),'busy');
+ assert.equal(h.calls.length,1);
+});
+test('hc idle composer gets one send and a cleared composer proves delivery',async()=>{
+ const text='message "$(touch /tmp/not-run)"';
+ const h=hcScripted([['hc get',hcTerminal()],['hc read',ok(fixtures.idle)],['hc send',ok('{}')],['hc read',ok(fixtures.working)]]);
+ assert.equal(await h.deliver('hc:t9',text),'delivered');
+ assert.deepEqual(h.calls[2],['hc','send','t9',text]);
+ assert.equal(h.calls.filter(c=>c[1]==='keys').length,0);
+});
+test('hc typed draft is never sent over',async()=>{
+ const h=hcScripted([['hc get',hcTerminal()],['hc read',ok(fixtures.typed)]]);
+ assert.equal(await h.deliver('hc:t9','message'),'busy');
+ assert.equal(h.calls.filter(c=>c[1]==='send').length,0);
+});
+test('hc working composer queues only when the caller opts in',async()=>{
+ const h=hcScripted([['hc get',hcTerminal()],['hc read',ok(fixtures.working)],['hc send',ok('{}')],['hc read',ok(fixtures.working)]]);
+ assert.equal(await h.deliver('hc:t9','message',{queueWhileBusy:true}),'queued');
+ const idleOnly=hcScripted([['hc get',hcTerminal()],['hc read',ok(fixtures.working)]]);
+ assert.equal(await idleOnly.deliver('hc:t9','message'),'busy');
+});
+test('hc retries Enter once when the sent text stays in the composer',async()=>{
+ const h=hcScripted([['hc get',hcTerminal()],['hc read',ok(fixtures.idle)],['hc send',ok('{}')],['hc read',ok(composer('message'))],['hc keys',ok('{}')],['hc read',ok(fixtures.idle)]]);
+ assert.equal(await h.deliver('hc:t9','message'),'delivered');
+ assert.deepEqual(h.calls[5],['hc','keys','t9','enter']);
+});
+test('hc unconfirmed or changed composer fails without more keys',async()=>{
+ const stuck=hcScripted([['hc get',hcTerminal()],['hc read',ok(fixtures.idle)],['hc send',ok('{}')],['hc read',ok(composer('message'))],['hc keys',ok('{}')],['hc read',ok(composer('message'))]]);
+ assert.equal(await stuck.deliver('hc:t9','message'),'failed');
+ assert.equal(stuck.calls.filter(c=>c[1]==='keys').length,1);
+ const changed=hcScripted([['hc get',hcTerminal()],['hc read',ok(fixtures.idle)],['hc send',ok('{}')],['hc read',ok(composer('someone else typed'))]]);
+ assert.equal(await changed.deliver('hc:t9','message'),'failed');
+ assert.equal(changed.calls.filter(c=>c[1]==='keys').length,0);
+});
+test('hc own stuck dispatch line is submitted with keys before sending',async()=>{
+ const stuck='Read /Users/iyen/.dori/state/inbox/Ev1.json.prompt.txt and follow its event instructions.';
+ const h=hcScripted([['hc get',hcTerminal()],['hc read',ok(composer(stuck))],['hc keys',ok('{}')],['hc read',ok(fixtures.idle)],['hc send',ok('{}')],['hc read',ok(fixtures.working)]]);
+ assert.equal(await h.deliver('hc:t9','message'),'delivered');
+});
+test('hc send failure is reported',async()=>{
+ const h=hcScripted([['hc get',hcTerminal()],['hc read',ok(fixtures.idle)],['hc send',absent]]);
+ assert.equal(await h.deliver('hc:t9','message'),'failed');
+});

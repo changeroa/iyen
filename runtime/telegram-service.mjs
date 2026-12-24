@@ -1,10 +1,11 @@
+import {lockOrExit} from './service-lock.mjs';
 import {enqueue} from './inbox.mjs';
 // Dori Telegram inbound adapter: long-polls getUpdates and dispatches DORI_TELEGRAM_EVENT prompts
 // to the lead pane, mirroring kakao-service.mjs. Only paired owner accounts produce events.
 import {config,token,api,atomic,json,run,configPath} from './telegram-common.mjs';
 import {route,pairingUser,groupRecord,isAudio,EVENT_RE} from './telegram-policy.mjs';
 import {leadState,deliver} from './lead-pane.mjs';
-import {mkdir,readdir,readFile,writeFile,unlink,appendFile} from 'node:fs/promises';
+import {mkdir,readdir,writeFile,appendFile} from 'node:fs/promises';
 import {extname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -17,15 +18,7 @@ const MAX_DOWNLOAD=20*1024*1024;
 async function main(){
 const cfg=await config(),credential=await token(cfg);
 for(const dir of ['inbox','receipts','media','outbound'])await mkdir(cfg.stateDir+'/'+dir,{recursive:true,mode:0o700});
-const lockPath=cfg.stateDir+'/telegram-service.lock';
-try{await writeFile(lockPath,String(process.pid),{flag:'wx',mode:0o600});}
-catch(e){
- if(e.code!=='EEXIST')throw e;
- const pid=Number(await readFile(lockPath,'utf8'));let alive=false;
- try{if(pid){process.kill(pid,0);alive=true;}}catch{}
- if(alive){console.error('already_running');process.exit(1);}
- await unlink(lockPath);await writeFile(lockPath,String(process.pid),{flag:'wx',mode:0o600});
-}
+const unlock=await lockOrExit(cfg.stateDir+'/telegram-service.lock');
 let health={pid:process.pid,enabled:cfg.enabled,startedAt:new Date().toISOString(),polls:0,pollError:null};
 const status=patch=>{health={...health,...patch,updatedAt:new Date().toISOString()};return atomic(cfg.stateDir+'/telegram-health.json',health);};
 let stopped=false,dispatching=false;
@@ -123,11 +116,11 @@ if(cfg.dispatch!=='external')for(const name of await readdir(cfg.stateDir+'/inbo
  if(e?.status==='dispatching')await atomic(path,{...e,status:'blocked',reason:'restart_during_ambiguous_submission'});
 }
 const me=await api(credential,'getMe');
-if(String(me.id)!==String(cfg.selfUserId)){console.error('identity_mismatch');await status({error:'identity_mismatch'});await unlink(lockPath);process.exit(1);}
+if(String(me.id)!==String(cfg.selfUserId)){console.error('identity_mismatch');await status({error:'identity_mismatch'});await unlock();process.exit(1);}
 await status({bot:me.username});console.log('START @'+me.username+' enabled='+cfg.enabled);
 const timer=setInterval(()=>void dispatch(),5000);
-for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{stopped=true;clearInterval(timer);void status({stoppedAt:new Date().toISOString()}).then(()=>unlink(lockPath)).finally(()=>process.exit(0));});
+for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{stopped=true;clearInterval(timer);void status({stoppedAt:new Date().toISOString()}).then(()=>unlock()).finally(()=>process.exit(0));});
 await poll();
-clearInterval(timer);await unlink(lockPath).catch(()=>{});process.exit(1);
+clearInterval(timer);await unlock();process.exit(1);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await main();

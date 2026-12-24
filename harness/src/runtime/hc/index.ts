@@ -16,12 +16,15 @@ import type {
 } from "../types.ts";
 import { deliver, keys, read, typeIntoShell } from "./deliver.ts";
 import { probe } from "./probe.ts";
-import { close, create, list, selfRef, start } from "./sessions.ts";
+import { close, create, type HcPlacement, list, selfRef, start } from "./sessions.ts";
 
 export type HcRuntimeOptions = {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly log?: (line: string) => void;
+  readonly placement?: HcPlacement;
+  /** The terminal's shell argv; default the user's `$SHELL` (else `sh`) on this machine. */
+  readonly shell?: readonly string[];
 };
 
 /** herdr-core (`hc`) behind the session runtime interface, one `hc --json` call per step. */
@@ -33,7 +36,7 @@ export class HcRuntime implements SessionRuntime {
 
   constructor(
     private readonly exec: Exec = spawnExec,
-    options: HcRuntimeOptions = {},
+    private readonly options: HcRuntimeOptions = {},
   ) {
     this.env = options.env ?? process.env;
     this.sleep = options.sleep ?? ((ms) => Bun.sleep(ms));
@@ -50,7 +53,7 @@ export class HcRuntime implements SessionRuntime {
   }
 
   create(spec: CreateSpec): Promise<SessionRef> {
-    return create(this.exec, spec, this.env["SHELL"] || "sh");
+    return create(this.exec, spec, this.options.shell ?? [this.env["SHELL"] || "sh"], this.options.placement);
   }
 
   start(ref: SessionRef, command: string): Promise<void> {

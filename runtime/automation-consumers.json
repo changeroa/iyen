@@ -28,6 +28,14 @@
       "note": "slack-service가 인박스 이벤트를 리드에게 전달"
     },
     {
+      "producer": "com.iyen.dori.cron.dui-messages",
+      "output": "~/.dori/state/unified-inbox [DUI 메시지] events",
+      "consumer": {
+        "type": "launchd",
+        "name": "com.iyen.dori.lead-dispatcher"
+      }
+    },
+    {
       "producer": "com.iyen.dori.stall-sweep",
       "output": "~/.dori/state/unified-inbox (or state/inbox when slack dispatch is not external) [STALL] events",
       "consumer": {

@@ -32,7 +32,9 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+        working-directory: runtime
       - run: npm install --prefix "$RUNNER_TEMP/iyen-pi" --no-audit --no-fund @earendil-works/pi-coding-agent@1.10.0
-      - run: IYEN_TEST_PI_BIN="$RUNNER_TEMP/iyen-pi/node_modules/.bin/pi" node --test $(find runtime -name '*.test.mjs' | sort)
+      - run: IYEN_TEST_PI_BIN="$RUNNER_TEMP/iyen-pi/node_modules/.bin/pi" node --test $(find runtime -path '*/node_modules' -prune -o \( -name '*.test.mjs' -o -name '*.test.ts' \) -print | sort)
       - run: bun test
         working-directory: cron

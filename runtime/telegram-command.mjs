@@ -1,10 +1,13 @@
+import {outbound} from './outbound.mjs';
+import {assertLeadMay} from './lead-mode.mjs';
 import {activeContext} from './inbox.mjs';
-import {config,token,api,atomic,json,locked,run,configPath} from './telegram-common.mjs';
+import {config,token,api,atomic,json,run,configPath} from './telegram-common.mjs';
 import {EVENT_RE} from './telegram-policy.mjs';
-import {randomUUID,randomBytes} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 const [command,...args]=process.argv.slice(2);
 const opt=k=>{const at=args.indexOf('--'+k);return at<0?undefined:args[at+1];};
 try{
+ assertLeadMay(command);
  const cfg=await config();
  if(command==='accept'||command==='finish'){
   const id=opt('event');if(!EVENT_RE.test(id??''))throw new Error('invalid_event');
@@ -21,14 +24,11 @@ try{
   const external=cfg.dispatch==='external',active=external?null:await json(cfg.stateDir+'/active-event.json',{});
   const event=external?activeContext('telegram',configPath(),opt('event')):active.id?await json(cfg.stateDir+'/inbox/'+active.id+'.json',null):null;
   if(!event||event.status==='handled'||(!external&&await json(cfg.stateDir+'/receipts/'+event.id+'.finish.json',null)))throw new Error('event_context_required');
-  await locked(cfg.stateDir+'/telegram-send.lock',async()=>{
-   const attempt=randomUUID(),path=cfg.stateDir+'/outbound/'+attempt+'.json';
-   await atomic(path,{attempt,eventId:event.id,chat:to,status:'intent',at:new Date().toISOString()});
+  await outbound({stateDir:cfg.stateDir,service:'telegram',fields:{eventId:event.id,chat:to},text,again:args.includes('--again'),send:async()=>{
    const r=await run(['/Users/iyen/.bun/bin/dori','send','telegram','--to',to,'--text',text],{DORI_TELEGRAM_TOKEN:await token(cfg)});
    if(r.code!==0)throw new Error('telegram_send_unconfirmed');
-   await atomic(path,{attempt,eventId:event.id,chat:to,status:'delivered',at:new Date().toISOString(),result:r.out.trim()});
-   console.log(r.out.trim());
-  });
+   return {result:r.out.trim()};
+  },after:({result})=>console.log(result)});
  }else if(command==='pair'){
   const code=randomBytes(12).toString('base64url');
   await atomic(configPath(),{...cfg,pairingCode:code});

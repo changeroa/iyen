@@ -1,0 +1,308 @@
+// `iyen lead restart` against a real hc core of its own, the real start.ts, inbox and dispatcher. pi, claude and
+// launchctl are stand-ins, and everything lives in a temporary home.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { enqueue, list, readEvent } from "../inbox.mjs";
+import { command } from "../inbox-command.mjs";
+import { createDispatcher } from "../lead-dispatcher.mjs";
+
+const IYEN = join(import.meta.dirname, "../../bin/iyen");
+const FIXTURES = join(import.meta.dirname, "fixtures");
+const which = (name: string) => spawnSync("/bin/sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim();
+const programs = { hc: which("hc"), bun: which("bun"), jq: which("jq") };
+const missing = Object.entries(programs).filter(([, path]) => !path).map(([name]) => name);
+const skip = missing.length > 0 && `needs ${missing.join(", ")}`;
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const readJson = (path: string) => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null);
+async function until<T>(what: string, ready: () => T, seconds = 40): Promise<NonNullable<T>> {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await new Promise((done) => setTimeout(done, 50))) {
+    const value = ready();
+    if (value) return value;
+  }
+  throw new Error(`timed out: ${what}`);
+}
+
+async function setup(t: TestContext, { turnWait = 30 } = {}) {
+  // A socket path has to stay under about 100 characters, so not the long temporary directory of macOS.
+  const home = mkdtempSync("/tmp/iyen-lr-");
+  const at = (name: string) => join(home, name);
+  const put = (name: string, text: string) => {
+    mkdirSync(dirname(at(name)), { recursive: true });
+    writeFileSync(at(name), text);
+  };
+  const program = (name: string, body: string) => {
+    put(`bin/${name}`, `#!/bin/sh\n${body}\n`);
+    chmodSync(at(`bin/${name}`), 0o755);
+  };
+  mkdirSync(at("run"), { mode: 0o700 });
+  const inbox = at(".dori/state/unified-inbox");
+  mkdirSync(inbox, { recursive: true });
+  put(".dori/config.json", JSON.stringify({ leadTransport: "pi", leadPi: at("bin/pi"), leadPane: "lead", leadMemory: at("memory"), telegramAlertDryRun: true }));
+  for (const name of ["IDENTITY", "SOUL", "USER"]) put(`.dori/memory/core/${name}.md`, name);
+  put("memory/system/persona.md", "persona");
+  const limits = { type: "rate_limit_event", rate_limit_info: { overageStatus: "rejected" } };
+  put("call.jsonl", `${JSON.stringify(limits)}\n${JSON.stringify({ type: "result", is_error: false, result: "OK" })}`);
+  put("status.json", JSON.stringify({ loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" }));
+  program("claude", 'if [ "$1" = auth ]; then cat "$HOME/status.json"; else cat "$HOME/call.jsonl"; fi');
+  program("pi", `exec "${process.execPath}" "${join(FIXTURES, "fake-pi.ts")}" "$@"`);
+  program("node", `exec "${process.execPath}" "$@"`);
+  program("launchctl", 'echo "$*" >> "$HOME/launchctl.log"\ncase $1 in\nbootout) rm -f "$HOME/loaded";;\nbootstrap) touch "$HOME/loaded";;\nprint) test -e "$HOME/loaded";;\nesac');
+  put("loaded", "");
+  const path = [at("bin"), ...new Set(Object.values(programs).map(dirname)), "/usr/bin", "/bin"].join(":");
+  const env = {
+    ...{ HOME: home, PATH: path, SHELL: "/bin/sh", XDG_RUNTIME_DIR: at("run"), HC_SOCKET: at("run/hc.sock") },
+    ...{ IYEN_LEAD_CTL: join(FIXTURES, "lead-ctl.sh"), IYEN_PRIVATE_DIR: at("none"), IYEN_LEAD_TURN_WAIT_S: String(turnWait) },
+  };
+  const sh = (file: string, ...args: string[]) => spawnSync(file, args, { env, cwd: home, encoding: "utf8", timeout: 60_000 });
+  const ctl = (action: string) => sh(env.IYEN_LEAD_CTL, action);
+  const terminal = () => {
+    const { status, stdout } = sh(programs.hc, "get", "lead", "--json");
+    return status === 0 ? JSON.parse(stdout) : null;
+  };
+  const lease = () => readJson(join(inbox, "lead-lease.json"));
+  const worker = () => readJson(at(".dori/state/lead-restart/run.json"));
+  const read = (name: string) => (existsSync(at(name)) ? readFileSync(at(name), "utf8") : "");
+  const trace = () => read("trace").split("\n").filter(Boolean);
+  const log = () => read(".dori/state/lead-restart/restart.log");
+
+  const alerts: { id: string; reason: string }[] = [];
+  let ahead = 0;
+  let ticking = true;
+  const tick = createDispatcher({
+    dir: inbox,
+    cfg: { leadPane: "lead", leadTransport: "pi" },
+    clock: () => Date.now() + ahead,
+    alert: async (info: { id: string; reason: string }) => void alerts.push(info),
+  });
+  const dispatcher = (async () => {
+    while (ticking) {
+      if (existsSync(at("loaded"))) await tick();
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  })();
+
+  t.after(async () => {
+    ticking = false;
+    await dispatcher;
+    rmSync(at("ignore-term"), { force: true });
+    const running = worker();
+    if (running && alive(running.pid)) process.kill(running.pid, "SIGKILL");
+    const left = lease();
+    if (left && alive(left.pid)) process.kill(left.pid, "SIGKILL");
+    ctl("stop");
+    const core = readJsonText(sh(programs.hc, "server", "status").stdout)?.pid;
+    sh(programs.hc, "server", "stop");
+    if (core) await until("the hc core ends", () => !alive(core));
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  assert.equal(ctl("start-pi").status, 0, "the first lead starts");
+  const first = { lease: lease(), terminal: terminal() };
+  return {
+    ...{ put, read, ctl, terminal, lease, worker, trace, log, alerts, first, home },
+    remove: (name: string) => rmSync(at(name), { force: true }),
+    iyen: (...args: string[]) => sh(IYEN, "lead", ...args),
+    /** The lead runs a command as its own child, the way its shell tool does. */
+    async byLead(line: string) {
+      rmSync(at("turn.json"), { force: true });
+      put("turn.sh", line);
+      return until("the lead's command returns", () => readJson(at("turn.json"))) as Promise<{ code: number; output: string }>;
+    },
+    /** A worker that ended is a finished restart, whether it worked or not. */
+    ended: () => until("the restart ends", () => worker() && !alive(worker().pid)),
+    add: (id: string) => enqueue({ source: "slack", id, owner: true, text: id }, inbox),
+    inbox: (action: string, id: string) => command(action, `slack-${id}`, inbox),
+    status: (id: string) => readEvent(inbox, `slack-${id}`).status,
+    items: () => list(inbox) as { eventId: string; source: string; text: string; status: string }[],
+    /** Every message the lead's conversations hold. */
+    messages: () => {
+      const dir = at(".dori/pi-lead/sessions");
+      return readdirSync(dir).flatMap((name) => readFileSync(join(dir, name), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string));
+    },
+    later: (minutes: number) => (ahead += minutes * 60_000),
+  };
+}
+const readJsonText = (text: string) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+const RESTART = (more = "") => `${IYEN} lead restart ${more}`;
+
+test("the lead restarts itself: same name, role and conversation, a later epoch, and the dispatcher stays up", { skip }, async (t) => {
+  const h = await setup(t);
+  h.put("hold", "");
+  const { code, output } = await h.byLead(RESTART("--reason 'new settings'"));
+  assert.equal(code, 0, output);
+  assert.ok(output.includes(join(h.home, ".dori/state/lead-restart/restart.log")), output);
+  assert.ok(alive(h.first.lease.pid), "the lead still works on its turn when the command has returned");
+  const { pid } = h.worker();
+  const group = (of: number) => spawnSync("ps", ["-o", "pgid=", "-p", String(of)], { encoding: "utf8" }).stdout.trim();
+  assert.equal(group(pid), String(pid));
+  assert.notEqual(group(pid), group(h.first.lease.pid));
+
+  h.remove("hold");
+  await h.ended();
+  const lease = h.lease();
+  assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle", "started 2"], h.log());
+  assert.ok(!alive(h.first.lease.pid) && alive(lease.pid));
+  assert.equal(lease.sessionId, h.first.lease.sessionId);
+  const { name, labels, state, address } = h.terminal();
+  assert.deepEqual({ name, labels, state }, { name: "lead", labels: { role: "lead" }, state: "live" });
+  assert.notEqual(address, h.first.terminal.address);
+  assert.ok(existsSync(join(h.home, "loaded")));
+  assert.doesNotMatch(h.read("launchctl.log"), /bootout/);
+});
+
+test("work in progress reaches the new lead once, finished work does not, and one wake says what happened", { skip }, async (t) => {
+  const h = await setup(t);
+  h.add("done");
+  await until("the first item arrives", () => h.status("done") === "submitted");
+  await h.inbox("accept", "done");
+  await h.inbox("finish", "done");
+  await until("the first item closes", () => h.status("done") === "handled");
+  h.add("open");
+  await until("the second item arrives", () => h.status("open") === "submitted");
+  await h.inbox("accept", "open");
+  await until("the second item is accepted", () => h.status("open") === "processing");
+
+  assert.equal((await h.byLead(RESTART("--reason 'new settings'"))).code, 0);
+  await h.ended();
+  const given = (start: string) => h.messages().filter((text) => text.startsWith(start)).length;
+  await until("the open item comes back", () => given("[inbox-reminder slack-open 2.") === 1);
+  await h.inbox("accept", "open");
+  await h.inbox("finish", "open");
+  const [wake, ...more] = h.items().filter(({ source }) => source === "wake");
+  assert.deepEqual(more, []);
+  assert.match(wake.text, /다시 시작됐어요[\s\S]*new settings[\s\S]*slack-open/);
+  assert.doesNotMatch(wake.text, /slack-done|새 대화/);
+  await until("the wake arrives", () => given(`[inbox ${wake.eventId}]`) === 1);
+  await new Promise((done) => setTimeout(done, 1_000));
+  assert.deepEqual([given("[inbox slack-done]"), given("[inbox-reminder slack-done"), given("[inbox slack-open]"), given("[inbox-reminder slack-open"), given(`[inbox ${wake.eventId}]`)], [1, 0, 1, 1, 1]);
+  assert.equal(h.status("done"), "handled");
+});
+
+test("a turn that does not end is cut off after the time limit", { skip }, async (t) => {
+  const h = await setup(t, { turnWait: 2 });
+  h.put("hold", "");
+  assert.equal((await h.byLead(RESTART())).code, 0);
+  await h.ended();
+  assert.deepEqual(h.trace(), ["started 1", "stopped 1 busy", "started 2"], h.log());
+});
+
+test("a second restart is refused while one runs, and only one lead starts", { skip }, async (t) => {
+  const h = await setup(t);
+  h.put("hold", "");
+  assert.equal(h.iyen("restart", "--reason", "first").status, 0);
+  const running = h.worker().pid;
+  const second = h.iyen("restart");
+  assert.equal(second.status, 1);
+  assert.match(second.stderr, new RegExp(`already running.*${running}.*first`));
+  assert.match((await h.byLead(RESTART())).output, /already running/);
+  h.remove("hold");
+  await h.ended();
+  assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle", "started 2"], h.log());
+});
+
+test("of restarts asked for at the same moment one runs", { skip }, async (t) => {
+  const h = await setup(t);
+  h.put("hold", "");
+  const { output } = await h.byLead(`for i in 1 2 3; do ${IYEN} lead restart >/dev/null 2>&1 && echo yes || echo no & done; wait`);
+  assert.deepEqual(output.trim().split("\n").sort(), ["no", "no", "yes"]);
+  h.remove("hold");
+  await h.ended();
+  assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle", "started 2"], h.log());
+});
+
+test("a start that fails once is tried again", { skip }, async (t) => {
+  const h = await setup(t);
+  h.put("fail-starts", "1");
+  assert.equal(h.iyen("restart").status, 0);
+  await h.ended();
+  assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle", "start-failed", "started 2"], h.log());
+  assert.ok(alive(h.lease().pid));
+  assert.doesNotMatch(h.log(), /ALERT/);
+});
+
+test("when the lead does not come back the owner is told and messages wait for the next lead", { skip }, async (t) => {
+  const h = await setup(t);
+  h.put("fail-starts", "2");
+  assert.equal((await h.byLead(RESTART())).code, 0);
+  await h.ended();
+  assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle", "start-failed", "start-failed"], h.log());
+  assert.equal(h.log().match(/TELEGRAM_ALERT_DRYRUN lead-restart/g)?.length, 1, h.log());
+  assert.ok(existsSync(join(h.home, "loaded")));
+  h.add("later");
+  h.later(1);
+  await new Promise((done) => setTimeout(done, 500));
+  assert.equal(h.status("later"), "pending");
+  h.later(11);
+  await until("the dispatcher reports the missing lead", () => h.alerts.some(({ reason }) => reason === "lead_missing"));
+
+  assert.equal(h.iyen("start-pi").status, 0);
+  await until("the waiting message arrives", () => h.status("later") === "submitted");
+  assert.equal(h.items().filter(({ source }) => source === "wake").length, 1);
+});
+
+test("a stop that gives up after the lead has ended still leads to a new one", { skip }, async (t) => {
+  const h = await setup(t);
+  h.put("stop-fails", "");
+  assert.equal(h.iyen("restart").status, 0);
+  await h.ended();
+  assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle", "started 2"], h.log());
+  assert.equal(h.terminal().state, "live");
+});
+
+test("a lead that does not stop is left alone, no second one starts, and the owner is told", { skip }, async (t) => {
+  const h = await setup(t);
+  h.put("ignore-term", "");
+  assert.equal(h.iyen("restart").status, 0);
+  await h.ended();
+  assert.ok(alive(h.first.lease.pid));
+  assert.equal(h.lease().epoch, 1);
+  assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle"], h.log());
+  assert.match(h.log(), /TELEGRAM_ALERT_DRYRUN lead-restart/);
+});
+
+test("a lead that comes back with another conversation is told so", { skip }, async (t) => {
+  const h = await setup(t);
+  h.put("other-session", "");
+  assert.equal(h.iyen("restart").status, 0);
+  await h.ended();
+  assert.notEqual(h.lease().sessionId, h.first.lease.sessionId);
+  const [wake] = h.items().filter(({ source }) => source === "wake");
+  assert.match(wake.text, new RegExp(`새 대화[\\s\\S]*${h.first.lease.sessionId}`));
+});
+
+test("restart from outside starts a lead that is gone, and a dispatcher that was left down", { skip }, async (t) => {
+  const h = await setup(t);
+  h.ctl("stop");
+  h.remove("loaded");
+  assert.equal(h.iyen("restart").status, 0);
+  await h.ended();
+  assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle", "started 2"], h.log());
+  assert.match(h.read("launchctl.log"), /^bootstrap gui\/\d+ .*com\.iyen\.dori\.lead-dispatcher\.plist$/m);
+});
+
+test("restart refuses to stop a lead it could not start again", { skip }, async (t) => {
+  const h = await setup(t);
+  h.put(".dori/config.json", JSON.stringify({ leadTransport: "pane" }));
+  const { status, stderr } = h.iyen("restart");
+  assert.equal(status, 1);
+  assert.match(stderr, /leadTransport/);
+  assert.equal(h.iyen("restart", "--because", "x").status, 2);
+  assert.ok(alive(h.first.lease.pid));
+});

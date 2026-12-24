@@ -1,11 +1,13 @@
-import {config,secret,api,atomic,json,locked,selectedConfigPath} from './slack-common.mjs';
+import {outbound} from './outbound.mjs';
+import {assertLeadMay} from './lead-mode.mjs';
+import {config,secret,api,atomic,json,selectedConfigPath} from './slack-common.mjs';
 import {activeContext,slackSource} from './inbox.mjs';
 import {isOwner} from './slack-policy.mjs';
-import {randomUUID} from 'node:crypto';
 import {readdir} from 'node:fs/promises';
 const [command,...args]=process.argv.slice(2);
 const opt=k=>{const at=args.indexOf('--'+k);return at<0?undefined:args[at+1];};
 try{
+ assertLeadMay(command);
  const cfg=await config();
  function checkedContext(e){
   if((e.teamId&&e.teamId!==cfg.teamId)||(e.selfUserId&&e.selfUserId!==cfg.selfUserId))throw new Error('event_identity_mismatch');
@@ -47,17 +49,16 @@ try{
   const active=await context(to,thread);if(!active.owner&&(to!==active.channel||thread!==active.threadTs))throw new Error('event_context_mismatch');
   const {token:userToken}=await identity();
   if(edit&&!active.owner){const replies=await api(userToken,'conversations.replies',{channel:to,ts:thread,limit:100});if(!replies.messages?.some(m=>m.ts===edit&&m.user===cfg.selfUserId))throw new Error('edit_outside_event_thread');}
-  await locked(cfg.stateDir+'/slack-send.lock',async()=>{
-   const attempt=randomUUID(),receipt=cfg.stateDir+'/outbound/'+attempt+'.json';
-   await atomic(receipt,{attempt,eventId:active.id,channel:to,threadTs:thread,status:'intent',at:new Date().toISOString()});
+  await outbound({stateDir:cfg.stateDir,service:'slack',fields:{eventId:active.id,channel:to,threadTs:thread,...(edit?{edit}:{})},text,again:args.includes('--again'),send:async attempt=>{
    const d=await api(userToken,edit?'chat.update':'chat.postMessage',{channel:to,text,...(edit?{ts:edit}:{client_msg_id:attempt,...(thread?{thread_ts:thread}:{})})});
-   await atomic(receipt,{attempt,eventId:active.id,channel:d.channel??to,ts:d.ts,status:'delivered',at:new Date().toISOString()});
+   return {channel:d.channel??to,ts:d.ts};
+  },after:async({ts})=>{
    if(!edit){
-    try{const path=cfg.stateDir+'/slack-threads.json',rows=await json(path,[]),rootTs=thread??d.ts;const prev=rows.find(t=>t.channel===to&&t.rootTs===rootTs);if(prev)prev.seenTs=d.ts;else rows.push({channel:to,rootTs,seenTs:d.ts});await atomic(path,rows);}
+    try{const path=cfg.stateDir+'/slack-threads.json',rows=await json(path,[]),rootTs=thread??ts;const prev=rows.find(t=>t.channel===to&&t.rootTs===rootTs);if(prev)prev.seenTs=ts;else rows.push({channel:to,rootTs,seenTs:ts});await atomic(path,rows);}
     catch{console.error('MESSAGE_DELIVERED_LEDGER_REPAIR_NEEDED');}
    }
-   console.log('SENT '+d.ts);
-  });
+   console.log('SENT '+ts);
+  }});
  }else if(command==='read'){
   const to=opt('to'),thread=opt('thread');if(!to)throw new Error('to_required');
   if(!cfg.allowedChannels.includes(to)&&!to.startsWith('D'))throw new Error('channel_not_allowed');

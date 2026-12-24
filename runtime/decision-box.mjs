@@ -1,3 +1,4 @@
+import {assertLeadMay} from './lead-mode.mjs';
 import {json,atomic,api,config,secret} from './slack-common.mjs';
 import {readFile} from 'node:fs/promises';
 // Owner's decision checklist pinned in the DM: one section per item (clickable thread link) with its own checkbox; checked state is mirrored to statePath.
@@ -63,6 +64,7 @@ export async function handleInteractive(payload,token){
 // CLI: `state` prints the current board; `post <items.json> [--dry-run]` posts a new board.
 if(import.meta.url==='file://'+process.argv[1]){
  const [cmd,file]=process.argv.slice(2);
+ assertLeadMay(cmd);
  if(cmd==='state')console.log(JSON.stringify(await json(statePath,null),null,2));
  else if(cmd==='refresh'&&file)console.log(JSON.stringify(await refreshBoard(JSON.parse(await readFile(file,'utf8')))));
  else if(cmd==='post'&&file)console.log(JSON.stringify(await postBoard(JSON.parse(await readFile(file,'utf8')),{dryRun:process.argv.includes('--dry-run')})));

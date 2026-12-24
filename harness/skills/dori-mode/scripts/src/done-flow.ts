@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 
 import { type DoriConfig, fill } from "./config.ts";
 import { AGENT_SESSION_KINDS, type SessionRef } from "../../../../src/runtime/types.ts";
-import { type Lane, type Registry, sessionOf, statusOf, withStatus } from "./registry.ts";
+import { type Lane, type Registry, sessionOf, StaleLaneError, statusOf, withStatus } from "./registry.ts";
 import { type ChosenRuntimes, type Clock, iso, type Runner, runtimesOf } from "./run.ts";
 import { sendVerified } from "./sessions.ts";
 import { checkDone, type SignalIo } from "./signals.ts";
@@ -207,13 +207,19 @@ export const watchTick = async (deps: FlowDeps): Promise<string[]> => {
     if (statusOf(listed) !== "done-claimed" || !listed.claim) continue;
     let lane = listed;
     const claim = listed.claim;
-    if (!claim.emitted) {
-      out.push(`LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${claim.evidence}`);
-      lane = { ...lane, claim: { ...claim, emitted: true } };
-      await deps.registry.write(lane);
+    try {
+      if (!claim.emitted) {
+        lane = { ...lane, claim: { ...claim, emitted: true } };
+        await deps.registry.write(lane);
+        out.push(`LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${claim.evidence}`);
+      }
+      if (deps.clock.now() - Date.parse(claim.at) < windowMs(deps)) continue;
+      out.push(await settle(deps, lane, claim.evidence));
+    } catch (error) {
+      // The lead objected or paused while the signals were read: the next tick judges the record as it is now.
+      if (!(error instanceof StaleLaneError)) throw error;
+      out.push(`LANE_CHANGED ${lane.key} ${error.message}`);
     }
-    if (deps.clock.now() - Date.parse(claim.at) < windowMs(deps)) continue;
-    out.push(await settle(deps, lane, claim.evidence));
   }
   return out;
 };

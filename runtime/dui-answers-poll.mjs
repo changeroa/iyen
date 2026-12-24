@@ -6,6 +6,7 @@ import {enqueue,inboxDir as unifiedDir} from './inbox.mjs';
 // next run retries; the stored result comment is found again and only the label removal is retried.
 // The lead records what it did with: node dui-answers-poll.mjs processed <decisionId> --note "..." [--link https://...]
 // node dui-answers-poll.mjs [--dry-run]
+import {assertLeadMay} from './lead-mode.mjs';
 import {readFile} from 'node:fs/promises';
 import {selectedConfigPath,atomic,config,json} from './slack-common.mjs';
 import {recordDecision} from './linear-decisions.mjs';
@@ -49,7 +50,9 @@ async function serviceHttp(){
 }
 
 if(import.meta.main??process.argv[1]?.endsWith('dui-answers-poll.mjs')){
- const args=process.argv.slice(2),http=await serviceHttp();
+ const args=process.argv.slice(2);
+ if(args[0]==='processed')assertLeadMay('processed');
+ const http=await serviceHttp();
  if(args[0]==='processed'){
   const flag=n=>{const i=args.indexOf(n);return i>0?args[i+1]:undefined;};
   const res=await http(`/${encodeURIComponent(args[1]??'')}/processed`,{method:'POST',body:JSON.stringify({note:flag('--note'),link:flag('--link')??null})});

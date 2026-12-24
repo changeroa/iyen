@@ -55,6 +55,12 @@ test('alert is system-labelled and names the configured lead pane',()=>{
  assert.doesNotMatch(text,/wZ:p1/);
 });
 
+test('a failed restart is reported with its reason, not as a stuck message',()=>{
+ const text=alertText('lead-restart','lead_restart_failed',undefined,'lead','why');
+ assert.match(text,/^\[수신 알림·자동\] 이연이를 다시 시작하지 못했어요\.\n• 이유: why\n/);
+ assert.doesNotMatch(text,/undefined|Slack 메시지/);
+});
+
 test('telegram alert posts the text to the owner chat and surfaces API failures',async()=>{
  assert.equal(TELEGRAM_ALERT_CHAT,'@owner');
  const calls=[];

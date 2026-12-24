@@ -41,13 +41,22 @@ async function liveNames(exec: Exec): Promise<Set<string>> {
 }
 
 /** The `hc run` argv for a spec: labels for grouping, the env through the `env` utility (one argv element per K=V). */
-export function createArgv(spec: CreateSpec, shell: string, name: string | undefined): string[] {
+/** `space` is the Herdr app space that shows the terminal; `machine` is the hc machine it runs on (`--on`). */
+export type HcPlacement = { readonly space: string; readonly machine?: string };
+
+export function createArgv(
+  spec: CreateSpec,
+  shell: readonly string[],
+  name: string | undefined,
+  placement?: HcPlacement,
+): string[] {
   for (const key of Object.keys(spec.env))
     if (!ENV_KEY.test(key)) throw new Error(`env key ${JSON.stringify(key)} is not a shell variable name`);
   const labels = [
     `dori.group=${spec.group ?? "dori"}`,
     `dori.role=${spec.role}`,
     `dori.name=${spec.name}`,
+    ...(placement ? [`herdr.space=${placement.space}`] : []),
     ...(spec.role === "lane" ? [`dori.lane=${spec.name}`, "dori.managed=1"] : []),
   ];
   return [
@@ -55,6 +64,7 @@ export function createArgv(spec: CreateSpec, shell: string, name: string | undef
     "--bg",
     "--no-parent",
     "--no-notify",
+    ...(placement?.machine ? ["--on", placement.machine] : []),
     "--cwd",
     spec.cwd,
     ...labels.flatMap((l) => ["--label", l]),
@@ -62,7 +72,7 @@ export function createArgv(spec: CreateSpec, shell: string, name: string | undef
     "--",
     "env",
     ...Object.entries(spec.env).map(([k, v]) => `${k}=${v}`),
-    shell,
+    ...shell,
   ];
 }
 
@@ -71,15 +81,20 @@ export function createArgv(spec: CreateSpec, shell: string, name: string | undef
  * path). The slug name is used only when no live terminal holds it; a name taken in between is retried without one.
  * Identity is the address plus labels, never the name.
  */
-export async function create(exec: Exec, spec: CreateSpec, shell: string): Promise<SessionRef> {
+export async function create(
+  exec: Exec,
+  spec: CreateSpec,
+  shell: readonly string[],
+  placement?: HcPlacement,
+): Promise<SessionRef> {
   const slug = slugName(spec.name);
   const name = slug !== undefined && !(await liveNames(exec)).has(slug) ? slug : undefined;
   let result: Record<string, unknown>;
   try {
-    result = await hcCall(exec, createArgv(spec, shell, name));
+    result = await hcCall(exec, createArgv(spec, shell, name, placement));
   } catch (e) {
     if (name === undefined || !isKind(e, "name_taken")) throw e;
-    result = await hcCall(exec, createArgv(spec, shell, undefined));
+    result = await hcCall(exec, createArgv(spec, shell, undefined, placement));
   }
   const id = str(result["address"]);
   if (id === undefined) throw new Error("hc run did not return an address");

@@ -53,9 +53,9 @@ export async function recover(e,cfg,{accepted,now,leadState,deliver,command}){
  return null;
 }
 
-export async function notify(cfg,{id,reason,minutes},post){
+export async function notify(cfg,{id,reason,minutes,detail},post){
  if(cfg.alertsEnabled===false)return;
- const text=alertText(id,reason,minutes,cfg.leadPane);
+ const text=alertText(id,reason,minutes,cfg.leadPane,detail);
  if(post)try{await post(text);console.log('ALERT '+id+' '+reason);}catch(e){console.error('alert_failed '+e.message);}
  if(cfg.telegramAlertDryRun){console.log('TELEGRAM_ALERT_DRYRUN '+id);return;}
  try{
@@ -70,10 +70,14 @@ const labels={
  lead_missing:'이연이 창을 찾을 수 없음',
  lead_failed:'이연이 창 상태 확인 실패',
  submitted:'전달했지만 접수되지 않음',
+ dispatching:'건넸지만 아직 대화에 들어가지 않음',
  blocked:'전달 실패',
- processing:'접수했지만 완료되지 않음'
+ processing:'접수했지만 완료되지 않음',
+ lead_halted:'Claude 구독 호출이 실패해 멈춤'
 };
-export function alertText(id,reason,minutes,pane){
+export function alertText(id,reason,minutes,pane,detail){
+ if(reason==='lead_restart_failed')return '[수신 알림·자동] 이연이를 다시 시작하지 못했어요.\n• 이유: '+detail+'\n• 그동안 온 메시지는 수신함에 남고, 이연이가 켜지면 전달돼요.';
+ if(reason==='lead_halted')return '[수신 알림·자동] 이연이가 '+minutes+'분째 멈춰 있어요.\n• 상태: '+labels[reason]+'\n• 이유: '+detail+'\n• 다른 계정이나 토큰 과금으로 넘어가지 않습니다. 호출이 다시 되면 멈춘 일을 스스로 이어 갑니다.';
  return '[수신 알림·자동] Slack 메시지 '+id+'가 '+minutes+'분째 처리되지 않고 있어요.\n• 상태: '+(labels[reason]??reason)+'\n• 이연이 창('+pane+') 입력창에 글이 남아 있거나 작업이 멈췄을 수 있어요.';
 }
 

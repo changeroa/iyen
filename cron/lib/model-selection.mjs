@@ -98,7 +98,8 @@ export function probeModel(model,omo=process.env.DORI_OMO_BIN||'/Users/iyen/.loc
   const timer=setTimeout(()=>{
    timedOut=true;
    try{process.kill(-child.pid,'SIGKILL');}catch(e){if(e.code!=='ESRCH')throw e;}
-  },30000);
+  // The pi runner checks the login and extra usage first, which takes two more calls.
+  },process.env.DORI_OMO_BIN?90000:30000);
   child.stdout.on('data',d=>{out=(out+d).slice(-1048576);});
   child.stderr.on('data',d=>{err=(err+d).slice(-1048576);});
   child.on('error',()=>{clearTimeout(timer);resolve({ok:false,text:'probe spawn failed'});});

@@ -7,6 +7,7 @@
 // owner message ids (used by gates to detect new owner input).
 // Recent-message history for scheduled jobs. Tokens are read from Dori's files.
 import {readFileSync} from 'node:fs';
+import {api} from '../../runtime/slack-common.mjs';
 const argv = process.argv.slice(2);
 let hours = 48, limit = 200, markers = false;
 const sources = [];
@@ -24,12 +25,7 @@ const slackToken = () => readFileSync('/Users/iyen/.dori/slack-user.token', 'utf
 const discordToken = () => readFileSync('/Users/iyen/.dori/discord.token', 'utf8').trim();
 const slackOwners = new Set(slackCfg.ownerUserIds), discordOwners = new Set(discordCfg.ownerUserIds);
 
-async function slack(method, params) {
-  const r = await fetch('https://slack.com/api/' + method + '?' + new URLSearchParams(params), {headers: {Authorization: 'Bearer ' + slackToken()}, signal: AbortSignal.timeout(30000)});
-  const j = await r.json();
-  if (!j.ok) throw new Error(`slack ${method}: ${j.error}`);
-  return j;
-}
+const slack = (method, params) => api(slackToken(), method, params);
 async function discord(path, init = {}) {
   const r = await fetch('https://discord.com/api/v10' + path, {...init, headers: {Authorization: 'Bot ' + discordToken(), 'Content-Type': 'application/json'}, signal: AbortSignal.timeout(30000)});
   if (!r.ok) throw new Error(`discord ${path}: HTTP ${r.status}`);
