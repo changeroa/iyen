@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import type { RuntimeKind, TerminalKind } from "../../../../src/runtime/types.ts";
 import type { SupervisionOptions } from "./supervision-observe.ts";
-import type { CommitIdentity } from "./verify-pr-check.ts";
+import { type CommitIdentity, repoIdentities } from "./verify-pr-check.ts";
 
 export type ArgvTemplate = readonly string[];
 
@@ -39,6 +39,8 @@ export type DoriConfig = {
   readonly leadTransport?: string;
   readonly defaultCwd: string;
   readonly agentCommand: ArgvTemplate;
+  /** The worker command per machine and agent for `iyen launch`; `false` refuses that agent there, absent = the default. */
+  readonly workerCommands?: Readonly<Record<string, Readonly<Record<string, ArgvTemplate | false>>>>;
   readonly defaultModel: string;
   readonly launchKeywords: string;
   readonly goalMarker: string;
@@ -96,28 +98,6 @@ export const configPath = (): string => process.env["DORI_CONFIG"] ?? join(homed
 
 export const expandHome = (path: string, home = homedir()): string =>
   path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
-
-const isIdentity = (value: unknown): value is CommitIdentity => {
-  const v = value as { name?: unknown; email?: unknown } | null;
-  return (
-    typeof v === "object" &&
-    v !== null &&
-    typeof v.name === "string" &&
-    !!v.name.trim() &&
-    typeof v.email === "string" &&
-    !!v.email.trim()
-  );
-};
-
-// The file is untrusted JSON: keep only well-formed identities, so a bad entry reads as an unconfigured repo.
-const repoIdentities = (value: unknown): Record<string, CommitIdentity> =>
-  typeof value !== "object" || value === null || Array.isArray(value)
-    ? {}
-    : Object.fromEntries(
-        Object.entries(value).flatMap(([repo, identity]) =>
-          isIdentity(identity) ? [[repo.toLowerCase(), identity]] : [],
-        ),
-      );
 
 export class ConfigError extends Error {}
 
@@ -182,6 +162,22 @@ const checkSupervision = (value: unknown): void => {
     throw new ConfigError("invalid supervision gitActivity: expected true or false");
 };
 
+// A malformed entry stops with its name: dropping it would start the default command, which may use the wrong login.
+const checkWorkerCommands = (value: unknown): void => {
+  if (value === undefined) return;
+  if (!isRecord(value)) throw new ConfigError("invalid workerCommands: expected an object");
+  for (const [machine, agents] of Object.entries(value)) {
+    if (!isRecord(agents)) throw new ConfigError(`invalid workerCommands.${machine}: expected an object`);
+    for (const [agent, argv] of Object.entries(agents)) {
+      const valid = Array.isArray(argv) && argv.every((a) => typeof a === "string") && argv[0]?.trim();
+      if (argv !== false && !(valid && argv.slice(1).some((a) => a.includes("{prompt}"))))
+        throw new ConfigError(
+          `invalid workerCommands.${machine}.${agent}: expected false or an array of strings with a command and {prompt}`,
+        );
+    }
+  }
+};
+
 export const loadConfig = async (path = configPath(), home = homedir()): Promise<DoriConfig> => {
   const base = defaultConfig(home);
   const file = Bun.file(path);
@@ -190,6 +186,7 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
   checkRuntime("laneRuntime", raw.laneRuntime, LANE_RUNTIMES);
   checkRuntime("leadRuntime", raw.leadRuntime, LANE_RUNTIMES);
   checkSupervision(raw.supervision);
+  checkWorkerCommands(raw.workerCommands);
   const inbox = process.env["DORI_INBOX_DIR"] || raw.inboxDir;
   if (inbox !== undefined && (typeof inbox !== "string" || !inbox.trim()))
     throw new ConfigError("invalid inboxDir: expected a directory");

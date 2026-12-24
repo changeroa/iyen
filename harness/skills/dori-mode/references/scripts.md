@@ -29,6 +29,7 @@ Needs: bun 1.3+, herdr or hc, git, and the GitHub CLI (`gh`) for `merged`/`close
 | `ignorePanes`, `leadPane` | none | sessions the sweeps skip, by id (`w1:p3` on herdr, `t7` on hc); `leadPane` is also where lanes report |
 | `defaultCwd` | home | where lanes start, and the repo whose worktrees they own |
 | `agentCommand`, `defaultModel`, `launchKeywords` | `omo --model {model} {prompt}` | `launch` |
+| `workerCommands` | none | `iyen launch`: the command for an agent on a machine, `{"<machine>": {"<agent>": ["~/bin/wrapper", "{prompt}"]}}`, with `{prompt}` (required) and `{model}` as in `agentCommand`. A leading `~/` is the target machine's home. `false` instead of an array refuses that agent there (`PLACEMENT_UNAVAILABLE`). No entry keeps the default: `pi {prompt}` for pi, `agentCommand` for any other agent. A wrapper should be an executable script that ends in `exec`; named as `["bash", "script", ...]` it reads as a shell until the agent reports its status, and the launch may end `STARTUP_UNCONFIRMED` |
 | `goalMarker` | `Pursuing goal` | `launch`: the agent's status text while a goal is active, for agents without omo's goal record; empty turns the goal check off, and a value that is not a string uses the default |
 | `startupWaitSeconds` | 180 | `launch`: how long after the start it waits for the agent's ready status and goal; raise it on a slow host. A value that is not a nonnegative number uses the default |
 | `sessionsDir` | `~/.omo/agent/sessions` | session-id lookup |

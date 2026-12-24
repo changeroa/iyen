@@ -230,6 +230,11 @@ test("on hc, pi counts as started once it reports itself ready, with no goal mar
   expect(await launch("pi-ready", { foreground: PI, status: { state: "working", app: "pi" }, screen: piScreen })).toBe(
     "STARTUP_OK pi-ready t1",
   );
+  // A pi that a wrapper script runs as its child, so that bash stays in front, is named by its own report.
+  const WRAPPER = { name: "lane-pi", argv: ["/bin/bash", "/home/ana/.local/bin/lane-pi", "."], pid: 4343 };
+  expect(
+    await launch("pi-wrapped", { foreground: WRAPPER, status: { state: "working", app: "pi" }, screen: piScreen }),
+  ).toBe("STARTUP_OK pi-wrapped t1");
   // A pi that never reports ready is never OK.
   expect(await launch("pi-never", { foreground: PI, status: null, screen: piScreen })).toStartWith(
     "STARTUP_UNCONFIRMED pi-never t1: no ready agent status",

@@ -103,6 +103,18 @@ test("runtime is herdr, hc or absent; any other value stops the load with Config
   }
 });
 
+test("workerCommands holds an argv with {prompt} or false per machine and agent; anything else stops the load", async () => {
+  const path = join(state.dir, "config.json");
+  const good = { jomarchy: { pi: ["~/.local/bin/lane-pi", ".", "{prompt}"] }, "oracle-1": { pi: false } };
+  await Bun.write(path, JSON.stringify({ workerCommands: good }));
+  expect((await loadConfig(path, "/home/ana")).workerCommands).toEqual(good as never);
+  const argvs = [null, true, "pi {prompt}", [], ["pi"], ["{prompt}"], ["", "{prompt}"], ["pi", 1, "{prompt}"]];
+  for (const value of [null, [], "pi", { jomarchy: ["pi"] }, ...argvs.map((pi) => ({ jomarchy: { pi } }))]) {
+    await Bun.write(path, JSON.stringify({ workerCommands: value }));
+    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("invalid workerCommands");
+  }
+});
+
 test("hook templates fill each argument separately, so text with spaces or quotes stays one argument", () => {
   const argv = fill(["notify", "--thread", "{thread}", "--text", "{text}"], {
     thread: "chat:1/2",

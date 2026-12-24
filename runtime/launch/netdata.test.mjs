@@ -5,11 +5,12 @@ import { makeResourceProbes } from './netdata.mjs';
 const routes = { macmini: { hcName: 'mac-mini' }, 'oracle-1': {} };
 
 test('reads the target Netdata API over hc without exposing a port', async () => {
-  const fixture = { labels: ['time', 'avail'], data: [[1, 8]] };
+  const fixture = { update_every: 125, result: { labels: ['time', 'avail'], data: [[1, 8]] } };
   const probes = makeResourceProbes({ hc: 'hc', routes, run: async (command, args) => {
     assert.equal(command, 'hc');
     assert.deepEqual(args.slice(0, 6), ['exec', '--timeout', '6', '--on', 'mac-mini', '--']);
     assert.ok(args.includes('chart=disk_space./'));
+    assert.ok(args.at(-2).split('&').includes('options=jsonwrap'));
     assert.equal(args.at(-1), 'http://127.0.0.1:19999/api/v1/data');
     return { stdout: JSON.stringify(fixture) };
   } });

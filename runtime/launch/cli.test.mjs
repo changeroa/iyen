@@ -28,7 +28,7 @@ appendFileSync(process.env.CALLS, JSON.stringify(args) + '\\n');
 if (args[0] === 'ls') console.log(JSON.stringify({terminals: [], machines: []}));
 else if (args[0] === 'exec' && process.env.MODE !== 'offline') {
   const chart = args.find(s => s.startsWith('chart='));
-  console.log(JSON.stringify({labels: ['time', chart === 'chart=system.load' ? 'load1' : 'avail'], data: [[Math.floor(Date.now() / 1000), 1]]}));
+  console.log(JSON.stringify({update_every: 1, result: {labels: ['time', chart === 'chart=system.load' ? 'load1' : 'avail'], data: [[Math.floor(Date.now() / 1000), 1]]}}));
 } else process.exit(1);
 `, { mode: 0o700 });
     const launchArgs = mode === 'dry' ? ['--dry-run'] : ['--title', 'Check', '--brief', brief, '--done', 'merged o/r#1'];
@@ -102,7 +102,7 @@ else if (args[0] === 'label') out({});
 else if (args[0] === 'exec' && args.includes('printenv')) console.log('/home/tester');
 else if (args[0] === 'exec') {
   const chart = args.find(s => s.startsWith('chart='));
-  out({ labels: ['time', chart === 'chart=system.load' ? 'load1' : 'avail'], data: [[Math.floor(Date.now() / 1000), 1]] });
+  out({ update_every: 1, result: { labels: ['time', chart === 'chart=system.load' ? 'load1' : 'avail'], data: [[Math.floor(Date.now() / 1000), 1]] } });
 } else if (args[0] === 'file') {
   fs.writeFileSync(env.COPY, stdin);
   out({ path: args.at(-1) });
@@ -314,4 +314,49 @@ test('iyen launch starts an admitted omo by name when the config gives the lead\
   assert.ok(!send.at(-1).includes('/Users/someone'));
   // The launch already chose the iyen space; the lead's hook places only lanes of its own machine.
   assert.ok(!existsSync(placed));
+});
+
+test('iyen launch starts the command configured for the agent on that machine, and refuses one set to false', t => {
+  const c = core(t, { value: { spaces: [] }, version: 1 });
+  const policy = join(c.dir, 'policy.json');
+  const limits = { minMemoryBytes: 1, minDiskBytes: 2 ** 30, maxLoad1: 4, maxSessions: 4, memoryMetric: 'linux-available',
+    diskChart: 'disk_space./' };
+  writeFileSync(policy, JSON.stringify({ version: 1, tasks: { coding: { jomarchy: ['pi', 'agy'], 'oracle-1': ['pi'] } },
+    machines: { jomarchy: limits, 'oracle-1': limits } }));
+  const config = join(c.dir, 'config.json');
+  const configure = workerCommands => writeFileSync(config, JSON.stringify({ workerCommands }));
+  const brief = join(c.dir, 'wrapped.md');
+  writeFileSync(brief, 'brief of wrapped\n');
+  const launch = (key, machine, agent, ...extra) => spawnSync(cli, ['launch', key, '--task', 'coding', '--machine', machine,
+    '--agent', agent, '--title', 'Check', '--brief', brief, '--done', 'merged o/r#1', '--cwd', '/tmp', ...extra], { encoding: 'utf8',
+    timeout: 12000, env: { ...c.env, DORI_CONFIG: config, IYEN_HC_BIN: join(c.dir, 'hc'), IYEN_LAUNCH_HUB: 'oracle-1',
+      IYEN_SPAWN_POLICY: policy } });
+  const sent = () => c.calls().filter(([command]) => command === 'send').at(-1).at(-1);
+  configure({ jomarchy: { pi: ['~/.local/bin/lane-pi', '.', '{prompt}'], agy: ['agy', '--model', '{model}', '{prompt}'] },
+    'oracle-1': { pi: false } });
+
+  for (const extra of [[], ['--dry-run']]) {
+    const refused = launch('no-command', 'oracle-1', 'pi', ...extra);
+    assert.equal(refused.status, 1, refused.stdout);
+    const { code, reason, evidence } = JSON.parse(refused.stderr);
+    assert.equal(code, 'PLACEMENT_UNAVAILABLE');
+    assert.match(reason, /workerCommands forbids pi on oracle-1/);
+    assert.ok(evidence.metrics.sampledAt);
+  }
+  assert.ok(!c.calls().some(([command]) => command === 'run'));
+
+  // `~` is the target's home (/home/tester in the fake), not the lead's.
+  assert.equal(launch('wrapped', 'jomarchy', 'pi').status, 3);
+  assert.match(sent(), /^exec \/home\/tester\/\.local\/bin\/lane-pi \. '[^']*wrapped\.md in full/);
+  assert.equal(launch('other', 'jomarchy', 'agy', '--model', 'some-model').status, 3);
+  assert.match(sent(), /^exec agy --model some-model '/);
+
+  // No entry for the machine keeps the default; a misspelt machine is refused rather than started with it.
+  configure({ jomarchy: {} });
+  assert.equal(launch('default', 'oracle-1', 'pi').status, 3);
+  assert.match(sent(), /^exec pi '/);
+  configure({ jomarchi: { pi: false } });
+  const misspelt = launch('misspelt', 'jomarchy', 'pi');
+  assert.equal(misspelt.status, 1);
+  assert.match(misspelt.stderr, /invalid workerCommands\.jomarchi: unknown worker machine/);
 });

@@ -29,16 +29,24 @@ function checkPolicy(policy, { task, machine, agent }) {
   return { minMemoryBytes, minDiskBytes, maxLoad1, maxSessions, memoryMetric, diskChart, ...(rule ? { rule } : {}) };
 }
 
-// The latest fresh row, as the sum of the given dimensions.
+// A chart's latest row is up to one update interval old (125 s for a slow disk chart), plus a margin for its collection.
+const MIN_AGE_LIMIT = 60;
+const AGE_MARGIN = 30;
+const MAX_AGE_LIMIT = 300;
+
+// The latest fresh row, as the sum of the given dimensions. `payload` is Netdata's jsonwrap form.
 function sample(payload, dimensions, now) {
-  const { labels, data } = payload ?? {};
+  const { update_every: interval, result } = payload ?? {};
+  if (!Number.isSafeInteger(interval) || interval < 1) throw new Error('No Netdata update interval');
+  const maxAge = Math.min(Math.max(interval + AGE_MARGIN, MIN_AGE_LIMIT), MAX_AGE_LIMIT);
+  const { labels, data } = result ?? {};
   const timeIndex = Array.isArray(labels) ? labels.indexOf('time') : -1;
   const valueIndexes = dimensions.map(dimension => Array.isArray(labels) ? labels.indexOf(dimension) : -1);
   let latest;
   if (timeIndex >= 0 && valueIndexes.every(i => i >= 0) && Array.isArray(data)) {
     for (const row of data) {
       const seconds = Array.isArray(row) ? row[timeIndex] : undefined;
-      if (!Number.isSafeInteger(seconds) || seconds < now - 60 || seconds > now + 5 ||
+      if (!Number.isSafeInteger(seconds) || seconds < now - maxAge || seconds > now + 5 ||
           !valueIndexes.every(i => nonNegative(row[i])) || (latest && seconds <= latest.seconds)) continue;
       latest = { seconds, value: valueIndexes.reduce((sum, i) => sum + row[i], 0) };
     }
