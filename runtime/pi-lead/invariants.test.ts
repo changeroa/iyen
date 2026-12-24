@@ -1,11 +1,12 @@
 // The invariants of docs/formal/LeadDelivery.tla and WakeAlarm.tla, on the real modules and the real inbox files.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { enqueue, list as inboxItems } from "../inbox.mjs";
-import { claimLease, readLease } from "./lease.ts";
+import { claimLease, lives, readLease } from "./lease.ts";
 import { LeadMailbox } from "./mailbox.ts";
 import { WakeStore, type WakeEvent } from "./wake-store.ts";
 
@@ -90,6 +91,22 @@ test("a dead lead's lease passes on with a higher epoch", async (t) => {
   await claimLease(dir, { pid: 101, sessionId: "a" });
   const next = await claimLease(dir, { pid: 102, sessionId: "a" }, { started: async () => null });
   assert.equal(next.epoch, 2);
+});
+
+test("a running lead is seen from a shell in another time zone, also one recorded in local time by an earlier version", async (t) => {
+  const dir = await tempDir(t);
+  const { TZ } = process.env;
+  t.after(() => (TZ === undefined ? delete process.env.TZ : (process.env.TZ = TZ)));
+  process.env.TZ = "Asia/Seoul";
+  const lease = await claimLease(dir, { pid: process.pid, sessionId: "a" });
+  process.env.TZ = "America/New_York";
+  assert.equal(await lives(lease), true);
+  await assert.rejects(claimLease(dir, { pid: 102, sessionId: "b" }), /lead_already_running/);
+  const env = { ...process.env, LC_ALL: "C" };
+  const started = execFileSync("ps", ["-o", "lstart=", "-p", String(process.pid)], { encoding: "utf8", env }).trim();
+  assert.notEqual(started, lease.started);
+  assert.equal(await lives({ pid: process.pid, started }), true);
+  assert.equal(await lives({ pid: process.pid, started: "Thu Jan  1 00:00:00 1970" }), false);
 });
 
 test("an alarm rings once, not before it is due, even with two workers", async (t) => {

@@ -1,7 +1,7 @@
 // `iyen lead restart` runs this. `request` starts `work` in a session of its own, so it outlives the lead that asked.
 // Bare `iyen` runs `ensure`: the same work, waited for, and only when no lead lives.
 // The dispatcher keeps running: it holds messages while no lead is there, and gives open items to the next lease epoch.
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, open } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { active, inboxDir, list, readJson, receipt, root, settings } from "../inbox.mjs";
 import { ownerAlert } from "../lead-dispatcher.mjs";
 import { atomic, json, locked } from "../slack-common.mjs";
-import { type Lease, readLease, startOf } from "./lease.ts";
+import { type Lease, lives, readLease, startOf } from "./lease.ts";
 import { leadLink } from "./link.ts";
 import { enqueueWake } from "./wake-store.ts";
 
@@ -26,8 +26,6 @@ type Run = { pid: number; started: string | null; at: string; reason: string };
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const say = (text: string) => console.log(`${new Date().toISOString()} ${text}`);
-const lives = async (held: { pid: number; started: string | null } | null): Promise<boolean> =>
-  !!held?.started && held.started === (await startOf(held.pid));
 
 function hc(...args: string[]): Promise<string | null> {
   return new Promise((resolve) => execFile("hc", args, { timeout: 20_000 }, (error, stdout) => resolve(error ? null : stdout)));
@@ -37,6 +35,13 @@ async function terminal(): Promise<{ address: string; state: string; labels?: Re
   return found && JSON.parse(found);
 }
 
+const refuseSecond = async (): Promise<void> => {
+  const running: Run | null = await json(RUN, null);
+  if (await lives(running)) throw new Error(`a restart is already running (pid ${running?.pid}, since ${running?.at}, reason: ${running?.reason}); see ${LOG}`);
+};
+const recordRun = async (pid: number, reason: string): Promise<void> =>
+  atomic(RUN, { pid, started: await startOf(pid), at: new Date().toISOString(), reason } satisfies Run);
+
 const leadLives = async (): Promise<boolean> => lives(await readLease(inboxDir()));
 
 /** `onlyIfGone` never stops a lead, and is content with a restart that already runs. */
@@ -44,9 +49,8 @@ async function request(ctl: string, reason: string, onlyIfGone = false): Promise
   if (settings().leadTransport !== "pi") throw new Error("leadTransport is not pi, so the lead could not start again");
   await mkdir(DIR, { recursive: true, mode: 0o700 });
   await locked(RUN, async () => {
-    const running: Run | null = await json(RUN, null);
-    if (onlyIfGone && ((await lives(running)) || (await leadLives()))) return;
-    if (await lives(running)) throw new Error(`a restart is already running (pid ${running?.pid}, since ${running?.at}, reason: ${running?.reason}); see ${LOG}`);
+    if (onlyIfGone && ((await lives(await json(RUN, null))) || (await leadLives()))) return;
+    await refuseSecond();
     // Without these hc would take the worker for a program of the terminal it is about to close.
     const { HC_TERMINAL_ID: _terminal, HC_SCOPE: _scope, ...env } = process.env;
     const log = await open(LOG, "a", 0o600);
@@ -56,10 +60,19 @@ async function request(ctl: string, reason: string, onlyIfGone = false): Promise
     await new Promise((resolve, reject) => worker.once("spawn", resolve).once("error", reject));
     worker.unref();
     await log.close();
-    const pid = worker.pid as number;
-    await atomic(RUN, { pid, started: await startOf(pid), at: new Date().toISOString(), reason } satisfies Run);
+    await recordRun(worker.pid as number, reason);
   });
   if (!onlyIfGone) console.log(`The lead restarts when its current turn ends, at the latest in ${TURN_WAIT_MS / 1_000}s. Log: ${LOG}`);
+}
+
+/** Recorded like a restart: until this lead has its lease, `iyen` waits for it instead of stopping it to start its own. */
+async function startPi(ctl: string): Promise<void> {
+  await mkdir(DIR, { recursive: true, mode: 0o700 });
+  await locked(RUN, async () => {
+    await refuseSecond();
+    await recordRun(process.pid, "iyen lead start-pi");
+  });
+  process.exitCode = spawnSync("bash", [ctl, "start-pi"], { stdio: "inherit" }).status ?? 1;
 }
 
 /** The work goes on if this is interrupted, and a second `iyen` waits for the same one. */
@@ -159,6 +172,7 @@ if (import.meta.main) {
     if (action === "work") await work(ctl, reason, mode === "only-if-gone");
     else if (action === "alive") process.exitCode = (await leadLives()) ? 0 : 1;
     else if (action === "ensure") await ensure(ctl);
+    else if (action === "start-pi") await startPi(ctl);
     else await request(ctl, reason);
   } catch (error) {
     if (action === "work") await alertOwner((error as Error).message);

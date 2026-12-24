@@ -59,7 +59,8 @@ export async function run(args: string[]): Promise<number> {
     case "stop":
       return runPassthrough("stop");
     case "start-pi":
-      return runPassthrough("start-pi");
+      if (!(await hasControlScript())) return 2;
+      return await shInherit([process.execPath, LEAD_RESTART, "start-pi", LEAD_CTL]);
     case "preflight":
       return runPassthrough("preflight");
     case "restart":

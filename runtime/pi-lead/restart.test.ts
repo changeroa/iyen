@@ -114,10 +114,10 @@ async function setup(t: TestContext, { turnWait = 30 } = {}) {
     ...{ put, read, ctl, terminal, lease, worker, trace, log, alerts, first, home },
     remove: (name: string) => rmSync(at(name), { force: true }),
     iyen: (...args: string[]) => sh(IYEN, "lead", ...args),
-    /** Bare `iyen`, as a person types it. */
-    open: () =>
+    /** `iyen`, bare unless arguments are given, as a person types it. */
+    open: (...args: string[]) =>
       new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
-        const child = spawn(IYEN, [], { env, cwd: home, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(IYEN, args, { env, cwd: home, stdio: ["ignore", "pipe", "pipe"] });
         let [out, err] = ["", ""];
         child.stdout.on("data", (data) => (out += data));
         child.stderr.on("data", (data) => (err += data));
@@ -319,6 +319,20 @@ test("iyen with no lead starts the pi lead, never agentCommand, and only one whe
   assert.deepEqual([first.lead, second.lead], [address, address]);
   assert.deepEqual(labels, { role: "lead", "herdr.space": first.space });
   assert.equal(h.items().filter(({ source }) => source === "wake").length, 1);
+});
+
+test("iyen waits for a lead that start-pi is still bringing up", { skip }, async (t) => {
+  const h = await setup(t);
+  h.ctl("stop");
+  h.put("bin/claude", `#!/bin/sh\nsleep 1\n${h.read("bin/claude").replace("#!/bin/sh\n", "")}`);
+  const starting = h.open("lead", "start-pi");
+  await until("the new terminal is there", () => h.terminal()?.state === "live");
+  const { code, out, err } = await h.open();
+  assert.equal(code, 0, err + h.log());
+  assert.equal((await starting).code, 0);
+  assert.equal(JSON.parse(out).lead, h.terminal().address);
+  assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle", "started 2"], h.log());
+  assert.doesNotMatch(h.log(), /stop …/);
 });
 
 test("iyen leaves a running lead alone, also one busy with a turn", { skip }, async (t) => {
