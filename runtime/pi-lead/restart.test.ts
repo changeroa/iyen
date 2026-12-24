@@ -1,7 +1,7 @@
 // `iyen lead restart` against a real hc core of its own, the real start.ts, inbox and dispatcher. pi, claude and
 // launchctl are stand-ins, and everything lives in a temporary home.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -48,7 +48,7 @@ async function setup(t: TestContext, { turnWait = 30 } = {}) {
   mkdirSync(at("run"), { mode: 0o700 });
   const inbox = at(".dori/state/unified-inbox");
   mkdirSync(inbox, { recursive: true });
-  put(".dori/config.json", JSON.stringify({ leadTransport: "pi", leadPi: at("bin/pi"), leadPane: "lead", leadMemory: at("memory"), telegramAlertDryRun: true }));
+  put(".dori/config.json", JSON.stringify({ leadTransport: "pi", leadPi: at("bin/pi"), leadPane: "lead", leadMemory: at("memory"), telegramAlertDryRun: true, agentCommand: ["omo", "{prompt}"] }));
   for (const name of ["IDENTITY", "SOUL", "USER"]) put(`.dori/memory/core/${name}.md`, name);
   put("memory/system/persona.md", "persona");
   const limits = { type: "rate_limit_event", rate_limit_info: { overageStatus: "rejected" } };
@@ -56,6 +56,7 @@ async function setup(t: TestContext, { turnWait = 30 } = {}) {
   put("status.json", JSON.stringify({ loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" }));
   program("claude", 'if [ "$1" = auth ]; then cat "$HOME/status.json"; else cat "$HOME/call.jsonl"; fi');
   program("pi", `exec "${process.execPath}" "${join(FIXTURES, "fake-pi.ts")}" "$@"`);
+  program("omo", 'echo omo >> "$HOME/trace"; exec sleep 60');
   program("node", `exec "${process.execPath}" "$@"`);
   program("launchctl", 'echo "$*" >> "$HOME/launchctl.log"\ncase $1 in\nbootout) rm -f "$HOME/loaded";;\nbootstrap) touch "$HOME/loaded";;\nprint) test -e "$HOME/loaded";;\nesac');
   put("loaded", "");
@@ -113,6 +114,16 @@ async function setup(t: TestContext, { turnWait = 30 } = {}) {
     ...{ put, read, ctl, terminal, lease, worker, trace, log, alerts, first, home },
     remove: (name: string) => rmSync(at(name), { force: true }),
     iyen: (...args: string[]) => sh(IYEN, "lead", ...args),
+    /** Bare `iyen`, as a person types it. */
+    open: () =>
+      new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
+        const child = spawn(IYEN, [], { env, cwd: home, stdio: ["ignore", "pipe", "pipe"] });
+        let [out, err] = ["", ""];
+        child.stdout.on("data", (data) => (out += data));
+        child.stderr.on("data", (data) => (err += data));
+        child.on("close", (code) => resolve({ code, out, err }));
+      }),
+    hc: (...args: string[]) => sh(programs.hc, ...args),
     /** The lead runs a command as its own child, the way its shell tool does. */
     async byLead(line: string) {
       rmSync(at("turn.json"), { force: true });
@@ -295,6 +306,68 @@ test("restart from outside starts a lead that is gone, and a dispatcher that was
   await h.ended();
   assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle", "started 2"], h.log());
   assert.match(h.read("launchctl.log"), /^bootstrap gui\/\d+ .*com\.iyen\.dori\.lead-dispatcher\.plist$/m);
+});
+
+test("iyen with no lead starts the pi lead, never agentCommand, and only one when it is run twice at once", { skip }, async (t) => {
+  const h = await setup(t);
+  h.ctl("stop");
+  const [a, b] = await Promise.all([h.open(), h.open()]);
+  assert.deepEqual([a.code, b.code], [0, 0], a.err + b.err + h.log());
+  assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle", "started 2"], h.log());
+  const { address, labels } = h.terminal();
+  const [first, second] = [a, b].map(({ out }) => JSON.parse(out));
+  assert.deepEqual([first.lead, second.lead], [address, address]);
+  assert.deepEqual(labels, { role: "lead", "herdr.space": first.space });
+  assert.equal(h.items().filter(({ source }) => source === "wake").length, 1);
+});
+
+test("iyen leaves a running lead alone, also one busy with a turn", { skip }, async (t) => {
+  const h = await setup(t);
+  h.put("hold", "");
+  const { code, out, err } = await h.open();
+  assert.equal(code, 0, err);
+  assert.deepEqual([JSON.parse(out).lead, JSON.parse(out).started], [h.first.terminal.address, false]);
+  assert.deepEqual(h.trace(), ["started 1"]);
+  assert.equal(h.worker(), null);
+});
+
+test("iyen replaces the shell that hc keeps in the terminal of a lead that died", { skip }, async (t) => {
+  const h = await setup(t);
+  process.kill(h.first.lease.pid, "SIGKILL");
+  await until("the lead has ended", () => !alive(h.first.lease.pid));
+  const { code, out, err } = await h.open();
+  assert.equal(code, 0, err + h.log());
+  assert.equal(JSON.parse(out).started, true);
+  assert.deepEqual(h.trace(), ["started 1", "started 2"], h.log());
+  assert.ok(alive(h.lease().pid));
+});
+
+test("iyen starts no second lead beside one that runs outside its terminal", { skip }, async (t) => {
+  const h = await setup(t);
+  // The lead lives on in its lease; its terminal's name is not there to attach to.
+  const { pid } = h.first.lease;
+  const other = spawn("sleep", ["60"]);
+  t.after(() => other.kill());
+  const started = spawnSync("ps", ["-o", "lstart=", "-p", String(other.pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }).stdout.trim();
+  h.put(".dori/state/unified-inbox/lead-lease.json", JSON.stringify({ ...h.first.lease, pid: other.pid, started }));
+  process.kill(pid, "SIGKILL");
+  h.hc("keep", "lead", "--off");
+  h.hc("kill", "lead");
+  await until("the terminal is gone", () => h.terminal()?.state !== "live");
+  const { code, out, err } = await h.open();
+  assert.equal(code, 1, out);
+  assert.match(err, /not starting a second one/);
+  assert.deepEqual(h.trace(), ["started 1"]);
+});
+
+test("when the pi lead does not start iyen says so and starts nothing else", { skip }, async (t) => {
+  const h = await setup(t);
+  h.ctl("stop");
+  h.put("fail-starts", "2");
+  const { code, err } = await h.open();
+  assert.equal(code, 1);
+  assert.match(err, /the lead did not start; see .*restart\.log/);
+  assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle", "start-failed", "start-failed"], h.log());
 });
 
 test("restart refuses to stop a lead it could not start again", { skip }, async (t) => {

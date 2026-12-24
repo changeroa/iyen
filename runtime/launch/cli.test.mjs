@@ -97,7 +97,7 @@ else if (args[0] === 'run') {
   terms.push({ address, name: option('--name'), state: 'live', labels });
   fs.writeFileSync(env.TERMS, JSON.stringify(terms));
   out({ address, state: 'live' });
-} else if (args[0] === 'get') out(terms.find(t => t.address === args[1]) ?? {});
+} else if (args[0] === 'get') out(terms.find(t => t.address === args[1] || t.name === args[1]) ?? {});
 else if (args[0] === 'label') out({});
 else if (args[0] === 'exec' && args.includes('printenv')) console.log('/home/tester');
 else if (args[0] === 'exec') {
@@ -126,30 +126,61 @@ function core(t, doc) {
   };
 }
 
-test('iyen starts the lead in a new iyen space, and iyen lead reattaches it in the same space', t => {
+// The machine's lead script, with the pi of pi-lead's own tests as the lead: the real lease and socket, on the fake core.
+const leadCtl = `#!/bin/bash
+lease=$HOME/.dori/state/unified-inbox/lead-lease.json
+pid=$(node -p 'require(process.argv[1]).pid' "$lease" 2>/dev/null)
+case $1 in
+stop) [ -z "$pid" ] || kill "$pid" 2>/dev/null; echo '[]' > "$TERMS";;
+start-pi)
+  hc run --name lead --label role=lead -- pi
+  node "$FAKE_PI" --session-dir "$HOME/sessions" >/dev/null 2>&1 &
+  for _ in $(seq 100); do [ -S "$(dirname "$lease")/lead.sock" ] && exit 0; sleep 0.1; done; exit 1;;
+esac
+`;
+
+test('iyen with no lead starts the pi lead by the machine\'s script, not agentCommand, in a new iyen space; then it attaches', t => {
   const c = core(t);
-  const env = { ...c.env, PATH: `${c.dir}:${process.env.PATH}` };
-  const first = spawnSync(cli, [], { encoding: 'utf8', timeout: 12000, env });
+  const config = join(c.dir, 'config.json');
+  writeFileSync(config, JSON.stringify({ leadTransport: 'pi', agentCommand: ['omo', '{prompt}'], telegramAlertDryRun: true }));
+  writeFileSync(join(c.dir, 'ctl.sh'), leadCtl);
+  writeFileSync(join(c.dir, 'launchctl'), '#!/bin/sh\n', { mode: 0o700 });
+  const inbox = join(c.dir, '.dori/state/unified-inbox');
+  const lease = () => JSON.parse(readFileSync(join(inbox, 'lead-lease.json'), 'utf8'));
+  const env = { ...c.env, HOME: c.dir, PATH: `${c.dir}:${process.env.PATH}`, DORI_CONFIG: config, IYEN_LEAD_CTL: join(c.dir, 'ctl.sh'),
+    FAKE_PI: fileURLToPath(new URL('../pi-lead/fixtures/fake-pi.ts', import.meta.url)), DORI_INBOX_DIR: inbox };
+  const first = spawnSync(cli, [], { encoding: 'utf8', timeout: 30000, env });
+  if (existsSync(join(inbox, 'lead-lease.json'))) {
+    const { pid } = lease();
+    t.after(() => process.kill(pid));
+  }
   assert.equal(first.status, 0, first.stderr);
   const started = JSON.parse(first.stdout);
-  assert.equal(started.started, true);
-  assert.equal(started.spaceCreated, true);
+  assert.deepEqual([started.started, started.spaceCreated], [true, true]);
   assert.deepEqual(c.spaces(), [{ folder: '', id: started.space, name: 'iyen', tabs: [] }]);
-  const runs = c.calls().filter(([command]) => command === 'run');
-  assert.equal(runs.length, 1);
-  assert.equal(runs[0][runs[0].indexOf('--name') + 1], 'lead');
-  assert.ok(runs[0].includes(`herdr.space=${started.space}`));
+  const runs = () => c.calls().filter(([command]) => command === 'run');
+  assert.deepEqual(runs(), [['run', '--name', 'lead', '--label', 'role=lead', '--', 'pi']]);
+  assert.deepEqual(c.calls().find(([command]) => command === 'label'), ['label', started.lead, `herdr.space=${started.space}`]);
 
   const again = spawnSync(cli, ['lead'], { encoding: 'utf8', timeout: 12000, env });
   assert.equal(again.status, 0, again.stderr);
   assert.deepEqual(JSON.parse(again.stdout), { lead: started.lead, started: false, space: started.space, spaceCreated: false });
-  assert.equal(c.calls().filter(([command]) => command === 'run').length, 1);
-  assert.equal(c.spaces().length, 1);
+  assert.equal(runs().length, 1);
+  assert.equal(lease().epoch, 1);
+});
+
+test('iyen starts nothing when the config does not name the pi lead', t => {
+  const c = core(t);
+  const result = spawnSync(cli, [], { encoding: 'utf8', timeout: 12000, env: { ...c.env, PATH: `${c.dir}:${process.env.PATH}` } });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /leadTransport/);
+  assert.ok(!c.calls().some(([command]) => command === 'run'));
 });
 
 test('iyen names and reuses an unnamed space shown as iyen, re-reading after a raced write', t => {
   const shown = { folder: '/Users/someone/iyen', id: 'sp1', name: '', tabs: [] };
   const c = core(t, { value: { spaces: [shown] }, version: 9 });
+  writeFileSync(c.env.TERMS, JSON.stringify([{ address: 't1', name: 'lead', state: 'live', labels: {} }]));
   const result = spawnSync(cli, ['lead'], { encoding: 'utf8', timeout: 12000,
     env: { ...c.env, PATH: `${c.dir}:${process.env.PATH}`, RACE: join(c.dir, 'raced') } });
   assert.equal(result.status, 0, result.stderr);
