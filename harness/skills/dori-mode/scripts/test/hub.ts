@@ -1,12 +1,15 @@
 // A stand-in for the hub's `hc`: terminals come from terms.json, `exec` runs here, and `down` makes it unreachable.
 // `hang` and `fail` hold words: a call with one of them never answers (a child keeps its output open), or is refused.
+// The machine's home is `far home`. As hc 0.1.21 does, `--json exec` answers with the program's exit code and output in
+// base64, stdout cut at 8 MB; `limit` holds the milliseconds that replace a call's own --timeout.
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const program = (dir: string) => `#!${process.execPath}
 const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
 const dir = ${JSON.stringify(dir)};
-const args = process.argv.slice(2).filter((a) => a !== "--json");
+const json = process.argv[2] === "--json";
+const args = process.argv.slice(json ? 3 : 2);
 appendFileSync(dir + "/hub-calls", JSON.stringify(args) + "\\n");
 const fail = (kind, code) => { console.error(JSON.stringify({ error: { kind, message: kind } })); process.exit(code); };
 if (existsSync(dir + "/down")) fail("unavailable", 5);
@@ -18,8 +21,16 @@ const terms = JSON.parse(readFileSync(file, "utf8"));
 const [verb, id] = args;
 if (verb === "exec") {
   const argv = args.slice(args.indexOf("--") + 1);
-  const r = Bun.spawnSync(argv, { stdin: args.includes("-i") ? "inherit" : "ignore", stdout: "inherit", stderr: "inherit" });
-  process.exit(r.exitCode);
+  const out = json ? "pipe" : "inherit";
+  const limit = existsSync(dir + "/limit") ? { timeout: Number(readFileSync(dir + "/limit", "utf8")) } : {};
+  const env = { ...process.env, HOME: dir + "/far home" };
+  const r = Bun.spawnSync(argv, { stdin: args.includes("-i") ? "inherit" : "ignore", stdout: out, stderr: out, env, ...limit });
+  if (!json) process.exit(r.exitCode);
+  const [stdout, stderr] = [r.stdout.subarray(0, 8 << 20), r.stderr.subarray(0, 1 << 20)];
+  const truncated = stdout.length + stderr.length < r.stdout.length + r.stderr.length;
+  const ended = { code: r.signalCode ? null : r.exitCode, signal: r.signalCode ? 15 : null, timed_out: !!r.exitedDueToTimeout };
+  await Bun.write(Bun.stdout, JSON.stringify({ ...ended, truncated, stdout: stdout.toString("base64"), stderr: stderr.toString("base64") }));
+  process.exit(0);
 }
 if (!terms[id]) fail("not_found", 3);
 if (verb === "get") console.log(JSON.stringify({ address: id, pid: 1, foreground: { name: "pi", argv: ["pi"], pid: 1 }, status: { state: "idle", app: "pi" }, ...terms[id] }));
@@ -59,6 +70,7 @@ export const fakeHub = (dir: string, ids: readonly string[]) => {
       readFileSync(words, "utf8")
         .split(" ")
         .some((word) => argv.includes(word)),
+    limit: (ms: number) => writeFileSync(join(dir, "limit"), String(ms)),
     fail: (...on: string[]) => writeFileSync(join(dir, "fail"), on.join(" ")),
     /** The calls with this word among their arguments. */
     calls: called,

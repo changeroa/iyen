@@ -2,12 +2,38 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 import { fetchHttp, type Http } from "./messenger/http.ts";
-import type { Runner } from "./run.ts";
+import type { Ran, Runner } from "./run.ts";
 import { parseSignal, type Signal, SignalSyntaxError, splitDone } from "./signals-parse.ts";
 
-export type Check = { readonly signal: string; readonly ok: boolean; readonly detail: string };
+/** `unreached`: the lane's machine gave no answer, so the signal neither passed nor failed. */
+export type Check = {
+  readonly signal: string;
+  readonly ok: boolean;
+  readonly detail: string;
+  readonly unreached?: true;
+};
 
-export type SignalIo = { readonly http?: Http; readonly cwd?: string; readonly home?: string };
+export type FileSeen = { readonly path: string } & (
+  | { readonly state: "missing" }
+  | { readonly state: "unreadable"; readonly why: string }
+  | { readonly state: "read"; readonly sha256?: string; readonly text?: string }
+);
+/** The machine a lane's files are on. `cut`: only the first part of the output came back. */
+export type SignalHost = {
+  readonly command: (argv: readonly string[]) => Promise<Ran & { readonly cut?: boolean }>;
+  readonly file: (path: string, want: { readonly sha256: boolean; readonly text: boolean }) => Promise<FileSeen>;
+};
+
+/** The machine could not be asked, which says nothing about the work. */
+export class Unreached extends Error {}
+
+/** `host` is absent for a lane whose files are here, in `cwd`. */
+export type SignalIo = {
+  readonly http?: Http;
+  readonly cwd?: string;
+  readonly home?: string;
+  readonly host?: SignalHost;
+};
 
 export const COMMAND_TIMEOUT_MS = 120_000;
 
@@ -25,6 +51,20 @@ const resolvePath = (p: string, io: SignalIo): string => {
   return isAbsolute(expanded) ? expanded : join(io.cwd ?? process.cwd(), expanded);
 };
 
+const thisHost = (run: Runner, io: SignalIo): SignalHost => ({
+  command: (argv) => run(argv, { ...(io.cwd ? { cwd: io.cwd } : {}), timeoutMs: COMMAND_TIMEOUT_MS }),
+  file: async (named, want) => {
+    const path = resolvePath(named, io);
+    const f = Bun.file(path);
+    if (!(await f.exists())) return { path, state: "missing" };
+    return {
+      ...{ path, state: "read" },
+      ...(want.sha256 ? { sha256: new Bun.CryptoHasher("sha256").update(await f.arrayBuffer()).digest("hex") } : {}),
+      ...(want.text ? { text: await f.text() } : {}),
+    };
+  },
+});
+
 const dig = (v: unknown, path: readonly (string | number)[]): { readonly found: boolean; readonly value: unknown } => {
   let cur = v;
   for (const k of path) {
@@ -38,6 +78,16 @@ const short = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 120);
 
 export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}): Promise<Check> => {
   const s = signal.trim();
+  try {
+    return await judge(s, run, io);
+  } catch (e) {
+    if (!(e instanceof Unreached)) throw e;
+    return { signal: s, ok: false, unreached: true, detail: `not checkable now: ${short(e.message)}` };
+  }
+};
+
+const judge = async (s: string, run: Runner, io: SignalIo): Promise<Check> => {
+  const host = io.host ?? thisHost(run, io);
   let sig: Signal;
   try {
     sig = parseSignal(s);
@@ -72,9 +122,11 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
       };
     }
     case "command": {
-      const r = await run(sig.argv, { ...(io.cwd ? { cwd: io.cwd } : {}), ...limit });
+      const r = await host.command(sig.argv);
       if (r.code !== 0)
         return { signal: s, ok: false, detail: `exit ${r.code}: ${short(r.err || r.out) || "no output"}` };
+      if (sig.stdout && r.cut)
+        return { signal: s, ok: false, detail: `exit 0 but stdout is over the 8 MB that can be read back: print less` };
       if (sig.stdout && !sig.stdout.test(r.out))
         return {
           signal: s,
@@ -84,18 +136,18 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
       return { signal: s, ok: true, detail: sig.stdout ? `exit 0, stdout matches ${sig.stdout}` : "exit 0" };
     }
     case "file": {
-      const path = resolvePath(sig.path, io);
-      const f = Bun.file(path);
-      if (!(await f.exists())) return { signal: s, ok: false, detail: `missing: ${path}` };
-      if (sig.sha256) {
-        const got = new Bun.CryptoHasher("sha256").update(await f.arrayBuffer()).digest("hex");
-        if (got !== sig.sha256)
-          return { signal: s, ok: false, detail: `sha256 ${got.slice(0, 12)}… != ${sig.sha256.slice(0, 12)}…` };
-      }
+      const seen = await host.file(sig.path, { sha256: !!sig.sha256, text: !!sig.json });
+      const { path } = seen;
+      if (seen.state === "missing") return { signal: s, ok: false, detail: `missing: ${path}` };
+      if (seen.state === "unreadable")
+        return { signal: s, ok: false, detail: `unreadable: ${path}: ${short(seen.why)}` };
+      const { sha256: got = "", text = "" } = seen;
+      if (sig.sha256 && got !== sig.sha256)
+        return { signal: s, ok: false, detail: `sha256 ${got.slice(0, 12)}… != ${sig.sha256.slice(0, 12)}…` };
       if (sig.json) {
         let parsed: unknown;
         try {
-          parsed = JSON.parse(await f.text());
+          parsed = JSON.parse(text);
         } catch {
           return { signal: s, ok: false, detail: `not JSON: ${path}` };
         }
