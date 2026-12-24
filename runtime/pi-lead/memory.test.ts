@@ -125,3 +125,22 @@ test("an entry is recalled once however often it is logged, and also from the fa
   assert.deepEqual(found("hook latency failed"), [repeated]);
   assert.match(found("payment outage at checkout")[0], /checkout payment outage$/);
 });
+
+test("entries on the same ticket, pull request or thread come first, and at most three", async (t) => {
+  const { repo } = await setup(t);
+  const log = [
+    "- deploy release train friday deploy release train",
+    ...[1, 2, 3, 4].map((n) => `- IYEN-137 step ${n}`),
+    "- IYEN-1370 deploy release train friday",
+    "- merged https://github.com/o/r/pull/119 yesterday",
+    "- promised an answer in C0CGG4QJL92/1797842075.747429",
+  ];
+  await writeFile(join(repo, "notes/log.md"), note("work log", [...log, "- filler ".repeat(200)].join("\n")));
+  const found = (message: string) => recall(message, readNotes(repo).flatMap(passages)).map(({ text }) => text);
+  const ticket = found("IYEN-137 deploy release train friday");
+  assert.equal(ticket.length, 3);
+  assert.ok(ticket.every((text) => text.startsWith("- IYEN-137 step")));
+  assert.deepEqual(found("PR #119 deploy release train"), [log[6]]);
+  assert.deepEqual(found("ㅇㅇ\n1797842075.747429"), [log[7]]);
+  assert.deepEqual(found("https://x.slack.com/archives/C0CGG4QJL92/p1797842075747429"), [log[7]]);
+});
