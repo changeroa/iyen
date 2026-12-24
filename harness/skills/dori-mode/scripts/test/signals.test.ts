@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { claimDone, watchTick } from "../src/done-flow.ts";
@@ -140,6 +140,30 @@ test("a QA-only lane's claim is re-checked at close time: the lane says done, bu
   const after = await deps.registry.read("local-setup");
   expect(after && statusOf(after)).toBe("not-done");
   expect(after?.objection?.reasons[0]).toContain("exit 1");
+});
+
+test("a file here that cannot be read, or is not JSON, sends the done claim back with the reason", async () => {
+  const clock = fakeClock(Date.parse("2026-01-01T00:00:00Z"));
+  const deps = { ...depsFor(newWorld(), clock, state.dir), run, signalIo: { cwd: state.dir } };
+  const locked = join(state.dir, "locked.json");
+  writeFileSync(locked, "{}");
+  chmodSync(locked, 0);
+  writeFileSync(join(state.dir, "bad.json"), "{");
+  const signals = [
+    "file locked.json json:.a=1",
+    `file locked.json sha256=${"0".repeat(64)}`,
+    "file bad.json json:.a=1",
+  ];
+  for (const [i, done] of signals.entries()) {
+    const key = `unreadable-${i}`;
+    const lane = await adoptLane(deps, { key, title: "t", brief: "/b.md", done, pane: `w:p${i + 4}`, cwd: state.dir });
+    await claimDone(deps, lane, "report written");
+    clock.at += 6 * 60_000;
+    expect((await watchTick(deps)).at(-1)).toStartWith(`LANE_NOT_DONE ${key} `);
+    const after = await deps.registry.read(key);
+    expect(after && statusOf(after)).toBe("not-done");
+    expect(after?.objection?.reasons[0]).toContain(i < 2 ? `unreadable: ${locked}: ` : "not JSON: ");
+  }
 });
 
 test("checkDone reports every signal, so one passing signal never hides a failing one", async () => {

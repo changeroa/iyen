@@ -36,7 +36,6 @@ export class LaunchError extends Error {}
 // The first check is 20 s after start, then the screen and status are re-read every 10 s until `startupWaitSeconds`.
 const FIRST_CHECK_MS = 20_000;
 const RECHECK_MS = 10_000;
-const ready = (s: string | undefined): boolean => s === "idle" || s === "working";
 const unreported = (s: string | undefined): boolean => s === undefined || s === "unknown";
 // `goalMarker` is the agent's status text while a goal is active (omo: `Pursuing goal`). A lane that starts but never
 // sets its goal stops after its first turn, so a ready status alone is not a good start. The status line shares its row
@@ -182,6 +181,9 @@ const startupCheck = async (
   cwd: string,
 ): Promise<string> => {
   const pane = ref.id;
+  // `done` is hc's word for an agent that ended a turn and waits.
+  const ready = (s: string | undefined): boolean =>
+    s === "idle" || s === "working" || (ref.runtime === "hc" && s === "done");
   const started = deps.clock.now();
   await deps.clock.sleep(FIRST_CHECK_MS);
   if (await closedMeanwhile(deps, rts, ref, key)) return `STARTUP_DONE ${key}`;

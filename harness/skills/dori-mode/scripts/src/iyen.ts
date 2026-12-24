@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { HcRuntime } from "../../../../src/runtime/hc/index.ts";
 import { admitWorker, AdmissionError } from "../../../../../runtime/launch/admission.mjs";
 import { makeResourceProbes } from "../../../../../runtime/launch/netdata.mjs";
-import { ConfigError, expandHome, loadConfig } from "./config.ts";
+import { expandHome, loadConfig } from "./config.ts";
 import { underLock } from "./heavy-lock.ts";
 import { lead } from "./iyen-lead.ts";
 import { ensureIyenSpace } from "./iyen-space.ts";
@@ -14,6 +14,7 @@ import { installOutbox, outboxPaths } from "./outbox.ts";
 import { Registry } from "./registry.ts";
 import { ChosenRuntimes, realClock, run } from "./run.ts";
 import { isOpsCommand, opsUsageLines, runOps } from "./iyen-ops/index.ts";
+import { checkWorkerNames, shownCommand } from "./worker-commands.ts";
 
 const routes = { macmini: { hcName: "mac-mini" }, jomarchy: { hcName: "jomarchy" }, "oracle-1": {} };
 type Machine = keyof typeof routes;
@@ -79,9 +80,7 @@ async function runLaunch(rest: string[]) {
   // The lane record keeps this command, and the watch that uses it may run with another PATH.
   const hc = Bun.which(configuredHc) ?? configuredHc;
   const config = await loadConfig();
-  // A misspelt machine would quietly start the default command there.
-  const unknown = Object.keys(config.workerCommands ?? {}).find((name) => !isMachine(name));
-  if (unknown !== undefined) throw new ConfigError(`invalid workerCommands.${unknown}: unknown worker machine`);
+  checkWorkerNames(config.workerCommands, Object.keys(routes), policy);
   const workerCommand = config.workerCommands?.[machine]?.[agent];
   const checkAdmission = async () => {
     const evidence = await admitWorker({ task, machine, agent }, policy, makeResourceProbes({ hc, routes }));
@@ -90,7 +89,8 @@ async function runLaunch(rest: string[]) {
     return evidence;
   };
   if (values["dry-run"]) {
-    console.log(JSON.stringify({ dryRun: true, admitted: true, evidence: await checkAdmission() }));
+    const command = shownCommand(workerCommand, model ?? config.defaultModel);
+    console.log(JSON.stringify({ dryRun: true, admitted: true, command, evidence: await checkAdmission() }));
     return;
   }
   if (!title || !brief || !done) throw new Error(launchUsage);

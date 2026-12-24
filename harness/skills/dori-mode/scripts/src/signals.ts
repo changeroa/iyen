@@ -57,11 +57,15 @@ const thisHost = (run: Runner, io: SignalIo): SignalHost => ({
     const path = resolvePath(named, io);
     const f = Bun.file(path);
     if (!(await f.exists())) return { path, state: "missing" };
-    return {
-      ...{ path, state: "read" },
-      ...(want.sha256 ? { sha256: new Bun.CryptoHasher("sha256").update(await f.arrayBuffer()).digest("hex") } : {}),
-      ...(want.text ? { text: await f.text() } : {}),
-    };
+    try {
+      return {
+        ...{ path, state: "read" },
+        ...(want.sha256 ? { sha256: new Bun.CryptoHasher("sha256").update(await f.arrayBuffer()).digest("hex") } : {}),
+        ...(want.text ? { text: await f.text() } : {}),
+      };
+    } catch (e) {
+      return { path, state: "unreadable", why: e instanceof Error ? e.message : String(e) };
+    }
   },
 });
 
