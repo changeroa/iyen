@@ -31,7 +31,7 @@ async function setup(t: TestContext, status: object, leadTransport = "pi", call 
   await put("status.json", JSON.stringify(status));
   await put("call.jsonl", call);
   await put("version", "1.11.0\n");
-  await program("claude", 'if [ "$1" = auth ]; then cat "$HOME/status.json"; else cat "$HOME/call.jsonl"; fi');
+  await program("claude", 'echo "$1 key=${ANTHROPIC_API_KEY-} bedrock=${CLAUDE_CODE_USE_BEDROCK-}" >> "$HOME/claude.calls"; if [ "$1" = auth ]; then cat "$HOME/status.json"; else cat "$HOME/call.jsonl"; fi');
   await program("pi", '[ "$1" = --version ] && exec cat "$HOME/version"; env > "$HOME/pi.env"; echo "$@" > "$HOME/pi.args"; exit 7');
   const env = {
     HOME: home,
@@ -53,6 +53,7 @@ test("a subscribed lead starts without any billed credential and passes on pi's 
   const h = await setup(t, SUBSCRIBED);
   const { code, stderr } = await h.run();
   assert.equal(code, 7, stderr);
+  assert.equal(await h.read("claude.calls"), "auth key= bedrock=\n-p key= bedrock=\n");
   assert.doesNotMatch(await h.read("pi.env"), /ANTHROPIC_|CLAUDE_CODE_USE_/);
   assert.ok((await h.read("pi.env")).split("\n").includes(`LEAD_NODE=${process.execPath}`));
   const args = await h.read("pi.args");
@@ -89,11 +90,13 @@ for (const [name, status, reason] of [
 for (const [name, call, reason] of [
   ["extra usage that is allowed", answer("allowed"), /extra usage is not confirmed off \(allowed\)/],
   ["extra usage that is not reported", answer(), /not reported/],
+  ["an expired login", answer("rejected", { is_error: true, result: "OAuth token has expired" }), /token has expired/],
   ["a used-up plan", answer("rejected", { is_error: true, result: "You've hit your limit" }), /hit your limit/],
 ] as const)
   test(`${name} stops the start and records why`, async (t) => {
     const h = await setup(t, SUBSCRIBED, "pi", call);
     assert.equal((await h.run()).code, 1);
+    assert.equal(await h.read("claude.calls"), "auth key= bedrock=\n-p key= bedrock=\n");
     await assert.rejects(h.read("pi.args"), { code: "ENOENT" });
     assert.match(JSON.parse(await h.read(".dori/state/unified-inbox/lead-halt.json")).reason, reason);
   });

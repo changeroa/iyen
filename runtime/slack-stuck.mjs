@@ -1,6 +1,6 @@
 import {joinPoint} from './aspects/index.mjs';
 import {readFile} from 'node:fs/promises';
-import {homedir} from 'node:os';
+import {homedir,hostname} from 'node:os';
 import {setDefaultAutoSelectFamily} from 'node:net';
 import {setDefaultResultOrder} from 'node:dns';
 // The Mac's IPv6 route to api.telegram.org is dead and Node's 250 ms family fallback times out first; use IPv4 as telegram-common does.
@@ -75,9 +75,16 @@ const labels={
  processing:'접수했지만 완료되지 않음',
  lead_halted:'Claude 구독 호출이 실패해 멈춤'
 };
+// The reasons come from pi-lead/start.ts and, while the lead runs, from Claude Code itself. The dispatcher runs on the lead's device.
+const SIGNED_OUT=/not logged in|login expired|please run \/login|failed to authenticate|authentication_failed|oauth (?:access )?token (?:has )?(?:been )?(?:expired|revoked)/i;
+function signIn(reason){
+ const how='• 할 일: '+hostname()+' 기기에서 `claude`를 실행하고 `/login`으로 ';
+ if(/without a subscription/.test(reason))return how+'Claude 구독이 있는 계정에 로그인해 주세요.\n';
+ return SIGNED_OUT.test(reason)?how+'다시 로그인해 주세요.\n':'';
+}
 export function alertText(id,reason,minutes,pane,detail){
  if(reason==='lead_restart_failed')return '[수신 알림·자동] 이연이를 다시 시작하지 못했어요.\n• 이유: '+detail+'\n• 그동안 온 메시지는 수신함에 남고, 이연이가 켜지면 전달돼요.';
- if(reason==='lead_halted')return '[수신 알림·자동] 이연이가 '+minutes+'분째 멈춰 있어요.\n• 상태: '+labels[reason]+'\n• 이유: '+detail+'\n• 다른 계정이나 토큰 과금으로 넘어가지 않습니다. 호출이 다시 되면 멈춘 일을 스스로 이어 갑니다.';
+ if(reason==='lead_halted')return '[수신 알림·자동] 이연이가 '+minutes+'분째 멈춰 있어요.\n• 상태: '+labels[reason]+'\n• 이유: '+detail+'\n'+signIn(detail)+'• 다른 계정이나 토큰 과금으로 넘어가지 않습니다. 리드가 켜져 있으면 호출이 다시 될 때 멈춘 일을 스스로 이어 갑니다. 시작하다 멈춘 경우에는 원인을 해결한 뒤 `iyen lead restart --reason 재시작`으로 켜 주세요.';
  return '[수신 알림·자동] Slack 메시지 '+id+'가 '+minutes+'분째 처리되지 않고 있어요.\n• 상태: '+(labels[reason]??reason)+'\n• 이연이 창('+pane+') 입력창에 글이 남아 있거나 작업이 멈췄을 수 있어요.';
 }
 

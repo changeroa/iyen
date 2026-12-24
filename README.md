@@ -11,6 +11,25 @@
 
 Workers report to the lead through the [existing unified inbox](docs/UNIFIED-INBOX.md). The historical `iyen pi --on` command is not in the live tree; the old Pi runtime is preserved under the `codex-runtime-archive` tag.
 
+## Opt in to Claude subscription
+
+The optional `anthropic-subscription/sonnet` provider uses Claude Code 2.1.337 and a device-local Claude login. Install on each worker host from the same Iyen checkout. Use a dedicated Claude config directory so ordinary Claude CLI settings and plugins do not carry over:
+
+```sh
+cfg="$HOME/.config/iyen/claude-subscription"
+mkdir -p "$cfg/login"
+chmod 700 "$cfg" "$cfg/login"
+cp runtime/pi-subscription/provider.mjs "$cfg/provider.mjs"
+npm install --prefix "$cfg" --save-exact @anthropic-ai/claude-code@2.1.337
+# Locally, in a shell without Anthropic keys, OAuth overrides or routing overrides:
+CLAUDE_CONFIG_DIR="$cfg/login" "$cfg/node_modules/.bin/claude" auth login
+```
+
+Before any model call, verify the active subscription and **Extra usage off** in Claude Usage for the signed-in account. Only after verifying both, create or refresh the owner-only local confirmation with `(umask 077; touch "$cfg/extra-usage-off")`. It expires after 24 hours. This is a local operator confirmation, not a live billing check; remove it before switching accounts or changing billing settings. Do not copy credentials or enable this option when the billing conditions cannot be verified. Hosts with managed Claude Code configuration are not supported by this adapter.
+
+- To opt in for one delegated task, set `IYEN_PI_WORKER_PROVIDER=anthropic-subscription` alongside `IYEN_PI_WORKER_MACHINE` in the example below. Leave it unset to retain the existing Pi model and provider. The new provider never falls back to another model or the direct Anthropic API.
+- A successful subscription worker receipt includes the task ID, start time, provider, and Claude Code session ID. Use the ID and time to correlate the run with Claude-side usage or billing evidence before marking it verified. The receipt alone cannot prove how Claude billed the run. Keep account identifiers and raw auth output out of shared records.
+
 ## Delegate a read-only task to Pi
 
 From the checkout on the Dori lead host, pass a new UUID, an absolute checkout path on the worker, a Skillar `skill://.../SKILL.md` resource URI, and a JSON task:
@@ -20,7 +39,7 @@ IYEN_PI_WORKER_MACHINE=worker bin/pi-worker "$TASK_ID" "$REMOTE_CHECKOUT" "$SKIL
   '{"goal":"Identify supported runtimes","rules":"Read only the Supported runtimes section","done":"Name OmO and upstream Pi with an exact line for each","files":["README.md"]}'
 ```
 
-- `goal`, `rules`, and `done` are required. `files` lists 1-8 distinct checkout-relative paths, with at most 48 KiB of UTF-8 source in total. Only regular files are read; symlinks, traversal and `.git` paths are rejected. Pi receives the named sources but has no filesystem tools, shell tools, extensions or MCP servers. Delegate only sources that can be sent to the configured model provider.
+- `goal`, `rules`, and `done` are required. `files` lists 1-8 distinct checkout-relative paths, with at most 48 KiB of UTF-8 source in total. Only regular files are read; symlinks, traversal and `.git` paths are rejected. Pi receives the named sources but has no filesystem tools, shell tools or MCP servers. Extension discovery is disabled; the subscription path loads only its explicit provider adapter. Delegate only sources that can be sent to the configured model provider.
 - `worker` is an already-paired Herdr Core alias. The worker needs Linux with `/proc` mounted, Node.js 22 or newer, upstream Pi 1.10.0 on its login shell path, and an authenticated Pi provider. The lead needs Node.js and `hc` (or an existing executable selected with `IYEN_HC_BIN`).
 - On the worker, provide a read-only Skillar credential via `IYEN_PI_SKILLAR_READ_TOKEN` or the worker account's private `~/.config/iyen/pi-worker-skillar.token` file (owned by that account, mode `0600`). The credential is not passed to Pi. The worker reads the requested skill before passing sources to Pi.
 - A `done` report has a summary and 1-8 citations (`file`, one-based `line`, exact full line `text`). The worker verifies the quotes against the lines supplied to Pi. The lead decides whether the answer meets the task's completion criteria. A `blocker` has the cause and an action to resume.

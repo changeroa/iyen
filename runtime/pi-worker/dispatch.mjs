@@ -17,7 +17,7 @@ function validate(id, checkout, skillUri) {
   }
 }
 
-function receipt(response, { id, machine, skillUri, task }) {
+function receipt(response, { id, machine, skillUri, task, provider }) {
   const prefix = machine + '/';
   if (response.wait?.reason !== 'exit' || response.wait.exit_code !== 0 ||
       typeof response.address !== 'string' || !response.address.startsWith(prefix) ||
@@ -32,6 +32,17 @@ function receipt(response, { id, machine, skillUri, task }) {
     return { ...metadata, reason: result.reason, resume: result.resume };
   }
   if (result.status === 'completed' && lines.includes(`IYEN_PI_SKILL_READ ${id} ${skillUri}`)) {
+    if (provider) {
+      const started = lines.filter((line) => line.startsWith(`IYEN_PI_PROVIDER ${id} ${provider} `));
+      const sessions = lines.filter((line) => line.startsWith(`IYEN_CLAUDE_RECEIPT ${id} `));
+      const startedAt = started[0]?.split(' ').at(-1);
+      const [, , version, sessionId] = sessions[0]?.split(' ') ?? [];
+      if (started.length !== 1 || sessions.length !== 1 || !Number.isFinite(Date.parse(startedAt)) ||
+          version !== '2.1.337' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId)) {
+        throw new Error('No unambiguous Claude session receipt');
+      }
+      Object.assign(metadata, { provider, startedAt, claude: { version, sessionId } });
+    }
     return { ...metadata, ...readCompletion(result, task.files) };
   }
   throw new Error('Invalid worker result');
@@ -42,7 +53,11 @@ async function dispatch(id, checkout, skillUri, task) {
   const dir = inboxDir();
   const machine = process.env.IYEN_PI_WORKER_MACHINE;
   if (!machine || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(machine)) throw new Error('Set IYEN_PI_WORKER_MACHINE to the configured Herdr machine alias');
-  const request = { id, checkout, skillUri, machine, task };
+  const provider = process.env.IYEN_PI_WORKER_PROVIDER;
+  if (provider !== undefined && provider !== 'anthropic-subscription') {
+    throw new Error('Set IYEN_PI_WORKER_PROVIDER to anthropic-subscription or leave it unset');
+  }
+  const request = { id, checkout, skillUri, machine, task, ...(provider ? { provider } : {}) };
   // Ship the shared contract with the worker; the remote host need not install Iyen.
   const source = (await readFile(new URL('./request.mjs', import.meta.url), 'utf8')) + '\n' + await readFile(worker, 'utf8');
   const event = { source: 'lane', id: `pi-${id}`, taskId: id, request, status: 'reserved', class: 'notice', at: new Date().toISOString() };
