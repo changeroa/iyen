@@ -208,3 +208,34 @@ test("on hc, a program that has not reported a status yet is waited for, and one
     );
   }
 });
+
+test("on hc, pi counts as started once it reports itself ready, with no goal marker; omo still needs its goal", async () => {
+  // Given the default goal marker and hc, where pi reports its own status (OSC 7501, `status.app` "pi") but has no goal mode.
+  const brief = join(state.dir, "brief.md");
+  writeFileSync(brief, "# brief\n");
+  const launch = async (key: string, after: Partial<HcTerm>) => {
+    world = newWorld();
+    const base = depsFor(world, { ...fakeClock(T0), sleep: async () => {} }, state.dir, { runtime: "hc" });
+    const run = async (argv: readonly string[]) => {
+      const ran = await base.run(argv);
+      const term = argv[2] === "send" ? world.terminals[argv[3] ?? ""] : undefined;
+      if (term) Object.assign(term, after);
+      return ran;
+    };
+    return (await launchLane({ ...base, run }, { key, title: "t", brief, done: "closed acme/app#3" })).startup;
+  };
+  const PI = { name: "pi", argv: ["pi"], pid: 4343 };
+  const piScreen = " Reading the brief\n ~/repo (main)  claude-opus-5-5";
+  // Then a pi that reports working is a good start, though no goal marker ever shows.
+  expect(await launch("pi-ready", { foreground: PI, status: { state: "working", app: "pi" }, screen: piScreen })).toBe(
+    "STARTUP_OK pi-ready t1",
+  );
+  // A pi that never reports ready is never OK.
+  expect(await launch("pi-never", { foreground: PI, status: null, screen: piScreen })).toStartWith(
+    "STARTUP_UNCONFIRMED pi-never t1: no ready agent status",
+  );
+  // And omo with no goal shown still ends with STARTUP_NO_GOAL.
+  expect(
+    await launch("omo-no-goal", { foreground: OMO, status: { state: "idle", app: "omo" }, screen: "❯ " }),
+  ).toStartWith("STARTUP_NO_GOAL omo-no-goal t1");
+});
