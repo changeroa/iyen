@@ -10,20 +10,31 @@ import { underLock } from "./heavy-lock.ts";
 import { launchLane } from "./launch.ts";
 import { Registry } from "./registry.ts";
 import { ChosenRuntimes, realClock, run } from "./run.ts";
+import { isOpsCommand, opsUsageLines, runOps } from "./iyen-ops/index.ts";
 
 const routes = { macmini: { hcName: "mac-mini" }, jomarchy: { hcName: "jomarchy" }, "oracle-1": {} };
 type Machine = keyof typeof routes;
 const isMachine = (value: string): value is Machine => Object.hasOwn(routes, value);
-const usage =
+const launchUsage =
   "iyen launch <key> --task TASK --machine MACHINE --agent AGENT (--dry-run | --title TITLE --brief FILE --done DONE [--thread REF] [--cwd DIR] [--model MODEL])";
 
-async function main(args: string[]) {
-  const [command, ...rest] = args;
-  if (command === "--help" || (command === "launch" && rest.includes("--help"))) {
-    console.log(usage);
-    return;
-  }
-  if (command !== "launch") throw new Error(`Lead entry point is not configured in this draft. ${usage}`);
+function printUsage() {
+  const lines = [
+    "iyen — operate the iyen pi-lead and worker lanes",
+    "",
+    "usage: iyen <command> [args]",
+    "",
+    "commands:",
+    "  launch   Start a worker lane on a target machine",
+    ...opsUsageLines(),
+    "",
+    "  help, -h, --help               show this message",
+    "  launch --help                  show launch arguments",
+  ];
+  console.log(lines.join("\n"));
+}
+
+async function runLaunch(rest: string[]) {
   const { positionals, values } = parseArgs({
     args: rest,
     allowPositionals: true,
@@ -42,7 +53,7 @@ async function main(args: string[]) {
   });
   const { task, machine, agent, title, brief, done, thread, cwd, model } = values;
   const [key] = positionals;
-  if (positionals.length !== 1 || !key || !task || !machine || !agent) throw new Error(usage);
+  if (positionals.length !== 1 || !key || !task || !machine || !agent) throw new Error(launchUsage);
   if (!isMachine(machine)) throw new AdmissionError("POLICY_DENIED", "Unknown worker machine");
   let policy: unknown;
   try {
@@ -66,7 +77,7 @@ async function main(args: string[]) {
     console.log(JSON.stringify({ dryRun: true, admitted: true, evidence: await checkAdmission() }));
     return;
   }
-  if (!title || !brief || !done) throw new Error(usage);
+  if (!title || !brief || !done) throw new Error(launchUsage);
   const config = await loadConfig();
   const lockDir = join(config.stateDir, "iyen-worker-launch");
   await mkdir(lockDir, { recursive: true, mode: 0o700 });
@@ -135,6 +146,36 @@ async function main(args: string[]) {
     );
     if (!/^STARTUP_(OK|DONE)\b/.test(result.startup)) process.exitCode = 3;
   });
+}
+
+async function main(args: string[]) {
+  const [command, ...rest] = args;
+  if (!command || command === "help" || command === "-h" || command === "--help") {
+    printUsage();
+    return;
+  }
+  if (command === "launch") {
+    if (rest.includes("--help")) {
+      console.log(launchUsage);
+      return;
+    }
+    return runLaunch(rest);
+  }
+  if (isOpsCommand(command)) {
+    // Ops commands report errors in plain text and return their own exit code; they do not fall into the
+    // launch-side JSON error wrapper.
+    try {
+      const code = await runOps(command, rest);
+      if (code !== 0) process.exitCode = code;
+    } catch (error) {
+      console.error(`iyen ${command}: ${(error as Error).stack ?? (error as Error).message ?? error}`);
+      process.exitCode = 2;
+    }
+    return;
+  }
+  console.error(`iyen: no such command: ${command}`);
+  printUsage();
+  process.exitCode = 1;
 }
 
 if (import.meta.main) {
