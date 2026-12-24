@@ -65,7 +65,7 @@ test('a failed restart is reported with its reason, not as a stuck message',()=>
 
 const halted=reason=>alertText('lead-halt','lead_halted',5,'lead',reason);
 const haltedWith=(reason,action='')=>'[수신 알림·자동] 이연이가 5분째 멈춰 있어요.\n• 상태: Claude 구독 호출이 실패해 멈춤\n• 이유: '+reason+'\n'+action+
- '• 다른 계정이나 토큰 과금으로 넘어가지 않습니다. 호출이 다시 되면 멈춘 일을 스스로 이어 갑니다.';
+ '• 다른 계정이나 토큰 과금으로 넘어가지 않습니다. 리드가 켜져 있으면 호출이 다시 될 때 멈춘 일을 스스로 이어 갑니다. 시작하다 멈춘 경우에는 원인을 해결한 뒤 `iyen lead restart --reason 재시작`으로 켜 주세요.';
 const SIGN_IN='• 할 일: '+hostname()+' 기기에서 `claude`를 실행하고 `/login`으로 다시 로그인해 주세요.\n';
 const SUBSCRIBE='• 할 일: '+hostname()+' 기기에서 `claude`를 실행하고 `/login`으로 Claude 구독이 있는 계정에 로그인해 주세요.\n';
 const refused=result=>extraUsageProblem(JSON.stringify({type:'result',is_error:true,result}));

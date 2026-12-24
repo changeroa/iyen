@@ -84,7 +84,7 @@ function signIn(reason){
 }
 export function alertText(id,reason,minutes,pane,detail){
  if(reason==='lead_restart_failed')return '[수신 알림·자동] 이연이를 다시 시작하지 못했어요.\n• 이유: '+detail+'\n• 그동안 온 메시지는 수신함에 남고, 이연이가 켜지면 전달돼요.';
- if(reason==='lead_halted')return '[수신 알림·자동] 이연이가 '+minutes+'분째 멈춰 있어요.\n• 상태: '+labels[reason]+'\n• 이유: '+detail+'\n'+signIn(detail)+'• 다른 계정이나 토큰 과금으로 넘어가지 않습니다. 호출이 다시 되면 멈춘 일을 스스로 이어 갑니다.';
+ if(reason==='lead_halted')return '[수신 알림·자동] 이연이가 '+minutes+'분째 멈춰 있어요.\n• 상태: '+labels[reason]+'\n• 이유: '+detail+'\n'+signIn(detail)+'• 다른 계정이나 토큰 과금으로 넘어가지 않습니다. 리드가 켜져 있으면 호출이 다시 될 때 멈춘 일을 스스로 이어 갑니다. 시작하다 멈춘 경우에는 원인을 해결한 뒤 `iyen lead restart --reason 재시작`으로 켜 주세요.';
  return '[수신 알림·자동] Slack 메시지 '+id+'가 '+minutes+'분째 처리되지 않고 있어요.\n• 상태: '+(labels[reason]??reason)+'\n• 이연이 창('+pane+') 입력창에 글이 남아 있거나 작업이 멈췄을 수 있어요.';
 }
 
