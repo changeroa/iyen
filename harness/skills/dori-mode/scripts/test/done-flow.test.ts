@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
+import { writeFileSync } from "node:fs";
+
 import { claimDone, closeLane, objectDone, watchTick } from "../src/done-flow.ts";
 import { type Lane, statusOf } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, sent, withState, type World, WT } from "./fakes.ts";
@@ -199,4 +201,26 @@ test("the network checks of a claim and the thread hook have a time limit", asyn
   expect((await closeLane({ ...deps, run }, { ...lane, done }, "note")).closed).toBe(true);
   for (const call of ["gh pr", "gh issue", "npm view", "notify chat:team/123"])
     expect([call, limits.get(call)]).toEqual([call, expect.any(Number)]);
+});
+
+test("a broken lane record does not stop the claims of the others", async () => {
+  await claimDone(at(T0), lane, "merged acme/app#1");
+  writeFileSync(at(T0).registry.path("broken"), "{");
+  expect((await watchTick(at(T0 + 6 * MIN))).at(-1)).toStartWith("LANE_CLOSED demo-lane");
+});
+
+test("an error that lasts is named once, and again after the lane claims anew", async () => {
+  await claimDone(at(T0), lane, "merged acme/app#1");
+  const told = new Map<string, string>();
+  const tick = async (minutes: number, out = "<html>") => {
+    const deps = at(T0 + minutes * MIN);
+    const run: typeof deps.run = async (argv, opts) =>
+      argv[0] === "gh" && argv[1] === "pr" ? { code: 0, out, err: "" } : deps.run(argv, opts);
+    return (await watchTick({ ...deps, run }, new Set(), told)).map((line) => line.split(" ")[0]);
+  };
+  expect(await tick(6)).toEqual(["LANE_DONE_CLAIMED", "LANE_WATCH_WARN"]);
+  expect(await tick(7)).toEqual([]);
+  expect(await tick(8, "{}")).toEqual(["LANE_NOT_DONE"]);
+  await claimDone(at(T0 + 9 * MIN), (await at(T0).registry.read("demo-lane")) ?? lane, "again");
+  expect(await tick(15)).toEqual(["LANE_DONE_CLAIMED", "LANE_WATCH_WARN"]);
 });

@@ -198,3 +198,22 @@ test("a local hc that does not answer leaves the claim as it is, and nothing is 
   expect(limits).toEqual([expect.any(Number)]);
   expect((await deps().registry.read("demo-lane"))?.status).toBe("done-claimed");
 });
+
+test("a claim whose checks passed is closed although hc stops answering right after the first look at its terminal", async () => {
+  const claim = { at: "2026-01-01T11:00:00.000Z", evidence: "e", emitted: true };
+  world.terminals = { t7: hcTerm({ labels: { "dori.lane": "demo-lane" } }) };
+  await deps().registry.write({
+    ...lane,
+    ...{ pane: "t7", sessionRef: { runtime: "hc", id: "t7" }, reportProtocol: "jsonl-v1" },
+    ...{ status: "done-claimed", claim },
+  });
+  let looks = 0;
+  const run: FlowDeps["run"] = async (argv, opts) =>
+    argv[0] === "hc" && argv.includes("get") && ++looks > 1
+      ? { code: 124, out: "", err: "killed after 20000 ms (timeout)" }
+      : deps().run(argv, opts);
+  const lines = [...(await watchTick({ ...deps(), run })), ...(await watchTick({ ...deps(), run }))];
+  expect(lines.map((line) => line.split(" ")[0])).toEqual(["LANE_CLOSED"]);
+  expect(looks).toBeGreaterThan(1);
+  expect((await deps().registry.read("demo-lane"))?.status).toBe("closed");
+});
