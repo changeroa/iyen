@@ -12,6 +12,24 @@ test('period comes from the interval or the calendar shape', () => {
   assert.equal(periodSeconds({KeepAlive: true}), null);
 });
 
+test('several runs a day take the longest gap between run times, midnight included', () => {
+  const at = (...times) => ({StartCalendarInterval: times.map(([Hour, Minute]) => ({Hour, Minute}))});
+  assert.equal(periodSeconds(at([17, 55], [11, 55], [14, 55])), 18 * 3600);
+  assert.equal(periodSeconds(at([0, 0], [1, 0], [23, 0])), 22 * 3600);
+  assert.equal(periodSeconds(at([9, 0], [21, 0])), 12 * 3600);
+  assert.equal(periodSeconds({StartCalendarInterval: Array.from({length: 24}, (_, Hour) => ({Hour, Minute: 5}))}), 3600);
+  assert.equal(periodSeconds({StartCalendarInterval: {Day: 1, Hour: 9}}), 31 * 86400);
+});
+
+test('an uneven schedule is stale only after twice its longest gap plus the grace', () => {
+  const period = periodSeconds({StartCalendarInterval: [{Hour: 11, Minute: 55}, {Hour: 14, Minute: 55}, {Hour: 17, Minute: 55}]});
+  const job = {name: 'reels', label: 'x', loaded: true, period, lastRunAt: kst('2026-12-24T17:55:00')};
+  const kinds = now => detect(job, kst(now), []).map(p => p.kind);
+  assert.deepEqual(kinds('2026-12-25T11:54:00'), []);
+  assert.deepEqual(kinds('2026-12-26T06:00:00'), []);
+  assert.deepEqual(kinds('2026-12-26T06:00:01'), ['stale']);
+});
+
 const runLog = [
   '2026-12-18 06:30:03 [job] start (kind=agent force=no)',
   '2026-12-18 06:31:03 [job] FAIL: no_available_model: anthropic-subscription: probe_timeout until 2026-12-17T21:35:00.000Z (log /x/20261218T063003.log)',

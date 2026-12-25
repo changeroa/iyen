@@ -30,7 +30,11 @@ export function periodSeconds(plist) {
   const list = Array.isArray(cal) ? cal : [cal];
   if (list.some(c => c.Day !== undefined)) return 31 * 86400;
   if (list.some(c => c.Weekday !== undefined)) return 7 * 86400;
-  if (list.some(c => c.Hour !== undefined)) return 86400 / new Set(list.map(c => c.Hour)).size;
+  if (list.some(c => c.Hour !== undefined)) {
+    // Longest gap between the day's run times, midnight included: uneven schedules rest longer than 86400/n.
+    const at = [...new Set(list.flatMap(c => (c.Hour === undefined ? [...Array(24).keys()] : [c.Hour]).map(h => h * 3600 + (c.Minute ?? 0) * 60)))].sort((a, b) => a - b);
+    return Math.max(...at.map((t, i) => (at[i + 1] ?? at[0] + 86400) - t));
+  }
   return 3600 / Math.max(1, new Set(list.map(c => c.Minute ?? 0)).size);
 }
 
