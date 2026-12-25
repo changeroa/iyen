@@ -4,6 +4,16 @@ A lane is one agent session doing one job in its own herdr tab or hc terminal. Y
 
 ## Launching
 
+With a spawn policy configured, open every lane with `iyen launch`. It checks the policy and the machine's memory, disk, load and session count first, and starts nothing when one of them does not allow it:
+
+```sh
+iyen launch fix-login --task default --machine <machine> --agent pi --title "Fix the login redirect loop" \
+  --brief ~/briefs/fix-login.md --done "merged acme/app#412; closed acme/app#398" \
+  --thread "telegram:<chat>/<topic>" --cwd <folder on that machine>
+```
+
+Without a spawn policy, use `dori launch`:
+
 ```sh
 dori launch fix-login --title "Fix the login redirect loop" \
   --brief ~/briefs/fix-login.md --done "merged acme/app#412; closed acme/app#398" \
@@ -14,7 +24,7 @@ dori launch fix-login --title "Fix the login redirect loop" \
 
 Write the brief like a careful prompt:
 
-- open with the keywords you would type yourself (for example `ulw set goal and work`);
+- open with the keywords you would type yourself (for example `ulw set goal and work`); a brief for omo has to state a goal, or the launch reports `STARTUP_NO_GOAL` and the lane stops after its first turn;
 - where the code is and what has been learned so far;
 - the ideal end state, from the point of view of whoever uses the result;
 - what not to touch;

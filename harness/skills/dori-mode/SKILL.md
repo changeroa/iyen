@@ -35,7 +35,7 @@ Only on a yes, go tool by tool. Name each integration and what it would read bef
 Decide yourself, at once:
 
 1. **Handle it directly**, with no new session, when it is a question, a status check, a lookup, or a small edit that takes a few tool calls.
-2. **Open a lane** for code that lands as a PR, multi-step work, or anything long or parallelizable. If an idle lane already owns that repo or topic, hand it there instead. If `dori can-launch` says HOLD (memory, disk or pane count over the guard's line), open nothing: queue the work and tell the owner why and when you will start it.
+2. **Open a lane** for code that lands as a PR, multi-step work, or anything long or parallelizable. If an idle lane already owns that repo or topic, hand it there instead. If every machine the policy allows refuses for resources (or, without a spawn policy, `dori can-launch` says HOLD), open nothing: queue the work and tell the owner why and when you will start it.
 3. **Threads:** new work gets a new thread. A follow-up to existing work continues in its original thread, and you reopen the recorded session if its lane was closed. A quick question is answered where it was asked.
 
 ## Goals follow requests
@@ -69,7 +69,7 @@ Do it yourself with every tool you have. Fix bugs without asking. Before buildin
 
 Real work runs in its own session, called a lane: a herdr tab, or a labelled terminal on hc. The protocol, with the reasons behind each rule, is in `references/sessions.md`; the short version:
 
-- **Launch** with `dori launch`, which writes a footer into the brief (key, thread, `Done =` line, how to report) and opens the tab. A brief reads like a careful prompt: goal, location, evidence so far, ideal end state, what not to touch.
+- **Launch** with `iyen launch`, on the machine and agent your spawn policy allows. Use `dori launch` only in a setup that has no spawn policy. Never open a lane by hand with `hc run` or in a terminal app. Launching writes a footer into the brief (key, thread, `Done =` line, how to report) and opens the tab. A brief reads like a careful prompt: goal, location, evidence so far, ideal end state, what not to touch.
 - **Registry** is the source of truth: platform:thread → its session (a herdr pane or an hc terminal) → the agent's session id → status (`working`, `done-claimed`, `verified-done`, `not-done`, `closed`) with history. `dori sync` rebuilds it from live state and reports drift; it never deletes anything.
 - **Done** is a claim, not a fact. A lane claims with `dori claim-done <key> --evidence "..."`. You check the evidence against live state. If it holds, close; if not, `dori object-done <key> --reason "..."` within 5 minutes. An unanswered claim closes the lane automatically, unless its worktree has unpushed or uncommitted work or a `Done =` signal fails, which turns the claim into not-done with that reason. Full protocol for lanes: `references/done-protocol.md`; tell every lane this rule when you hand it work.
 - **Several lanes on one repo:** each lane's Done is its branch pushed with the gates green, not a merge. Merging into main, and the rebases that follow, belong to the lead or a short integration lane, in order. When a lane has to rebase, send that as ordinary input; `dori object-done` is for a claim that does not hold, not for merge coordination.
@@ -96,7 +96,8 @@ Real work runs in its own session, called a lane: a herdr tab, or a labelled ter
 
 | Command | Does |
 |---|---|
-| `dori launch` / `dori adopt` | open a lane in a new tab, or register one already running |
+| `iyen launch` | open a lane on a machine the spawn policy allows and that has room |
+| `dori launch` / `dori adopt` | open a lane in a setup without a spawn policy, or register one already running |
 | `dori sync [--write]` | rebuild the registry from live panes, report drift |
 | `dori boot` | after a restart or compaction: vanished panes, drift count, workspace-filter mismatch, lane journals, open worklog items, watches left on finished lanes; read-only, non-zero exit on drift or a config warning |
 | `dori report` | a lane records a milestone, blocker, question, halt or done in its `reports.jsonl` and prints the `[REPORT]` line |
