@@ -21,7 +21,7 @@ const waiting = issue(1, {name: 'In Review', type: 'started'}, [LABEL], [questio
 const moving = issue(2, {name: 'In Progress', type: 'started'}, []);
 const page = nodes => ({pageInfo: {hasNextPage: false}, nodes});
 
-async function sync(t, script, linear, {explain = {}, worklog = [], terms = {없는표현: '일반'}, isPrivate = false, laneKey = 'demo', blocker = '승인이 필요해요', laneTitle = '동기화 점검', brief = '보드 동기화 점검'} = {}) {
+async function sync(t, script, linear, {explain = {}, worklog = [], terms = {없는표현: '일반'}, isPrivate = false, laneKey = 'demo', blocker = '승인이 필요해요', laneTitle = '동기화 점검', brief = '보드 동기화 점검', remote = {}, hub} = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'dui-sync-')));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const file = async (name, value) => {
@@ -31,12 +31,21 @@ async function sync(t, script, linear, {explain = {}, worklog = [], terms = {없
   await cp(import.meta.dirname, join(dir, 'runtime'), {recursive: true});
   await mkdir(join(dir, 'lanes/demo'), {recursive: true});
   await mkdir(join(dir, 'bin'));
-  await file('bin/herdr-core', '#!/bin/sh\necho \'{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"finished"}]}\'\n');
+  await file('bin/herdr-core', '#!/bin/sh\necho \'{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"finished"},{"address":"hub/t6","state":"live"}]}\'\n');
   await chmod(join(dir, 'bin/herdr-core'), 0o755);
   const lane = {title: laneTitle, thread: 'slack:C000TEST/1700000000.000100', openedAt: at, status: 'working'};
   await file('lanes/demo.json', {...lane, key: laneKey, pane: 't1', brief: await file('brief.md', `# ${brief}\n`)});
   await file('lanes/gone.json', {...lane, key: 'gone', pane: 't2', brief: ''});
   await file('lanes/demo/reports.jsonl', JSON.stringify({type: 'report', kind: 'blocker', text: blocker, at}) + '\n');
+  // A hub that is not given does not answer.
+  const hc = await file('bin/hub-hc', `#!/bin/sh\necho "$*" >> '${join(dir, 'hub-calls')}'\n${hub ? `cat '${await file('hub.json', hub)}'` : 'exit 5'}\n`);
+  await chmod(hc, 0o755);
+  await file('hub-calls', '');
+  for (const [key, {pane, id = pane, kind, ...more}] of Object.entries(remote)) {
+    await file(`lanes/${key}.json`, {...lane, key, pane, hcTerminal: pane, sessionRef: {runtime: 'hc', id: pane, hub: {hc, id}}, brief: '', ...more});
+    await mkdir(join(dir, 'lanes', key));
+    if (kind) await file(`lanes/${key}/reports.jsonl`, JSON.stringify({type: 'report', key, kind, text: '확인 부탁해요', at}) + '\n');
+  }
   const env = {
     PATH: [join(dir, 'bin'), process.env.PATH].join(delimiter), HOME: dir, IYEN_PRIVATE_DIR: join(import.meta.dirname, '../private.example'),
     TEST_PRIVATE: isPrivate ? '1' : '',
@@ -52,7 +61,8 @@ async function sync(t, script, linear, {explain = {}, worklog = [], terms = {없
   const {stdout, stderr} = await exec('bun', ['--preload', join(run, 'fixtures/dui-sync-network.mjs'), join(run, script), '--dry-run', '--dump', join(dir, 'body.json')],
     {env, cwd: dir, timeout: 20_000});
   const lines = (await readFile(join(dir, 'calls'), 'utf8')).trim().split('\n');
-  return {stderr, summary: JSON.parse(stdout), body: JSON.parse(await readFile(join(dir, 'body.json'), 'utf8')), calls: [...new Set(lines)].sort()};
+  return {stderr, summary: JSON.parse(stdout), body: JSON.parse(await readFile(join(dir, 'body.json'), 'utf8')), calls: [...new Set(lines)].sort(),
+    hubCalls: (await readFile(join(dir, 'hub-calls'), 'utf8')).split('\n').filter(Boolean)};
 }
 
 test('decision sync builds the owner and QA lists from the labelled issue', async t => {
@@ -74,6 +84,69 @@ test('now sync shows the live lane and the open tickets, and leaves out the fini
   assert.equal(byId.demo.url, 'https://slack.com/archives/C000TEST/p1700000000000100');
   assert.deepEqual([byId['IYEN-1'].state, byId['IYEN-1'].explain.decisions[0].id, byId['IYEN-2'].state], ['waiting', 'IYEN-1:q-c1', 'progress']);
   assert.deepEqual(calls, ['api.linear.app/graphql', 'slack.com/api/conversations.info']);
+});
+
+// One terminal has three addresses: in the lane record, on the hub, and in this machine's own list (where it may be missing).
+const REMOTE = {
+  'on-worker': {pane: 'worker/t5'},
+  'on-hub': {pane: 'hub-box/t6', id: 't6'},
+  'on-lead': {pane: 'lead-box/t1'},
+};
+const inventory = (over = {}) => ({machines: [{name: 'worker', state: 'connected'}, {name: 'lead-box', state: 'connected'}],
+  terminals: ['worker/t5', 't6', 'lead-box/t1'].map(address => ({address, state: 'live'})), ...over});
+const quiet = {waiting: page([]), moving: page([]), decided: page([])};
+const lanesOf = body => Object.fromEntries(body.items.filter(item => item.kind === 'lane').map(item => [item.id, item]));
+const unchecked = item => item.explain.steps.some(step => step.state === 'now' && step.label.startsWith('확인 못 함'));
+
+for (const [key, lane] of Object.entries(REMOTE))
+  test(`a lane opened through the hub is on the board: ${key}`, async t => {
+    const {body} = await sync(t, 'dui-now-sync.mjs', quiet, {remote: {[key]: lane}, hub: inventory()});
+    const shown = lanesOf(body);
+    assert.deepEqual(Object.keys(shown).sort(), ['demo', key].sort());
+    assert.deepEqual([shown[key].state, unchecked(shown[key])], ['progress', false]);
+  });
+
+test('a hub is asked once for all its lanes, and a lane it no longer lists is left out', async t => {
+  const {body, hubCalls} = await sync(t, 'dui-now-sync.mjs', quiet, {hub: inventory(),
+    // The last two carry the number of a terminal that is live elsewhere.
+    remote: {...REMOTE, ended: {pane: 'worker/t9'}, 'ended-on-lead': {pane: 'lead-box/t2'}, 'same-number-as-lead': {pane: 'worker/t1'}, 'same-number-as-hub': {pane: 'worker/t6'}}});
+  assert.deepEqual(Object.keys(lanesOf(body)).sort(), ['demo', ...Object.keys(REMOTE)].sort());
+  assert.deepEqual(hubCalls, ['ls --json']);
+});
+
+test('a blocker or a question from a lane on another machine sets its state', async t => {
+  const {body} = await sync(t, 'dui-now-sync.mjs', quiet, {hub: inventory(),
+    remote: {'on-worker': {...REMOTE['on-worker'], kind: 'blocker'}, 'on-hub': {...REMOTE['on-hub'], kind: 'question'}}});
+  const shown = lanesOf(body);
+  assert.deepEqual([shown['on-worker'].state, shown['on-worker'].explain.blocker], ['blocked', '확인 부탁해요']);
+  assert.deepEqual([shown['on-hub'].state, shown['on-hub'].explain.blocker], ['waiting', null]);
+});
+
+test('when the hub does not answer, its lanes stay as unchecked, without the ones already found dead', async t => {
+  const {body, hubCalls} = await sync(t, 'dui-now-sync.mjs', quiet, {
+    remote: {...REMOTE, 'on-worker': {...REMOTE['on-worker'], kind: 'blocker'}, dead: {pane: 'worker/t9', hcTerminal: undefined}}});
+  const shown = lanesOf(body);
+  assert.deepEqual(Object.keys(shown).sort(), ['demo', ...Object.keys(REMOTE)].sort());
+  assert.deepEqual(Object.keys(REMOTE).map(key => unchecked(shown[key])), [true, true, true]);
+  assert.deepEqual([shown['on-worker'].state, shown['on-hub'].state, unchecked(shown.demo)], ['blocked', 'progress', false]);
+  assert.equal(hubCalls.length, 1);
+});
+
+test('one lane record without its hub address does not stop the board', async t => {
+  const {body} = await sync(t, 'dui-now-sync.mjs', quiet, {hub: inventory(),
+    remote: {...REMOTE, broken: {pane: 'worker/t5', sessionRef: {runtime: 'hc', id: 'worker/t5', hub: {}}}}});
+  const shown = lanesOf(body);
+  assert.deepEqual(Object.keys(shown).sort(), ['broken', 'demo', ...Object.keys(REMOTE)].sort());
+  assert.equal(unchecked(shown.broken), true);
+});
+
+test('when only one machine is cut off from the hub, only its lanes are unchecked', async t => {
+  const {body} = await sync(t, 'dui-now-sync.mjs', quiet, {remote: {...REMOTE, dead: {pane: 'worker/t9', hcTerminal: undefined}},
+    hub: inventory({machines: [{name: 'worker', state: 'unreachable'}, {name: 'lead-box', state: 'connected'}],
+      terminals: ['t6', 'lead-box/t1'].map(address => ({address, state: 'live'}))})});
+  const shown = lanesOf(body);
+  assert.deepEqual(Object.keys(shown).sort(), ['demo', ...Object.keys(REMOTE)].sort());
+  assert.deepEqual(Object.keys(REMOTE).map(key => unchecked(shown[key])), [true, false, false]);
 });
 
 test('no person, internal phrase or role ID is readable anywhere on a full board', async t => {
