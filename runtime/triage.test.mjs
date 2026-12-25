@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {clef,DAILY_NEURONS,dailyUsage,judge,mask,repeats,skipReason} from './triage.mjs';
 
 const free={book:()=>()=>{}};
-const slack=more=>({source:'slack',class:'needed',eventId:'slack-1',channel:'C1',text:'착수: 문서 정리 / 예상 10분',...more});
+const slack=more=>({source:'slack',class:'needed',eventId:'slack-1',channel:'C1',user:'BOT',text:'착수: 문서 정리 / 예상 10분',...more});
 async function server(t,respond){
  const seen=[];
  const http=createServer((req,res)=>{let body='';req.on('data',d=>body+=d).on('end',()=>{seen.push({method:req.method,url:req.url,headers:req.headers,body});respond(res,seen.length);});});
@@ -54,7 +54,7 @@ test('a text that could pass the context window is not sent',async()=>{
 });
 test('the daily limit counts what was used, stops calls before it is passed, and starts again at 00:00 UTC',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'triage-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
- const path=join(dir,'triage-usage.json');
+ const path=join(dir,'triage-usage.txt');
  let now=Date.parse('2026-01-01T23:59:00Z'),calls=0;
  const usage=limit=>dailyUsage({path,model:'clef-flash',limit,clock:()=>now});
  const ask=async()=>{calls++;return {probability:0.9,inputTokens:1000};};
@@ -93,8 +93,10 @@ test('who and what never reaches the model',()=>{
   ['has_files',slack({files:[{id:'F1'}]})],['no_text',slack({text:' '})],
   ['other_source',slack({source:'lane',kind:'blocker'})],['other_source',slack({source:'slack-dat'})],
   ['may_quote_owner',slack({text:'착수:\n&gt; 그냥 해'})],['may_quote_owner',slack({text:'착수: 회장님 말씀대로'})],
-  ['may_quote_owner',slack({text:'<@OWNER> 말대로 착수'})],[null,slack()]
- ])assert.equal(skipReason(item,{ownerIds:['OWNER']}),reason,JSON.stringify(item));
+  ['may_quote_owner',slack({text:'<@OWNER> 말대로 착수'})],
+  ['sender_not_listed',slack({user:'OTHER'})],['sender_not_listed',slack({user:undefined})],[null,slack()]
+ ])assert.equal(skipReason(item,{ownerIds:['OWNER'],userIds:['BOT']}),reason,JSON.stringify(item));
+ for(const userIds of [undefined,null,[],'BOT',{BOT:true}])assert.equal(skipReason(slack(),{userIds}),'no_sender_list');
 });
 test('a quotation is found by its words, whatever the marks and spaces around it',()=>{
  const said=['이건 *오늘 안에* 꼭 끝내고 결과를 알려 줘','배포는 내일 하자'];

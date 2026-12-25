@@ -4,7 +4,7 @@ import {appendFileSync,renameSync,writeFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {redact} from './dui-redact.mjs';
-import {readEvent,readJson,save} from './inbox.mjs';
+import {list,readEvent,readJson,save} from './inbox.mjs';
 import {NAME_CALL} from './slack-policy.mjs';
 
 export const HOLD_MS=10*60000;
@@ -63,8 +63,11 @@ export function repeats(text,ownerTexts){
 /** Everything in the inbox that the owner wrote. Other sources set owner=true on machine notes. */
 export const ownerTextsOf=items=>items.filter(e=>e.class==='owner'||e.source==='dui').flatMap(e=>[e.text,e.transcript]).filter(t=>typeof t==='string');
 
-/** Why an item wakes the lead without asking the model, or null when the model decides. */
-export function skipReason(e,{ownerTexts=[],ownerIds=[]}={}){
+/**
+ * Why an item wakes the lead without asking the model, or null when the model decides. Only senders in userIds are asked
+ * about: a bot that passes on what the owner said elsewhere, as on a call, cannot be told from its text.
+ */
+export function skipReason(e,{ownerTexts=[],ownerIds=[],userIds}={}){
  const text=e.text??'';
  if(e.owner===true&&e.class==='owner')return 'owner';
  if(e.source!=='slack')return 'other_source';
@@ -72,6 +75,8 @@ export function skipReason(e,{ownerTexts=[],ownerIds=[]}={}){
  if(e.mention||e.dm||e.channel?.startsWith('D')||(e.selfUserId&&text.includes('<@'+e.selfUserId+'>'))||NAME_CALL.test(text))return 'called';
  if(e.recovered===true||e.late===true)return 'recovered';
  if(e.restarted||e.owed||e.redispatchCount)return 'returned';
+ if(!Array.isArray(userIds)||!userIds.length)return 'no_sender_list';
+ if(!e.user||!userIds.includes(e.user))return 'sender_not_listed';
  if(e.files?.length)return 'has_files';
  if(!text.trim())return 'no_text';
  if(/^\s*(?:>|&gt;)/m.test(text)||/회장님|오빠|원문/.test(text)||ownerIds.some(id=>text.includes('<@'+id))||repeats(text,ownerTexts))return 'may_quote_owner';
@@ -81,15 +86,22 @@ export function skipReason(e,{ownerTexts=[],ownerIds=[]}={}){
 /** Input tokens per UTC day and model. A call is booked before it goes out, at more than it can use, and corrected after. */
 export function dailyUsage({path,model,limit=DAILY_NEURONS,clock=Date.now}){
  const price=name=>(NEURONS[name]??Math.max(...Object.values(NEURONS)))/1e6;
+ // What was used today is unknown then, so nothing is asked until someone repairs or removes the file.
+ const read=()=>{
+  let used;
+  try{used=readJson(path,{});}catch{}
+  if(!used||typeof used!=='object'||Array.isArray(used))throw failure('usage_unreadable');
+  return used;
+ };
  const add=(day,tokens)=>{
-  const used=readJson(path,{}),today={...used[day],[model]:(used[day]?.[model]??0)+tokens};
+  const used=read(),today={...used[day],[model]:(used[day]?.[model]??0)+tokens};
   writeFileSync(path+'.tmp',JSON.stringify({...used,[day]:today})+'\n',{mode:0o600});
   renameSync(path+'.tmp',path);
  };
  return {
   book(tokens){
    const day=new Date(clock()).toISOString().slice(0,10);
-   const spent=Object.entries(readJson(path,{})[day]??{}).reduce((sum,[name,n])=>sum+n*price(name),0);
+   const spent=Object.entries(read()[day]??{}).reduce((sum,[name,n])=>sum+n*price(name),0);
    if(!(spent+tokens*price(model)<=limit))return null;
    add(day,tokens);
    return actual=>{if(Number.isFinite(actual)&&actual>=0)add(day,actual-tokens);};
@@ -122,11 +134,13 @@ export function createTriage({dir,cfg,clock=Date.now,ask}){
  if(!known&&![undefined,'off'].includes(cfg.triage))console.error('triage_unknown_mode: treated as off');
  const mode=known?cfg.triage:'off',options=cfg.triageModel??{},model=options.model??'clef-flash',timeoutMs=options.timeoutMs??TIMEOUT_MS;
  const ownerIds=[...(cfg.ownerUserIds??[]),...Object.values(cfg.channelOwnerUserIds??{}).flat()];
- const usage=dailyUsage({path:join(dir,'triage-usage.json'),model,limit:options.dailyNeurons,clock});
+ // Not a .json name: the inbox reads every one of those as an item, and a broken one would stop all delivery.
+ const usage=dailyUsage({path:join(dir,'triage-usage.txt'),model,limit:options.dailyNeurons,clock});
  ask??=clef({...options,model,timeoutMs});
  const asking=new Map(),answers=new Map();
+ let last=-Infinity;
  function put(e,{verdict,reason,...more},at){
-  const until=verdict==='hold'?new Date(Date.parse(e.receivedAt)+HOLD_MS).toISOString():undefined;
+  const until=verdict==='hold'?new Date(Math.min(Date.parse(e.receivedAt),at)+HOLD_MS).toISOString():undefined;
   const next={...e,triage:{mode,verdict,reason,...more,at:new Date(at).toISOString(),until}};
   save(dir,next);
   console.log('TRIAGE '+e.eventId+' '+mode+' '+verdict+' '+reason+' '+(more.probability??'-'));
@@ -141,13 +155,18 @@ export function createTriage({dir,cfg,clock=Date.now,ask}){
  }
  return {
   enabled:mode!=='off',
+  live:mode==='on',
   gathered:e=>mode==='on'&&e.triage?.verdict==='hold',
   /** First in a tick: writes down the answers that came in, and a line for each judged item that has been delivered. */
   collect(now){
-   for(const [id,{since}] of asking)if(!answers.has(id)&&now-since>=timeoutMs)answers.set(id,{verdict:'wake',reason:'timeout',model,at:now});
+   // Once the clock went back, how long a message has waited is unknown: what is held goes out.
+   if(mode==='on'&&now<last)for(const e of list(dir))
+    if(e.status==='pending'&&e.triage?.verdict==='hold'&&!e.triage.released)save(dir,{...e,triage:{...e.triage,released:'clock_back'}});
+   last=now;
+   for(const [id,{since}] of asking)if(!answers.has(id)&&(now-since>=timeoutMs||now<since))answers.set(id,{verdict:'wake',reason:'timeout',model,at:now});
    for(const [id,{at,...verdict}] of answers){
     const e=readEvent(dir,id);
-    if(e&&!e.triage)put(e,verdict,at);
+    if(e&&!e.triage)put(e,verdict,Math.min(at,now));
     asking.delete(id);answers.delete(id);
    }
   },
@@ -171,19 +190,19 @@ export function createTriage({dir,cfg,clock=Date.now,ask}){
    const ownerTexts=resting?ownerTextsOf(all):[];
    const items=pending.map(e=>{
     if(e.triage||asking.has(e.eventId))return e;
-    const reason=skipReason(e,{ownerTexts,ownerIds})??(resting?null:'lead_not_idle');
+    const reason=skipReason(e,{ownerTexts,ownerIds,userIds:options.userIds})??(resting?null:'lead_not_idle');
     if(reason)return put(e,{verdict:'wake',reason},now);
     start(e,now);
     return e;
    });
    if(mode!=='on')return items;
-   const waits=({triage})=>resting&&(!triage||triage.verdict==='hold'&&!triage.released&&now<Date.parse(triage.until));
+   const waits=({triage})=>resting&&(!triage||triage.verdict==='hold'&&!triage.released&&now>=Date.parse(triage.at)&&now<Date.parse(triage.until));
    if(items.every(waits))return [];
    const why=resting?'woken_together':'lead_not_idle';
    return items.map(e=>{
     if(!e.triage)return put(e,{verdict:'wake',reason:why},now);
     if(e.triage.verdict!=='hold'||e.triage.released)return e;
-    const next={...e,triage:{...e.triage,released:now>=Date.parse(e.triage.until)?'ten_minutes':why}};
+    const next={...e,triage:{...e.triage,released:now>=Date.parse(e.triage.until)?'ten_minutes':now<Date.parse(e.triage.at)?'clock_back':why}};
     save(dir,next);
     return next;
    });

@@ -44,28 +44,43 @@ Both are off by default. Set them in `~/.dori/config.json` and restart the dispa
 ```json
 {
   "batch": true,
+  "batchSize": 20,
   "triage": "off",
-  "triageModel": {"model": "clef-flash", "accountId": "<account>", "tokenFile": "<path>", "timeoutMs": 30000, "holdBelow": 0.2, "dailyNeurons": 3000}
+  "triageModel": {"userIds": ["<role bot user id>"], "model": "clef-flash", "accountId": "<account>", "tokenFile": "<path>", "timeoutMs": 30000, "holdBelow": 0.2, "dailyNeurons": 3000}
 }
 ```
 
 `batch`: once the lead has finished its work and rests, everything that waits goes out in one `DORI_BATCH_EVENT` message,
 owner messages first. The message lists the items; each keeps its own instruction file, accept and finish, and
-`active-event.json` holds the further leases in `batch`. A lead restart brings back only the unfinished ones.
+`active-event.json` holds the further leases in `batch`. A lead restart brings back only the unfinished ones. A batch has at
+most `batchSize` items (default 20) and the rest goes in the next one. Owner messages are always in the first, also when there
+are more than that; a notice older than `noticeMaxWaitMs` comes next. Turning `batch` off while one is open is safe: owner
+messages still join it.
 
 `triage` is `off`, `shadow` or `on`. A Slack message that arrives while the lead rests is put to a model that only says
 wake or gather. Gathered messages wait at most ten minutes after they arrived, and go along with anything that wakes the
-lead before. `shadow` records verdicts and changes no delivery, **but it already sends message text to Cloudflare**.
+lead before, or when the clock goes back. `shadow` records verdicts and changes no delivery, **but it already sends message
+text to Cloudflare**.
 `on` works without `batch`, but then the gathered messages follow one at a time.
+
+The model is only asked about senders in `triageModel.userIds`, in `shadow` too. Without that list, or with an empty one, it
+is never asked. List role bots that write for themselves. **Never list a bot that passes on what the owner said**, such as one
+that relays calls: nothing in its text tells that apart. What a listed bot quotes is only caught by quote lines, mentions of
+the owner and words that match an owner message in the inbox.
+
+With `batch` or with `triage` on, a second copy of the same Slack message (live and recovered) is closed with `duplicateOf`.
+`shadow` alone closes none.
 
 The verdict is on the item (`triage`), and `triage.jsonl` in the inbox gets one line per judged and delivered item: id,
 verdict, reason, probability, model, input tokens, both times, never the text. Reasons to wake without a call: `owner`,
 `called` (mention, name, DM), `recovered`, `returned`, `other_source` (everything but the main Slack workspace),
-`has_files`, `no_text`, `may_quote_owner`, `lead_not_idle`, `woken_together`, `too_long`, `daily_limit`. From the call:
-`model`, `unsure` (between `holdBelow` and 0.5), `timeout`, `network`, `http_<status>`, `invalid_response`, `no_key`, `error`.
+`no_sender_list`, `sender_not_listed`, `has_files`, `no_text`, `may_quote_owner`, `lead_not_idle`, `woken_together`, `too_long`, `daily_limit`. From the call:
+`model`, `unsure` (between `holdBelow` and 0.5), `timeout`, `network`, `http_<status>`, `invalid_response`, `no_key`, `usage_unreadable`, `error`.
+A held message that went out says why in `released`: `ten_minutes`, `woken_together`, `lead_not_idle` or `clock_back`.
 
-`triage-usage.json` sums input tokens per UTC day. At `dailyNeurons` (the free allowance is 10,000 for the whole
-account) calls stop and messages wake the lead until 00:00 UTC.
+`triage-usage.txt` (JSON) sums input tokens per UTC day. At `dailyNeurons` (the free allowance is 10,000 for the whole
+account) calls stop and messages wake the lead until 00:00 UTC. If the file is broken nothing is asked and delivery goes on;
+remove it to start counting again.
 
 An unconfirmed submission or interrupted dispatch blocks automatic retry. Inspect the pane and
 outbound receipts before choosing `inbox resend --event ID` (explicitly requeue a blocked event)

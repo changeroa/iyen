@@ -6,7 +6,7 @@ import {atomic,json,locked,api,secret} from './slack-common.mjs';
 import {active,byPriority,inboxDir,itemPath,list,readEvent,readJson,receipt,root,save,settings} from './inbox.mjs';
 import {instructions} from './inbox-prompts.mjs';
 import {ingestWatch} from './inbox-watch.mjs';
-import {MAX_REDISPATCH,notify,PROCESSING_ALERT_MS,recover,track} from './slack-stuck.mjs';
+import {MAX_REDISPATCH,notify,PROCESSING_ALERT_MS,recover,redispatchDue,track} from './slack-stuck.mjs';
 import * as pane from './lead-pane.mjs';
 import {readLease} from './pi-lead/lease.ts';
 import {leadLink} from './pi-lead/link.ts';
@@ -236,11 +236,15 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   else if(answer!=='queued')await stuck(next[0],'lead_missing',now);
   return next;
  }
- // Every waiting item, owner first. Notices still become digests, each one line of the batch.
+ // The waiting items, owner first. Notices still become digests, each one line of the batch. Past batchSize they go in the
+ // next batch, except the owner's; a notice that waited too long comes right after those, as it does without batches.
+ const tooLong=(e,now)=>e.class==='notice'&&now-Date.parse(e.at)>=(cfg.noticeMaxWaitMs??600000);
  function bundle(pending,now){
   const loose=pending.filter(e=>e.class==='notice'&&e.source!=='digest'),items=pending.filter(e=>!loose.includes(e)),size=cfg.digestSize??10;
   for(let i=0;i<loose.length;i+=size)items.push(digest(dir,loose.slice(i,i+size),now));
-  return items.sort(byPriority);
+  items.sort(byPriority);
+  const rank=e=>e.class==='owner'?0:tooLong(e,now)?1:2,owners=items.filter(e=>e.class==='owner').length;
+  return items.toSorted((a,b)=>rank(a)-rank(b)).slice(0,Math.max(cfg.batchSize??20,owners)).sort(byPriority);
  }
  // Items further down a batch wait their turn, so only its first open item can be stuck.
  const batchTurn=(e,current)=>!e.batchId||e.status==='blocked'||current.find(c=>c.batchId===e.batchId&&c.status!=='blocked')===e;
@@ -248,7 +252,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   const epoch=await requeue();
   if(triage.enabled)triage.collect(now);
   let everything=list(dir);
-  const logged=triage.enabled&&triage.record(everything),closed=(batching||triage.enabled)&&closeRepeats(dir,everything,now);
+  const logged=triage.enabled&&triage.record(everything),closed=(batching||triage.live)&&closeRepeats(dir,everything,now);
   if(logged||closed)everything=list(dir);
   const all=everything.filter(e=>!e.digestId&&e.status!=='handled');
   const reserved=new Set(all.filter(e=>e.source==='digest').flatMap(e=>e.members));
@@ -268,8 +272,13 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   for(const e of current){
    const patch=await recover(e,cfg,{now,leadState,deliver,command:'~/.dori/bin/inbox'});
    if(patch){
-    const updated=settle(dir,e,patch);
-    await publish(current.map(c=>c===e?updated:c));
+    const updated=settle(dir,e,patch),changed=new Map([[e,updated]]);
+    // The rest of its batch was handed over with it and comes back with it, or an owner message would wait a tick for each.
+    if(updated.status==='pending'&&e.batchId)for(const c of current)if(c!==e&&c.batchId===e.batchId&&redispatchDue(c,undefined,now)){
+     const back=await recover(c,cfg,{now,leadState,deliver,command:'~/.dori/bin/inbox'});
+     if(back)changed.set(c,settle(dir,c,back));
+    }
+    await publish(current.map(c=>changed.get(c)??c));
     if(updated.status==='processing')await stuck(updated,updated.status,now);
     return;
    }
@@ -288,10 +297,10 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
    return items.length>1?handBatch(items,[],now,held):submit(items[0],[],now,held);
   }
   // Notices normally wait for an empty queue; one older than noticeMaxWaitMs goes right after owner work so a busy lead cannot starve it.
-  const overdue=pending.find(e=>e.class==='notice'&&now-Date.parse(e.at)>=(cfg.noticeMaxWaitMs??600000));
+  const overdue=pending.find(e=>tooLong(e,now));
   const first=pending[0].class!=='owner'&&overdue?overdue:pending[0];
   // An owner message joins work for others. In a batch that can be more than one item.
-  const joins=first.class==='owner'&&(batching||flowing.length===1)&&!flowing.some(e=>e.class==='owner');
+  const joins=first.class==='owner'&&(batching||flowing.length===1||flowing.some(e=>e.batchId))&&!flowing.some(e=>e.class==='owner');
   if(flowing.length&&!joins)return;
   if(first.class!=='owner'&&!await resting()){
    // A message gathered on purpose is not stuck while the lead works.
@@ -319,7 +328,7 @@ export const acquire=dir=>serviceLock(join(dir,'dispatcher.lock'));
 if(import.meta.main){
  const dir=inboxDir(),configFile=process.env.DORI_SLACK_CONFIG??join(root,'slack-runtime.json');
  const slack=readJson(configFile,{}),cfg={...slack,...settings()};
- if(!cfg.leadPane||cfg.digestSize!==undefined&&(!Number.isSafeInteger(cfg.digestSize)||cfg.digestSize<1))throw new Error('invalid_dispatcher_config');
+ if(!cfg.leadPane||[cfg.digestSize,cfg.batchSize].some(n=>n!==undefined&&(!Number.isSafeInteger(n)||n<1)))throw new Error('invalid_dispatcher_config');
  const release=await acquire(dir),tick=createDispatcher({dir,cfg,slack,configFile});
  let stopped=false,timer;
  const stop=()=>{stopped=true;if(timer){clearTimeout(timer);void release();}};

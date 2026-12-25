@@ -1,8 +1,8 @@
 // IYEN-200, acceptance criteria 1 to 11: the real dispatcher, inbox, socket and mailbox with a fake clock, a stand-in for
 // the pi session and a fake classifier.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,10 +14,13 @@ import { clef } from "../triage.mjs";
 import { claimLease } from "./lease.ts";
 import { serveLead } from "./link.ts";
 import { LeadMailbox } from "./mailbox.ts";
+import memory from "./memory.ts";
 
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const SECOND = 1_000;
 const MIN = 60 * SECOND;
+/** The only sender the model may be asked about. */
+const BOT = "BOT";
 const OWNER_TEXT = "어제 말한 배포 순서는 데이터베이스부터 바꾸는 걸로 하자";
 
 type Answer = { probability: number; inputTokens?: number };
@@ -27,7 +30,7 @@ type Triage = { mode: string; verdict: string; reason: string; at: string; until
 const gather: Ask = async () => ({ probability: 0.05, inputTokens: 100 });
 const never: Ask = () => new Promise(() => {});
 
-async function setup(t: TestContext, cfg: object, ask: Ask = gather) {
+async function setup(t: TestContext, cfg: { triageModel?: object; [key: string]: unknown }, ask: Ask = gather) {
   const dir = await mkdtemp(join(tmpdir(), "batch-triage-"));
   const log: string[] = [];
   const alerts: string[] = [];
@@ -59,7 +62,7 @@ async function setup(t: TestContext, cfg: object, ask: Ask = gather) {
     restartDispatcher() {
       h.tick = createDispatcher({
         dir,
-        cfg: { leadPane: "lead", leadTransport: "pi", ownerUserIds: ["OWNER"], ...h.cfg },
+        cfg: { leadPane: "lead", leadTransport: "pi", ownerUserIds: ["OWNER"], ...h.cfg, triageModel: { userIds: [BOT], ...h.cfg.triageModel } },
         clock: () => clock.now,
         alert: async (info: { id: string; reason: string }) => void alerts.push(`${info.reason} ${info.id}`),
         ask: (state: string) => {
@@ -104,7 +107,7 @@ async function setup(t: TestContext, cfg: object, ask: Ask = gather) {
     add(id: string, more: object = {}) {
       const at = new Date(clock.now).toISOString();
       const ts = `${clock.now / SECOND}.${id.padStart(6, "0")}`;
-      return enqueue({ source: "slack", id, owner: false, channel: "C1", threadTs: "1.1", ts, text: `착수: 일 ${id}`, receivedAt: at, ...more }, dir);
+      return enqueue({ source: "slack", id, owner: false, user: BOT, channel: "C1", threadTs: "1.1", ts, text: `착수: 일 ${id}`, receivedAt: at, ...more }, dir);
     },
     boss: (id: string, more: object = {}) => h.add(id, { owner: true, user: "OWNER", text: OWNER_TEXT, ...more }),
     async at(ms: number) {
@@ -599,9 +602,244 @@ test("on the pane transport a batch is one line that names a file, and a failed 
 
 test("the daily limit turns classification into waking, and the count survives a restart", async (t) => {
   const h = await setup(t, { batch: true, triage: "on", triageModel: { dailyNeurons: 0.5 } });
-  writeFileSync(join(h.dir, "triage-usage.json"), JSON.stringify({ "2026-01-01": { "clef-flash": 140 } }));
+  writeFileSync(join(h.dir, "triage-usage.txt"), JSON.stringify({ "2026-01-01": { "clef-flash": 140 } }));
   h.add("1");
   await h.at(0);
   await h.at(5 * SECOND);
   assert.deepEqual([h.sent.length, h.triage("1").reason, h.log.length], [0, "daily_limit", 1]);
+});
+
+test("only senders on the list reach the model: what a relay bot passes on is in no request", async (t) => {
+  const bodies: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: { body: string }) => {
+    bodies.push(init.body);
+    return Response.json({ success: true, result: { answers: { wake: { type: "noul", noul: 0.05 } }, usage: { input_tokens: 100 } } });
+  });
+  // The owner said this on a call, so the inbox has no original, and nothing in the text marks it as passed on.
+  const relayed = "결제 화면은 내일 오전까지 새 문구로 바꿔 주세요";
+  const lists: [string, object][] = [
+    ["sender_not_listed", {}],
+    ["no_sender_list", { userIds: undefined }],
+    ["no_sender_list", { userIds: [] }],
+    ["no_sender_list", { userIds: "RELAY" }],
+  ];
+  for (const triage of ["on", "shadow"])
+    for (const [reason, triageModel] of lists) {
+      const h = await setup(t, { batch: true, triage, triageModel }, clef({ accountId: "a", token: "k" }) as Ask);
+      h.add("1", { user: "RELAY", text: relayed });
+      h.add("2", { user: undefined, text: relayed });
+      await h.at(0);
+      assert.deepEqual([bodies.length, h.log.length], [0, 1], `${triage} ${reason}`);
+      for (const id of ["1", "2"]) assert.deepEqual([h.triage(id).verdict, h.triage(id).reason], ["wake", reason]);
+    }
+  const h = await setup(t, { batch: true, triage: "on" }, clef({ accountId: "a", token: "k" }) as Ask);
+  h.add("1");
+  await h.at(0);
+  h.add("2", { user: "RELAY", text: relayed });
+  await h.at(5 * SECOND);
+  assert.deepEqual(bodies.map((body) => JSON.parse(body).state), ["착수: 일 1"]);
+  assert.deepEqual(itemsIn(h.log[0]), ["slack-1", "slack-2"]);
+});
+
+test("a batch brings back memory about its items, the owner's first", async (t) => {
+  const h = await setup(t, { batch: true });
+  const repo = join(h.dir, "memory");
+  await mkdir(repo);
+  const notes = { pay: "checkout payment outage 9 on friday", ...Object.fromEntries([1, 2, 3, 4].map((n) => [`log${n}`, `nightly backup rotation finished ${n}`])) };
+  for (const [name, text] of Object.entries(notes)) await writeFile(join(repo, `${name}.md`), `---\ndescription: ${name}\n---\n${text}\n`);
+  await writeFile(join(h.dir, "config"), JSON.stringify({ leadMemory: repo, inboxDir: h.dir }));
+  const before = [process.env.DORI_CONFIG, process.env.DORI_INBOX_DIR];
+  t.after(() => {
+    for (const [i, name] of ["DORI_CONFIG", "DORI_INBOX_DIR"].entries())
+      if (before[i] === undefined) delete process.env[name];
+      else process.env[name] = before[i];
+  });
+  process.env.DORI_CONFIG = join(h.dir, "config");
+  process.env.DORI_INBOX_DIR = h.dir;
+  type Start = (event: object) => { message: { content: string } } | undefined;
+  const recalled = (prompt: string) => {
+    let start: Start = () => undefined;
+    memory({ on: (_name: string, handler: Start) => void (start = handler), registerTool: () => {} } as never);
+    const content = start({ messageType: "user", prompt })?.message.content ?? "";
+    return [...content.matchAll(/^# .*\/(\w+)\.md$/gm)].map(([, name]) => name);
+  };
+  for (const id of ["1", "2", "3"]) h.add(id, { text: "nightly backup rotation finished" });
+  h.boss("4", { text: "payment outage again?" });
+  await h.at(0);
+  assert.ok(h.log[0].startsWith("[inbox batch-"));
+  const found = recalled(h.log[0]);
+  assert.equal(found[0], "pay");
+  assert.equal(found.length, 3);
+  assert.ok(found.slice(1).every((name) => name.startsWith("log")));
+});
+
+test("a batch nobody accepted comes back in one tick, so an owner message does not wait for each item", async (t) => {
+  const h = await setup(t, { batch: true });
+  const ids = Array.from({ length: 6 }, (_, i) => `slack-${i + 1}`);
+  h.work();
+  for (const id of ids) h.add(id.slice(6));
+  await h.at(0);
+  h.rest();
+  await h.at(5 * SECOND);
+  await h.at(10 * SECOND);
+  await h.accept("slack-6");
+  await h.at(11 * SECOND);
+  await h.finish("slack-6");
+  await h.at(12 * SECOND);
+  await h.at(11 * MIN);
+  assert.deepEqual(ids.map((id) => h.get(id).status), [...Array(5).fill("pending"), "handled"]);
+  h.boss("9");
+  await h.at(11 * MIN + 5 * SECOND);
+  assert.deepEqual(itemsIn(h.log.at(-1)), ["slack-9", ...ids.slice(0, 5)]);
+});
+
+test("a broken usage file stops the calls, not the delivery", async (t) => {
+  for (const triage of ["off", "shadow", "on"])
+    for (const content of ["{", "", "null", "[]"]) {
+      const h = await setup(t, { batch: true, triage });
+      // Whatever file the count is kept in.
+      if (triage !== "off") {
+        h.add("0");
+        await h.at(0);
+        await h.at(5 * SECOND);
+      }
+      const files = readdirSync(h.dir).filter((name) => name.includes("usage"));
+      for (const name of files.length ? files : ["triage-usage.txt"]) writeFileSync(join(h.dir, name), content);
+      h.boss("1");
+      await h.at(10 * SECOND);
+      await h.at(15 * SECOND);
+      assert.ok(h.log.some((text) => text.includes("slack-1")), `${triage} ${content}`);
+      for (const { eventId, status } of list(h.dir)) if (status !== "handled") await h.finish(eventId);
+      await h.at(20 * SECOND);
+      h.add("2");
+      await h.at(25 * SECOND);
+      await h.at(30 * SECOND);
+      if (triage === "on") assert.equal(h.triage("2").reason, "usage_unreadable");
+      assert.ok(h.log.at(-1)?.startsWith("[inbox slack-2]"), `${triage} ${content}`);
+    }
+});
+
+test("an owner message joins a batch that is still open after batch was turned off", async (t) => {
+  const h = await setup(t, { batch: true });
+  h.work();
+  for (const id of ["1", "2", "3"]) h.add(id);
+  await h.at(0);
+  h.rest();
+  await h.at(5 * SECOND);
+  await h.at(10 * SECOND);
+  h.cfg = {};
+  h.restartDispatcher();
+  h.boss("4");
+  h.add("5");
+  await h.at(15 * SECOND);
+  await h.at(20 * SECOND);
+  assert.ok(h.log.at(-1)?.startsWith("[inbox slack-4]\n"));
+  // Every lease is still there, and the rest waits as it does without batches.
+  assert.equal(h.get("slack-5").status, "pending");
+  for (const id of ["slack-4", "slack-3", "slack-1", "slack-2"]) await h.finish(id);
+});
+
+test("a clock that goes back does not make a gathered message wait longer", async (t) => {
+  // To before the verdict, and to a time after it.
+  for (const [from, to] of [[MIN, -60 * MIN], [9 * MIN, 2 * MIN]]) {
+    const h = await setup(t, { batch: true, triage: "on" });
+    h.add("1");
+    await h.at(0);
+    await h.at(from);
+    assert.equal(h.triage("1").verdict, "hold");
+    assert.equal(h.log.length, 0);
+    await h.at(to);
+    assert.equal(h.log.length, 1);
+    await h.at(to + 5 * SECOND);
+    assert.equal(readEvent(h.dir, "slack-1").triage.released, "clock_back");
+    // Only what was waiting then: later ones are gathered as before.
+    await h.finish("slack-1");
+    await h.at(to + 10 * SECOND);
+    h.add("2");
+    for (const s of [15, 20, 25]) await h.at(to + s * SECOND);
+    assert.equal(h.log.length, 1);
+  }
+  // Across a dispatcher restart the verdict time tells.
+  const h = await setup(t, { batch: true, triage: "on" });
+  h.add("1");
+  await h.at(0);
+  await h.at(5 * SECOND);
+  h.restartDispatcher();
+  await h.at(-MIN);
+  assert.equal(h.log.length, 1);
+  // Back between the arrival and the verdict: ten minutes from the verdict at most.
+  const late = await setup(t, { batch: true, triage: "on" });
+  late.add("1");
+  await late.at(-60 * MIN);
+  await late.at(-60 * MIN + 5 * SECOND);
+  assert.equal(late.log.length, 0);
+  await late.at(-50 * MIN + 10 * SECOND);
+  assert.equal(late.log.length, 1);
+  // A call that was running when it went back is given up.
+  const running = await setup(t, { batch: true, triage: "on" }, never);
+  running.add("1");
+  await running.at(0);
+  await running.at(-60 * MIN);
+  assert.deepEqual([running.triage("1").reason, running.log.length], ["timeout", 1]);
+});
+
+test("shadow closes no copy of a message: both go out, as with triage off", async (t) => {
+  const run = async (triage: string) => {
+    const h = await setup(t, { triage }, async () => ({ probability: 0.9 }));
+    const ts = String(T0 / SECOND);
+    h.add("live", { ts });
+    h.add("again", { ts, recovered: true });
+    for (let step = 0; step < 6; step++) {
+      await h.at(step * 5 * SECOND);
+      for (const { eventId, status } of list(h.dir)) if (status === "submitted") await h.finish(eventId);
+    }
+    return { log: h.log.map((text) => text.replaceAll(h.dir, "")), copies: list(h.dir).filter((e) => e.duplicateOf).length };
+  };
+  const [off, shadow, on] = [await run("off"), await run("shadow"), await run("on")];
+  assert.equal(off.log.length, 2);
+  assert.deepEqual(shadow, off);
+  assert.deepEqual([on.log.length, on.copies], [1, 1]);
+});
+
+test("a batch has at most batchSize items, 20 by default, and the owner's are always at the head of the first", async (t) => {
+  for (const [batchSize, size] of [[undefined, 20], [3, 3]]) {
+    const h = await setup(t, { batch: true, batchSize });
+    const ids = Array.from({ length: size + 2 }, (_, i) => String(i + 1));
+    h.work();
+    for (const [i, id] of ids.entries()) h.add(id, { at: new Date(T0 + i).toISOString() });
+    await h.at(0);
+    h.rest();
+    h.boss("99", { at: new Date(T0 + SECOND).toISOString() });
+    await h.at(5 * SECOND);
+    const first = itemsIn(h.log[0]);
+    assert.deepEqual(first, ["slack-99", ...ids.slice(0, size - 1).map((id) => `slack-${id}`)]);
+    await h.at(10 * SECOND);
+    assert.equal(h.log.length, 1);
+    for (const id of first) await h.finish(id);
+    await h.at(15 * SECOND);
+    assert.deepEqual(itemsIn(h.log[1]), ids.slice(size - 1).map((id) => `slack-${id}`));
+  }
+});
+
+test("owner messages all fit in the first batch, and a notice that waited too long gets a place in it", async (t) => {
+  const h = await setup(t, { batch: true, batchSize: 2 });
+  h.work();
+  for (const id of ["1", "2"]) h.add(id);
+  enqueue({ source: "health", id: "n1", text: "n", at: new Date(T0).toISOString() }, h.dir);
+  await h.at(0);
+  await h.at(11 * MIN);
+  h.rest();
+  h.boss("3");
+  await h.at(11 * MIN + 5 * SECOND);
+  const [first, second, ...more] = itemsIn(h.log.at(-1));
+  assert.deepEqual([first, more.length], ["slack-3", 0]);
+  assert.match(second, /^digest-/);
+  const many = await setup(t, { batch: true, batchSize: 2 });
+  many.work();
+  many.add("1");
+  await many.at(0);
+  many.rest();
+  for (const id of ["2", "3", "4"]) many.boss(id);
+  await many.at(5 * SECOND);
+  assert.deepEqual(itemsIn(many.log[0]), ["slack-2", "slack-3", "slack-4"]);
 });

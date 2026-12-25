@@ -4,7 +4,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { inboxDir, itemPath, readJson, settings } from "../inbox.mjs";
+import { inboxDir, itemPath, list, readJson, settings } from "../inbox.mjs";
 import { assertLeadMay } from "../lead-mode.mjs";
 import { locked } from "../slack-common.mjs";
 
@@ -118,12 +118,29 @@ export function recall(message: string, notes: Note[]): Note[] {
     .filter(({ text }) => (left -= text.length) >= 0);
 }
 
-/** An inbox prompt only names its item, so the words and the thread to look for are in the item file. */
-function asked(prompt: string): string {
+/** Recall for several texts within what one message may bring back. The first text has the first claim on it. */
+function recallEach(texts: string[], notes: Note[]): Note[] {
+  const found: Note[] = [];
+  let left = RECALLED_CHARS;
+  for (const text of texts)
+    for (const note of recall(text, notes.filter((other) => !found.includes(other)))) {
+      if (found.length === RECALLED || note.text.length > left) continue;
+      found.push(note);
+      left -= note.text.length;
+    }
+  return found;
+}
+
+type Item = { class: string; batchId?: string; text?: string; threadTs?: string };
+const words = ({ text = "", threadTs = "" }: Partial<Item>): string => `${text}\n${threadTs}`;
+
+/** An inbox prompt only names its items, so the words and the threads to look for are in the item files. */
+function asked(prompt: string): string[] {
   const id = /^\[inbox ([\w.-]+)\]\n/.exec(prompt)?.[1];
-  if (!id) return prompt;
-  const { text = "", threadTs = "" } = readJson(itemPath(inboxDir(), id), {});
-  return `${text}\n${threadTs}`;
+  if (!id) return [prompt];
+  if (!id.startsWith("batch-")) return [words(readJson(itemPath(inboxDir(), id), {}))];
+  const items: Item[] = list(inboxDir()).filter((item: Item) => item.batchId === id);
+  return [true, false].map((owner) => items.filter((item) => (item.class === "owner") === owner).map(words).join("\n"));
 }
 
 export default function memory(pi: Pick<ExtensionAPI, "on" | "registerTool">): void {
@@ -137,7 +154,7 @@ export default function memory(pi: Pick<ExtensionAPI, "on" | "registerTool">): v
       .filter(({ path }) => !path.startsWith("system/"))
       .flatMap(passages)
       .filter((note) => !shown.has(key(note)));
-    const found = recall(asked(event.prompt), notes);
+    const found = recallEach(asked(event.prompt), notes);
     if (!found.length) return;
     for (const note of found) shown.add(key(note));
     const content = found.map(({ path, text }) => `# ${join(repo, path)}\n${text}`).join("\n\n");
