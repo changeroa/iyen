@@ -91,3 +91,14 @@ test('untrusted bot calls via polling are not dispatched, write one notice, and 
  assert.equal((await pollInbox(h.args)).created,0);
  assert.equal(sha(),before);
 });
+
+test('the DM list is read past ten pages',async()=>{
+ const h=setup({api:(method,p)=>{
+  if(method!=='conversations.list')return {messages:[]};
+  const page=Number(p.cursor??0);
+  return page<11?{channels:[],response_metadata:{next_cursor:String(page+1)}}:{channels:[{id:'Dlast',user:'owner'}]};
+ }});
+ h.cfg.pollOwnerDms=true;
+ await pollInbox(h.args);
+ assert.ok(h.calls.some(c=>c.method==='conversations.history'&&c.params.channel==='Dlast'));
+});

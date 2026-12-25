@@ -1,7 +1,9 @@
 import {enqueue,slackSource} from './inbox.mjs';
 import {selectedConfigPath} from './slack-common.mjs';
-import {route,untrustedBotNotice} from './slack-policy.mjs';
+import {lateness,route,untrustedBotNotice} from './slack-policy.mjs';
 
+// A message the cursor reaches long after it was posted came in through a gap, so it counts as recovered.
+const backlog=ts=>lateness(ts).late?lateness(ts,true):{};
 const stamp=value=>{
  const [seconds,fraction='']=String(value??'0').split('.');
  if(!/^\d+$/.test(seconds)||!/^\d*$/.test(fraction))throw new Error('invalid_slack_timestamp');
@@ -19,16 +21,6 @@ export async function pollInbox({cfg,token,api,json,atomic}){
  const watched=await json(state+'/slack-threads.json',[]);
  let created=0;
  const channels=[...new Set(cfg.allowedChannels??[])];
- if(cfg.pollOwnerDms){
-  let cursor;
-  for(let page=0;page<10;page++){
-   const d=await api(token,'conversations.list',{types:'im',limit:100,exclude_archived:true,...(cursor?{cursor}:{})});
-   for(const c of d.channels??[])if(cfg.ownerUserIds.includes(c.user)&&!c.is_user_deleted)channels.push(c.id);
-   cursor=d.response_metadata?.next_cursor;
-   if(!cursor){if(d.has_more)throw new Error('slack_dm_pagination_incomplete');break;}
-   if(page===9)throw new Error('slack_dm_page_limit');
-  }
- }
  const intake=async(channel,message)=>{
   const raw={...message,type:'message',channel,channel_type:channel.startsWith('D')?'im':'channel'};
   const event=route(raw,cfg,watched);
@@ -38,24 +30,28 @@ export async function pollInbox({cfg,token,api,json,atomic}){
   if((cfg.ownerOnly&&!event.owner))return;
   const id='poll-'+cfg.teamId+'-'+channel+'-'+event.ts.replace('.','-');
   if(cfg.dispatch==='external'){
-   if(enqueue({id,...event,source:slackSource(file),teamId:cfg.teamId,selfUserId:cfg.selfUserId,config:file}))created++;
+   if(enqueue({id,...event,...backlog(event.ts),source:slackSource(file),teamId:cfg.teamId,selfUserId:cfg.selfUserId,config:file}))created++;
    return;
   }
   const path=state+'/inbox/'+id+'.json';
   if(await json(path,null))return;
-  await atomic(path,{id,...event,source:'slack-poll',teamId:cfg.teamId,status:'pending',receivedAt:new Date().toISOString()});
+  await atomic(path,{id,...event,...backlog(event.ts),source:'slack-poll',teamId:cfg.teamId,status:'pending',receivedAt:new Date().toISOString()});
   created++;
  };
- const readAll=async(method,params)=>{
-  let cursor;const messages=[];
-  for(let page=0;page<10;page++){
+ const readAll=async(method,params,field='messages')=>{
+  let cursor;const items=[],cursorsSeen=new Set();
+  for(;;){
    const d=await api(token,method,{...params,limit:100,...(cursor?{cursor}:{})});
-   messages.push(...(d.messages??[]));
+   items.push(...(d[field]??[]));
    cursor=d.response_metadata?.next_cursor;
-   if(!cursor){if(d.has_more)throw new Error('slack_poll_pagination_incomplete');return messages;}
+   if(!cursor){if(d.has_more)throw new Error('slack_poll_pagination_incomplete');return items;}
+   if(cursorsSeen.has(cursor))throw new Error('slack_poll_cursor_repeated');
+   cursorsSeen.add(cursor);
   }
-  throw new Error('slack_poll_page_limit');
  };
+ if(cfg.pollOwnerDms){
+  for(const c of await readAll('conversations.list',{types:'im',exclude_archived:true},'channels'))if(cfg.ownerUserIds.includes(c.user)&&!c.is_user_deleted)channels.push(c.id);
+ }
  const threadRoots=new Map(),rootMetadata=new Map();
  for(const key of Object.keys(cursors.threads)){
   const [channel,rootTs]=key.split(':');

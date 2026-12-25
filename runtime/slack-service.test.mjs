@@ -1,11 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,readdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {createLeadPane} from './lead-pane.mjs';
+import {slackPrompt} from './inbox-prompts.mjs';
 
 const composer=(text='',working=false)=>
  (working?'── Working (esc to interrupt)':'────────────────')+'\n❯ '+text+'\n────────────────\nfooter\n';
@@ -13,8 +14,8 @@ let sequence=0;
 
 // Run the real service dispatch loop with a virtual inbox and pane transport.
 // Receipts and composer transitions are driven explicitly, never by wall time.
-async function service({working=false,input='',maxVisibleInputChars=Infinity,cfg={},configFile='/Users/iyen/.dori/slack-runtime.json',qa=true,events=true,pollInbox=async()=>({created:0,polledAt:'poll-time'})}={}){
- const files=new Map(),calls=[],timers=[];
+async function service({working=false,input='',maxVisibleInputChars=Infinity,cfg={},configFile='/Users/iyen/.dori/slack-runtime.json',qa=true,events=true,pollInbox=async()=>({created:0,polledAt:'poll-time'}),slack=null,seed={},errors=null}={}){
+ const files=new Map(Object.entries(seed)),calls=[],timers=[];
  const stateDir='/virtual',now=new Date().toISOString();
  let view=composer(input,working);
  const lead=createLeadPane({settle:async()=>{},run:async args=>{
@@ -34,9 +35,10 @@ async function service({working=false,input='',maxVisibleInputChars=Infinity,cfg
   writeFile:async(path,value)=>{files.set(path,value);},
   unlink:async path=>{files.delete(path);},
   readdir:async path=>[...files.keys()].filter(p=>p.startsWith(path+'/')).map(p=>p.slice(path.length+1)),
-  api:async(token,method)=>{
+  api:async(token,method,arguments_)=>{
    h.apiCalls.push(method);
-   if(method==='auth.test')return {user_id:h.cfg.selfUserId,team_id:h.cfg.teamId};
+   if(method==='auth.test'){if(h.offline)throw new Error('fetch failed');return {user_id:h.cfg.selfUserId,team_id:h.cfg.teamId};}
+   if(slack&&method.startsWith('conversations.'))return slack(method,arguments_);
    assert.equal(method,'apps.connections.open');
    return {url:'wss://test.invalid'};
   },
@@ -46,7 +48,7 @@ async function service({working=false,input='',maxVisibleInputChars=Infinity,cfg
   process:{pid:1,on:(sig,fn)=>h.handlers.set(sig,fn),exit:code=>h.exits.push(code)},
   WebSocket:class{addEventListener(){} close(){}},
   logs:[],
-  console:{log:message=>h.logs.push(message),error:message=>{throw new Error(message);}}
+  console:{log:message=>h.logs.push(message),error:message=>{if(!errors)throw new Error(message);errors.push(message);}}
  };
  if(events)for(const [id,ts] of [['Ev1','1'],['Ev2','2']])files.set(stateDir+'/inbox/'+id+'.json',{id,ts,qa,status:'pending',receivedAt:now});
  globalThis.__slackQueueTest=h;
@@ -67,13 +69,13 @@ async function service({working=false,input='',maxVisibleInputChars=Infinity,cfg
   },
   load(path,context,next){
    if(path.startsWith(prefix))return {format:'module',source:sources[path.slice(prefix.length)],shortCircuit:true};
-   if(path.startsWith(url))return {format:'module',source:'const {setInterval,clearInterval,setTimeout,clearTimeout,process,WebSocket,console}=globalThis.__slackQueueTest;\n'+source+'\nexport {dispatch,poll,receive};',shortCircuit:true};
+   if(path.startsWith(url))return {format:'module',source:'const {setInterval,clearInterval,setTimeout,clearTimeout,process,WebSocket,console}=globalThis.__slackQueueTest;\n'+source+'\nexport {dispatch,poll,receive,accept,recovery,probe};',shortCircuit:true};
    return next(path,context);
   }
  });
- let dispatch,poll,receive;
- try{({dispatch,poll,receive}=await import(url+'?queue-test='+sequence));}finally{hooks.deregister();delete globalThis.__slackQueueTest;}
- return {...h,tick:dispatch,poll,receive,event:id=>files.get(stateDir+'/inbox/'+id+'.json')};
+ let dispatch,poll,receive,accept,recovery,probe;
+ try{({dispatch,poll,receive,accept,recovery,probe}=await import(url+'?queue-test='+sequence));}finally{hooks.deregister();delete globalThis.__slackQueueTest;}
+ return {...h,online:value=>{h.offline=!value;},tick:dispatch,poll,receive,accept,recovery,probe,event:id=>files.get(stateDir+'/inbox/'+id+'.json')};
 }
 
 test('untrusted bot calls are not dispatched and notify the lead once per day; trusted bots dispatch',async()=>{
@@ -92,8 +94,8 @@ test('untrusted bot calls are not dispatched and notify the lead once per day; t
  assert.equal(h.logs.filter(l=>l.startsWith('BOT_NOTICE ')).length,1);
  assert.equal(h.logs.some(l=>l.startsWith('INBOUND ')),false);
  await h.receive({event_id:'EvRB',event:{...bot,user:'RB',ts:'7.000001',text:'<@self> 안녕'}});
- assert.equal(h.event('EvRB').user,'RB');
- assert.ok(h.logs.includes('INBOUND EvRB C1'));
+ assert.equal(h.event('C1.7.000001').user,'RB');
+ assert.ok(h.logs.includes('INBOUND C1.7.000001 C1'));
  assert.equal(h.logs.some(l=>l.startsWith('BOT_NOT_TRUSTED RB')),false);
  assert.deepEqual(h.cfg.trustedBotUserIds,['RB']);
  assert.equal(sha(),before);
@@ -111,8 +113,8 @@ test('external Socket Mode queues without touching the local dispatch loop or wa
  h.files.set('/virtual/watch.log','LANE_CLOSED example\n');
  await h.receive({event_id:'Ev3',event:{type:'message',channel:'C1',user:'owner',ts:'3.1',text:'test'}});
  await h.tick();
- assert.equal(JSON.parse(await readFile(join(dir,'slack-Ev3.json'),'utf8')).class,'owner');
- assert.equal(h.event('Ev3'),undefined);
+ assert.equal(JSON.parse(await readFile(join(dir,'slack-C1.3.1.json'),'utf8')).class,'owner');
+ assert.equal(h.event('C1.3.1'),undefined);
  assert.equal(h.files.has('/virtual/watch-cursor.json'),false);
  assert.equal(h.calls.length,0);
 });
@@ -247,4 +249,102 @@ test('poll failures are sanitized, recover, and overlapping polls are suppressed
  health=h.files.get('/virtual/slack-health.json');
  assert.equal(health.connected,true);assert.equal(health.error,null);assert.equal(health.polledAt,'recovered');
  assert.ok(h.timers.some(t=>t.ms===15000));
+});
+
+// Slack as recovery reads it: history lists parents newest first, replies only inside their thread.
+const fakeSlack=messages=>(method,p)=>{
+ if(method==='conversations.list')return {channels:[{id:'D1',user:'owner'}]};
+ const own=messages.filter(m=>m.in===p.channel);
+ const rows=method==='conversations.replies'
+  ?own.filter(m=>m.ts===p.ts||(m.thread_ts===p.ts&&Number(m.ts)>Number(p.oldest)))
+  :own.filter(m=>!m.thread_ts).map(m=>{const replies=own.filter(r=>r.thread_ts===m.ts);return replies.length?{...m,reply_count:replies.length,latest_reply:replies.at(-1).ts}:m;});
+ return {messages:rows.map(({in:_,thread_ts,...m})=>({type:'message',...m,...(thread_ts?{thread_ts}:{})}))};
+};
+const recoveryCfg={ownerUserIds:['owner'],allowedChannels:['C1'],requireMention:true,leadTransport:'monitor',recoveryPaceMs:0};
+const inbox=h=>[...h.files].filter(([p])=>p.startsWith('/virtual/inbox/')&&p.endsWith('.json')).map(([,e])=>e);
+
+test('a reconnect brings in the five kinds of missed message once each, marked late',async()=>{
+ const now=Date.now()/1000,at=seconds=>(now+seconds).toFixed(6);
+ const messages=[
+  {in:'D1',user:'owner',ts:at(-600),text:'DM'},
+  {in:'D1',user:'owner',ts:at(-90000),text:'old DM parent'},
+  {in:'D1',user:'owner',ts:at(-590),thread_ts:at(-90000),text:'DM thread reply'},
+  {in:'C1',user:'peer',ts:at(-580),text:'<@self> mention'},
+  {in:'C1',user:'peer',ts:at(-86400*3),text:'watched parent'},
+  {in:'C1',user:'peer',ts:at(-570),thread_ts:at(-86400*3),text:'watched reply'},
+  {in:'C1',user:'peer',ts:at(-86400*2),text:'unwatched parent'},
+  {in:'C1',user:'peer',ts:at(-560),thread_ts:at(-86400*2),text:'<@self> reply'},
+  {in:'C1',user:'peer',ts:at(-550),text:'not for the lead'}];
+ const seed={'/virtual/slack-recovery.json':{aliveAt:Date.now()-900000},'/virtual/slack-threads.json':[{channel:'C1',rootTs:at(-86400*3)}]};
+ const h=await service({events:false,cfg:recoveryCfg,slack:fakeSlack(messages),seed});
+ // One of them arrived live first; Slack may also deliver it again afterwards.
+ const live={event_id:'EvLive',event:{type:'message',channel:'C1',user:'peer',ts:messages[3].ts,text:'<@self> mention'}};
+ await h.receive(live);
+ await h.recovery.reconnected();
+ await h.recovery.tick();
+ await h.receive({...live,event_id:'EvAgain'});
+ // The other order: recovery first, the live delivery of the same message afterwards.
+ await h.receive({event_id:'EvLate',event:{type:'message',channel:'D1',user:'owner',ts:messages[0].ts,text:'DM'}});
+ const got=inbox(h);
+ assert.deepEqual(got.map(e=>e.text).sort(),['<@self> mention','<@self> reply','DM','DM thread reply','watched reply']);
+ for(const e of got.filter(e=>e.text!=='<@self> mention')){
+  assert.equal(e.late,true,e.text);assert.equal(e.recovered,true,e.text);assert.match(e.postedAtKst,/^\d{4}-\d\d-\d\d \d\d:\d\d KST$/);
+ }
+ assert.equal(h.recovery.idle,true);
+});
+
+test('a message received as posted carries no late mark, and the lead prompt says when a late one was posted',async()=>{
+ const h=await service({events:false,cfg:recoveryCfg});
+ const ts=(Date.now()/1000).toFixed(6);
+ await h.receive({event_id:'EvNow',event:{type:'message',channel:'D1',user:'owner',ts,text:'now'}});
+ assert.equal(h.event('D1.'+ts).late,undefined);assert.equal(h.event('D1.'+ts).recovered,undefined);
+ const e=h.event('D1.'+ts);
+ assert.doesNotMatch(slackPrompt(e,'/p','slack'),/late/);
+ assert.match(slackPrompt({...e,late:true,postedAtKst:'2026-12-25 19:30 KST'},'/p','slack'),/posted at 2026-12-25 19:30 KST/);
+});
+
+test('a socket left open over an outage is replaced once Slack is reachable again',async()=>{
+ const h=await service({events:false});
+ const opens=()=>h.apiCalls.filter(m=>m==='apps.connections.open').length;
+ await h.probe();assert.equal(opens(),1);
+ h.online(false);await h.probe();assert.equal(opens(),1);
+ h.online(true);await h.probe();assert.equal(opens(),2);
+});
+
+test('poll intake that failed for a while recovers the gap under its own item names',async()=>{
+ const ts=(Date.now()/1000-600).toFixed(6);let down=true;
+ const h=await service({events:false,cfg:{...recoveryCfg,transport:'poll',pollOwnerDms:true,teamId:'team'},
+  seed:{'/virtual/slack-recovery.json':{aliveAt:Date.now()-900000}},
+  slack:fakeSlack([{in:'D1',user:'owner',ts,text:'during outage'}]),
+  pollInbox:async()=>{if(down)throw new Error('fetch failed');return {created:0,polledAt:'t'};}});
+ down=false;await h.poll();await h.recovery.tick();
+ assert.equal(h.event('poll-team-D1-'+ts.replace('.','-')).recovered,true);
+});
+
+test('messages already handled under their old Ev ids are not brought in again by recovery or redelivery',async()=>{
+ const at=seconds=>(Date.now()/1000+seconds).toFixed(6),done=at(-3600),missed=at(-60);
+ const old={id:'Ev9',channel:'D1',ts:done,text:'deploy',status:'handled'};
+ const h=await service({events:false,cfg:recoveryCfg,
+  seed:{'/virtual/slack-recovery.json':{aliveAt:Date.now()-7200000},'/virtual/inbox/Ev9.json':old},
+  slack:fakeSlack([{in:'D1',user:'owner',ts:done,text:'deploy'},{in:'D1',user:'owner',ts:missed,text:'new'}])});
+ await h.recovery.reconnected();await h.recovery.tick();
+ await h.receive({event_id:'EvAgain',event:{type:'message',channel:'D1',user:'owner',ts:done,text:'deploy'}});
+ assert.deepEqual(inbox(h).map(e=>e.id).sort(),['D1.'+missed,'Ev9']);
+});
+
+test('the unified inbox is matched by workspace source, and a broken item does not stop reception',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'slack-known-')),previous=process.env.DORI_INBOX_DIR;
+ process.env.DORI_INBOX_DIR=dir;
+ t.after(async()=>{
+  if(previous===undefined)delete process.env.DORI_INBOX_DIR;else process.env.DORI_INBOX_DIR=previous;
+  await rm(dir,{recursive:true,force:true});
+ });
+ const errors=[],broken={get channel(){throw new SyntaxError('broken item');}};
+ const h=await service({events:false,errors,cfg:{...recoveryCfg,dispatch:'external'},seed:{
+  [dir+'/slack-Ev1.json']:{id:'Ev1',source:'slack',channel:'D1',ts:'3.1'},
+  [dir+'/slack-dat-Ev2.json']:{id:'Ev2',source:'slack-dat',channel:'D1',ts:'4.1'},
+  [dir+'/slack-bad.json']:broken}});
+ for(const ts of ['3.1','4.1'])await h.receive({event_id:'EvNew'+ts,event:{type:'message',channel:'D1',user:'owner',ts,text:'x'}});
+ assert.deepEqual((await readdir(dir)).filter(n=>n.endsWith('.json')),['slack-D1.4.1.json']);
+ assert.equal(errors.length,1);
 });
