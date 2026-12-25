@@ -79,6 +79,32 @@ test('timeouts and cut-off pages keep the place pending, and 30 minutes of that 
  assert.equal(after.idle,true);
 });
 
+test('a second gap while the first page is being read is read afterwards',async()=>{
+ let again;
+ const w=world(async(method,p,w)=>{
+  if(p.channel!=='C1')return {messages:[]};
+  if(!again){w.now+=600000;again=r.reconnected();await again;return {messages:[{ts:ts(-10)}]};}
+  return {messages:[{ts:ts(300)},{ts:ts(-10)}]};
+ });
+ const r=await w.start();await r.reconnected();await r.tick();
+ assert.ok(w.got.includes('C1 '+ts(300)));
+ assert.equal(r.idle,true);
+});
+
+test('a place that stays broken does not silence the alert for a later delay',async t=>{
+ quiet(t);
+ let broken=false;
+ const w=world((method,p)=>{
+  if(p.channel==='C2'||(p.channel==='C1'&&broken))throw new Error('channel_not_found');
+  return {messages:[]};
+ });
+ const r=await w.start();await r.reconnected();await r.tick();
+ w.now+=ALERT_AFTER_MS;await r.tick();
+ w.now+=86400000;broken=true;const later=w.now;await r.reconnected();await r.tick();
+ w.now+=ALERT_AFTER_MS;await r.tick();w.now+=60000;await r.tick();
+ assert.deepEqual(w.alerts,[{startedAt:START,targets:['C2']},{startedAt:later,targets:['C1']}]);
+});
+
 test('a first start has no earlier point and reads nothing',async()=>{
  const w=world(()=>({messages:[]}));w.files.clear();
  const r=await w.start();await r.reconnected();await r.tick();
