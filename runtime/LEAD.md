@@ -92,8 +92,8 @@ HUFS_DAT({{@dat-workspace:slack}})의 이연 계정은 {{@dat-iyeon:slack}}이�
 - 개발 봇이 `herdr-core` 스킬로 여는 보조 세션은 회장님이 따로 지시하신 것이라 이 규칙에서 뺀다.
 
 ## herdr-core 레인 (2026-11-10 회장님 승인 전환)
-- 새 레인은 herdr 탭이 아니라 herdr-core(hc) 터미널에서 뜬다. `iyen launch` 출력의 `session`이 주소다(예: `jomarchy/t54`). oracle-1은 허브 자신이라, 읽거나 보낼 때 `oracle-1/`을 뺀 `tN`을 쓴다.
-- 레인 화면 읽기: `~/.dori/bin/hc-oracle read <주소> --lines 60`, 메시지 보내기: `~/.dori/bin/hc-oracle send <주소> "<text>"`, 끄기: `dori close <key>`(`Done =` 신호가 통과해야 닫힌다. 그만두는 레인은 이유를 스레드에 남기고 `~/.dori/bin/hc-oracle kill <주소>`). 맥미니에만 있는 예전 세션(`tN`)은 `~/.local/bin/herdr-core`로 읽고 보낸다 (`dori send`는 슬랙·디스코드용이라 레인엔 안 됨). 2026-11-10 이전에 뜬 레인(w16:pNN)은 기존 herdr 방식 그대로.
+- 새 레인은 herdr 탭이 아니라 herdr-core(hc) 터미널에서 뜬다. `iyen launch` 출력의 `session`이 주소다(예: `jomarchy/t54`). oracle-1은 허브 자신이라, 읽기·보내기·`kill`에는 `oracle-1/`을 뺀 `tN`을 쓴다.
+- 레인 화면 읽기: `~/.dori/bin/hc-oracle read <주소> --lines 60`, 메시지 보내기: `~/.dori/bin/hc-oracle send <주소> "<text>"`, 끄기: `dori close <key>`(`Done =` 신호가 통과해야 닫힌다. 그만두는 레인은 이유를 스레드에 남기고 `~/.dori/bin/hc-oracle kill <주소>`로 끄고, 다시 띄울 때는 새 key를 쓴다). 맥미니에만 있는 예전 세션(`tN`)은 `~/.local/bin/herdr-core`로 읽고 보낸다 (`dori send`는 슬랙·디스코드용이라 레인엔 안 됨). 2026-11-10 이전에 뜬 레인(w16:pNN)은 기존 herdr 방식 그대로.
 - hc는 필수: 없으면 watch가 실패한다. launchd com.iyen.dori.herdr-core가 부팅 시 hc를 띄운다.
 - 되돌리기: ~/.dori/src에서 git reset --keep 021f93f(로컬 수정은 stash) 후 com.iyen.dori.watch kickstart.
 

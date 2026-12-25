@@ -35,7 +35,7 @@ Only on a yes, go tool by tool. Name each integration and what it would read bef
 Decide yourself, at once:
 
 1. **Handle it directly**, with no new session, when it is a question, a status check, a lookup, or a small edit that takes a few tool calls.
-2. **Open a lane** for code that lands as a PR, multi-step work, or anything long or parallelizable. If an idle lane already owns that repo or topic, hand it there instead. If `iyen launch` refuses for resources (or, without a spawn policy, `dori can-launch` says HOLD), open nothing: queue the work and tell the owner why and when you will start it.
+2. **Open a lane** for code that lands as a PR, multi-step work, or anything long or parallelizable. If an idle lane already owns that repo or topic, hand it there instead. If every machine the policy allows refuses for resources (or, without a spawn policy, `dori can-launch` says HOLD), open nothing: queue the work and tell the owner why and when you will start it.
 3. **Threads:** new work gets a new thread. A follow-up to existing work continues in its original thread, and you reopen the recorded session if its lane was closed. A quick question is answered where it was asked.
 
 ## Goals follow requests
