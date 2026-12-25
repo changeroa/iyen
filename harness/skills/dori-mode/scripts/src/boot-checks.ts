@@ -1,9 +1,11 @@
 // The boot checks a fresh lead cannot make by itself (#188): a workspace filter that matches no lane, and lanes whose
 // session is gone while the registry still calls them open. Each finding is one line and fails the boot.
+import { refText } from "../../../../src/refs.ts";
 import type { Runtimes } from "../../../../src/runtime/registry.ts";
 import type { RuntimeKind, SessionInfo } from "../../../../src/runtime/types.ts";
 import type { DoriConfig } from "./config.ts";
 import { type BootLane, finished } from "./boot-monitors.ts";
+import { DEFAULT_LEAD_NAME } from "./iyen-ops/config.ts";
 import { sessionOf } from "./registry.ts";
 import type { RemoteState } from "./remote-lanes.ts";
 import { ALIVE_STATUSES } from "./sessions.ts";
@@ -74,4 +76,31 @@ export const driftCheck = async (
     lines: [`DRIFT n=${gone.length}${gone.length ? ` ${gone.join(" ")}` : ""}`, ...lines],
     failed: failed || gone.length > 0,
   };
+};
+
+/**
+ * The pi lead always lives in the hc terminal named `lead` (lead restart), so `leadPane` does not say where it is: hc
+ * addresses terminals as `tN`. Another lead is `leadPane` as an id, a ref (`hc:t7`) or an hc name (`hc:lead`).
+ */
+export const leadStateOf = async (
+  config: Pick<DoriConfig, "leadPane" | "leadTransport">,
+  rts: Runtimes,
+  panes: readonly SessionInfo[],
+): Promise<"live" | "missing" | "unknown"> => {
+  const pi = config.leadTransport === "pi";
+  // A failed hc list is not a missing lead.
+  const sessions = pi
+    ? await rts
+        .for({ runtime: "hc", id: "" })
+        .list()
+        .catch(() => null)
+    : panes;
+  if (!sessions) return "unknown";
+  const lead = config.leadPane;
+  const found = sessions.some((s) =>
+    pi
+      ? s.name === DEFAULT_LEAD_NAME
+      : s.ref.id === lead || refText(s.ref) === lead || (s.ref.runtime === "hc" && `hc:${s.name}` === lead),
+  );
+  return found ? "live" : "missing";
 };

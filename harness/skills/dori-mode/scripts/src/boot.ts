@@ -3,7 +3,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { shellQuote } from "./launch-footer.ts";
 import type { SessionInfo } from "../../../../src/runtime/types.ts";
 import type { Slack } from "./messenger/slack.ts";
-import { driftCheck, workspaceCheck } from "./boot-checks.ts";
+import { driftCheck, leadStateOf, workspaceCheck } from "./boot-checks.ts";
 import { type BootLane, finished, monitorCleanup, readMonitorManifests } from "./boot-monitors.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { reconcilePanes } from "./reconcile.ts";
@@ -150,8 +150,10 @@ export const bootCheck = async (deps: BootDeps): Promise<{ exitCode: number; lin
     const flagged = result.lanes.filter((lane) => !done.has(lane.key));
     const vanished = flagged.filter((lane) => lane.paneState === "vanished");
     const unchecked = flagged.filter((lane) => lane.paneState === "unchecked");
+    const leadState = await leadStateOf(deps.config, rts, panes);
+    if (leadState === "unknown") failed = true;
     lines.push(
-      `PANES lead=${lead || "unconfigured"} leadState=${panes.some((p) => p.ref.id === lead) ? "live" : "missing"} registeredLive=${result.lanes.filter((l) => l.paneState === "live" && l.status !== "closed").length} vanished=${vanished.length} unregistered=${result.unregistered.length}${unchecked.length ? ` unchecked=${unchecked.length}` : ""}`,
+      `PANES lead=${lead || "unconfigured"} leadState=${leadState} registeredLive=${result.lanes.filter((l) => l.paneState === "live" && l.status !== "closed").length} vanished=${vanished.length} unregistered=${result.unregistered.length}${unchecked.length ? ` unchecked=${unchecked.length}` : ""}`,
     );
     for (const lane of vanished)
       lines.push(

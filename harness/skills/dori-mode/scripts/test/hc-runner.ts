@@ -63,6 +63,7 @@ export const hcAnswer = (w: HcWorld, argv: readonly string[]): Ran => {
         address,
         agent: t.foreground?.name,
         cwd: t.cwd,
+        name: t.name,
         state: t.state,
         ...(t.status ? { status: t.status.state } : {}),
       }));
