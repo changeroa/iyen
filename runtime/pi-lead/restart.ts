@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ensureIyenSpace } from "../../harness/skills/dori-mode/scripts/src/iyen-space.ts";
 import { active, inboxDir, list, readJson, receipt, root, settings } from "../inbox.mjs";
 import { ownerAlert } from "../lead-dispatcher.mjs";
 import { atomic, json, locked } from "../slack-common.mjs";
@@ -33,6 +34,18 @@ function hc(...args: string[]): Promise<string | null> {
 async function terminal(): Promise<{ address: string; state: string; labels?: Record<string, string> } | null> {
   const found = await hc("get", NAME, "--json");
   return found && JSON.parse(found);
+}
+
+/** The Herdr app on the owner's machine shows a terminal only when it is labelled with one of the app's spaces. */
+async function showInApp(): Promise<void> {
+  try {
+    const place = await terminal();
+    if (!place || place.labels?.["herdr.space"]) return;
+    const space = await ensureIyenSpace("hc");
+    if ((await hc("label", place.address, `herdr.space=${space.id}`, "--json")) === null) throw new Error("hc label failed");
+  } catch (error) {
+    say(`the lead runs, but it could not be put in the iyen space of the app: ${(error as Error).message}`);
+  }
 }
 
 const refuseSecond = async (): Promise<void> => {
@@ -73,6 +86,7 @@ async function startPi(ctl: string): Promise<void> {
     await recordRun(process.pid, "iyen lead start-pi");
   });
   process.exitCode = spawnSync("bash", [ctl, "start-pi"], { stdio: "inherit" }).status ?? 1;
+  if (process.exitCode === 0) await showInApp();
 }
 
 /** The work goes on if this is interrupted, and a second `iyen` waits for the same one. */
@@ -163,6 +177,8 @@ async function work(ctl: string, reason: string, onlyIfGone: boolean): Promise<v
     if (!(await stop(ctl, inbox))) lease = await start(ctl, inbox, before?.epoch ?? 0);
   }
   wake(inbox, reason, open, before, lease);
+  // After the wake, so an app document that hangs cannot hold it back.
+  if (lease) await showInApp();
   if (!lease) await alertOwner("리드가 두 번 시도해도 올라오지 않았어요");
 }
 
