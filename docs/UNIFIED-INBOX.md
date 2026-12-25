@@ -37,6 +37,36 @@ holds the primary and at most one `steering` lease. Give platform commands `--ev
 disambiguate. Owner work runs first, then needed items, then an idle-only digest of up to
 `digestSize` notices (default 10). Finish each steering event separately and each digest once.
 
+## Batches and triage
+
+Both are off by default. Set them in `~/.dori/config.json` and restart the dispatcher:
+
+```json
+{
+  "batch": true,
+  "triage": "off",
+  "triageModel": {"model": "clef-flash", "accountId": "<account>", "tokenFile": "<path>", "timeoutMs": 30000, "holdBelow": 0.2, "dailyNeurons": 3000}
+}
+```
+
+`batch`: once the lead has finished its work and rests, everything that waits goes out in one `DORI_BATCH_EVENT` message,
+owner messages first. The message lists the items; each keeps its own instruction file, accept and finish, and
+`active-event.json` holds the further leases in `batch`. A lead restart brings back only the unfinished ones.
+
+`triage` is `off`, `shadow` or `on`. A Slack message that arrives while the lead rests is put to a model that only says
+wake or gather. Gathered messages wait at most ten minutes after they arrived, and go along with anything that wakes the
+lead before. `shadow` records verdicts and changes no delivery, **but it already sends message text to Cloudflare**.
+`on` works without `batch`, but then the gathered messages follow one at a time.
+
+The verdict is on the item (`triage`), and `triage.jsonl` in the inbox gets one line per judged and delivered item: id,
+verdict, reason, probability, model, input tokens, both times, never the text. Reasons to wake without a call: `owner`,
+`called` (mention, name, DM), `recovered`, `returned`, `other_source` (everything but the main Slack workspace),
+`has_files`, `no_text`, `may_quote_owner`, `lead_not_idle`, `woken_together`, `too_long`, `daily_limit`. From the call:
+`model`, `unsure` (between `holdBelow` and 0.5), `timeout`, `network`, `http_<status>`, `invalid_response`, `no_key`, `error`.
+
+`triage-usage.json` sums input tokens per UTC day. At `dailyNeurons` (the free allowance is 10,000 for the whole
+account) calls stop and messages wake the lead until 00:00 UTC.
+
 An unconfirmed submission or interrupted dispatch blocks automatic retry. Inspect the pane and
 outbound receipts before choosing `inbox resend --event ID` (explicitly requeue a blocked event)
 or `inbox ack --event ID` (operator finish without another delivery). Never resend just because
