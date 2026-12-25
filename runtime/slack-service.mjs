@@ -1,5 +1,5 @@
 import {lockOrExit} from './service-lock.mjs';
-import {enqueue,slackSource} from './inbox.mjs';
+import {enqueue,inboxDir,slackSource} from './inbox.mjs';
 import {slackPrompt} from './inbox-prompts.mjs';
 import {ingestWatch} from './inbox-watch.mjs';
 import {config,selectedConfigPath,secret,api,atomic,json} from './slack-common.mjs';
@@ -24,6 +24,20 @@ let receiveQueue=Promise.resolve();
 let health={pid:process.pid,startedAt:new Date().toISOString(),userId:identity.user_id,teamId:identity.team_id,trustedBotUserIds:cfg.trustedBotUserIds??[],connected:false};
 async function status(patch){health={...health,...patch,updatedAt:new Date().toISOString()};await atomic(statusPath,health);}
 const seenPath=cfg.stateDir+'/slack-seen.json';let seen=await json(seenPath,[]);
+// Items saved before ids became channel.ts (Ev…), or by a rolled-back build, are the same messages under other names.
+const known=new Set();
+async function indexInbox(dir,mine){
+ try{
+  for(const name of await readdir(dir())){
+   if(!name.endsWith('.json'))continue;
+   try{const e=await json(dir()+'/'+name,null);if(e?.channel&&e.ts&&mine(e))known.add(e.channel+'.'+e.ts);}
+   catch(e){console.error('inbox_index_failed '+name+' '+e.message);}
+  }
+ }catch(e){if(e.code!=='ENOENT')console.error('inbox_index_failed '+e.message);}
+}
+await indexInbox(()=>cfg.stateDir+'/inbox',()=>true);
+// The unified inbox is shared with the other workspace and with other messengers.
+if(cfg.dispatch==='external')await indexInbox(inboxDir,e=>e.source===slackSource(configFile));
 let stuck=null;
 async function noteStuck(id,reason,threshold){
  const now=Date.now(),r=track(stuck,id,reason,now,threshold);stuck=r.tracker;
@@ -36,7 +50,7 @@ async function receive(payload,{recovered=false}={}){
  if(!e){const n=untrustedBotNotice(payload.event??{},cfg);if(!n)return;console.log('BOT_NOT_TRUSTED '+n.botUserId+' '+payload.event.channel+' '+payload.event.ts);if(cfg.dispatch==='external'){enqueue({...n,source:'bot-notice',config:configFile});return;}const path=cfg.stateDir+'/inbox/'+n.id+'.json';if(await json(path,null))return;await atomic(path,n);console.log('BOT_NOTICE '+n.id);void dispatch();return;}
  // Named after the message, not the delivery, so a redelivery or a recovery read finds the same item.
  const id=e.channel+'.'+e.ts;
- if(!/^[\w.-]+$/.test(id)||seen.includes(id)||seen.includes(payload.event_id))return;
+ if(!/^[\w.-]+$/.test(id)||known.has(id)||seen.includes(id)||seen.includes(payload.event_id))return;
  const entry={id,...e,...lateness(e.ts,recovered),teamId:cfg.teamId,selfUserId:cfg.selfUserId,status:'pending',receivedAt:new Date().toISOString()};
  if(cfg.dispatch==='external'){if(!enqueue({...entry,source:slackSource(configFile),config:configFile}))return;}
  else{const path=cfg.stateDir+'/inbox/'+id+'.json';if(await json(path,null))return;await atomic(path,entry);}
@@ -55,6 +69,7 @@ async function acceptPolled(channel,message){
  const watched=await json(cfg.stateDir+'/slack-threads.json',[]);
  const e=route(raw,cfg,watched);
  if(!e){const n=untrustedBotNotice(raw,cfg);if(n)await put({...n,config:configFile},'bot-notice');return;}
+ if(known.has(channel+'.'+e.ts))return;
  await put({id:'poll-'+cfg.teamId+'-'+channel+'-'+e.ts.replace('.','-'),...e,...lateness(e.ts,true),teamId:cfg.teamId,selfUserId:cfg.selfUserId,config:configFile,status:'pending',receivedAt:new Date().toISOString()},cfg.dispatch==='external'?slackSource(configFile):'slack-poll');
 }
 async function put(entry,source){

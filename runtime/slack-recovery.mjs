@@ -1,17 +1,36 @@
 // Slack does not send again what was posted while the connection was down. After a reconnect this reads
 // history and replies from the last time reception was confirmed, and hands every message to the normal
 // intake, which applies the routing rules and drops what it already has.
+import {rename} from 'node:fs/promises';
+
 const MARGIN_MS=120000,UNTIL_MARGIN_MS=5000,RETRY_MAX_MS=60000,RATE_LIMIT_MS=30000;
 export const ALERT_AFTER_MS=30*60*1000;
+// Recovery reads with the same token as the lead's `slack read`, so it leaves room between requests.
+const PACE_MS=1200;
+const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 
-export async function createRecovery({cfg,token,api,json,atomic,accept,alert,clock=Date.now}){
+// A broken state file must not keep the receiver from starting: it is set aside and recovery starts empty.
+async function load(path,json,move,clock){
+ try{
+  const saved=await json(path,{});
+  const {pending={},alerted=[]}=plain(saved)?saved:{pending:null};
+  if(plain(pending)&&Object.values(pending).every(plain)&&Array.isArray(alerted))return saved;
+ }catch(e){if(!(e instanceof SyntaxError))throw e;}
+ const aside=path+'.broken-'+clock();
+ try{await move(path,aside);console.error('recovery_state_broken '+aside);}
+ catch(e){console.error('recovery_state_broken '+e.message);}
+ return {};
+}
+
+export async function createRecovery({cfg,token,api,json,atomic,accept,alert,clock=Date.now,move=rename,
+ pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
  const path=cfg.stateDir+'/slack-recovery.json';
  // One entry per thing to read: 'dms' (the DM list), 'C1' (its history), 'C1:1.2' (one thread).
  // gap is when the recovery that asked for a read started; a stuck one must not silence a later one.
- const state={aliveAt:null,alerted:[],notBefore:0,pending:{},...await json(path,{})};
+ const state={aliveAt:null,alerted:[],notBefore:0,pending:{},...await load(path,json,move,clock)};
  const listDms=cfg.transport!=='poll'||cfg.pollOwnerDms;
  const ownerDmsOnly=cfg.transport==='poll'||cfg.ownerOnly;
- let saving=Promise.resolve(),running=false,reading=null;
+ let saving=Promise.resolve(),running=false,reading=null,readAt=-Infinity;
  const save=()=>saving=saving.catch(()=>{}).then(()=>atomic(path,state));
  // A later gap never moves a started read forward: it is read again after the current pass.
  const widen=(t,since,until,gap)=>({since:Math.min(t?.since??since,since),until:Math.max(t?.until??until,until),gap:Math.min(t?.gap??gap,gap)});
@@ -37,6 +56,7 @@ export async function createRecovery({cfg,token,api,json,atomic,accept,alert,clo
   if(!cursor&&d.has_more)throw new Error('slack_recovery_pagination_incomplete');
   return cursor;
  }
+ const due=()=>Object.entries(state.pending).find(([,t])=>(t.notBefore??0)<=clock());
  async function overdue(){
   const waiting=Object.entries(state.pending);
   state.alerted=state.alerted.filter(gap=>waiting.some(([,t])=>t.gap===gap));
@@ -67,11 +87,13 @@ export async function createRecovery({cfg,token,api,json,atomic,accept,alert,clo
    try{
     while(!stopped()){
      await overdue();
-     const now=clock();if(now<state.notBefore)return;
-     const next=Object.entries(state.pending).find(([,t])=>(t.notBefore??0)<=now);
-     if(!next)return;
+     if(clock()<state.notBefore||!due())return;
+     // Wait before picking, so a gap that arrives meanwhile still widens what is read next.
+     const wait=readAt+(cfg.recoveryPaceMs??PACE_MS)-clock();
+     if(wait>0){await pause(wait);if(stopped())return;}
+     const next=due();if(!next)return;
      const [key,t]=next;
-     reading=key;
+     reading=key;readAt=clock();
      try{
       const cursor=await read(key,t);
       t.fails=0;delete t.notBefore;

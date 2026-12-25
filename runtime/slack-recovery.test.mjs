@@ -6,7 +6,9 @@ const START=1800000000000,cfg={stateDir:'/s',ownerUserIds:['owner'],allowedChann
 // Files and Slack outlive a restart; start() is a fresh process on the same files.
 function world(api){
  const w={now:START,files:new Map([['/s/slack-recovery.json',{aliveAt:START-900000}]]),got:[],alerts:[],calls:[]};
+ w.paused=[];w.moved=[];
  w.start=()=>createRecovery({cfg,token:'t',clock:()=>w.now,
+  pause:async ms=>{w.paused.push(ms);w.now+=ms;},move:async(from,to)=>{w.moved.push([from,to]);w.files.delete(from);},
   api:async(token,method,params)=>{w.calls.push({method,...params});return (method==='conversations.list'?null:await api(method,params,w))??{};},
   json:async(p,fallback)=>structuredClone(w.files.get(p)??fallback),atomic:async(p,v)=>{w.files.set(p,structuredClone(v));},
   accept:async(channel,m)=>{w.got.push(channel+' '+m.ts);},alert:async a=>{w.alerts.push(a);}});
@@ -109,4 +111,23 @@ test('a first start has no earlier point and reads nothing',async()=>{
  const w=world(()=>({messages:[]}));w.files.clear();
  const r=await w.start();await r.reconnected();await r.tick();
  assert.equal(w.calls.length,0);
+});
+
+test('recovery requests are spaced 1.2 seconds apart',async()=>{
+ const w=world(()=>({messages:[]}));
+ const r=await w.start();await r.reconnected();await r.tick();
+ assert.equal(w.calls.length,3);
+ assert.deepEqual(w.paused,[1200,1200]);
+});
+
+test('a broken state file is set aside and recovery starts empty',async t=>{
+ quiet(t);
+ for(const broken of [()=>{throw new SyntaxError('Unexpected end of JSON input');},()=>null,()=>({pending:null})]){
+  const w=world(()=>({messages:[]}));
+  const r=await createRecovery({cfg,token:'t',clock:()=>w.now,api:async()=>({messages:[]}),accept:async()=>{},alert:async()=>{},
+   json:async()=>broken(),atomic:async(p,v)=>{w.files.set(p,v);},move:async(from,to)=>{w.moved.push([from,to]);}});
+  assert.equal(r.aliveAt,null);assert.equal(r.idle,true);
+  assert.deepEqual(w.moved,[['/s/slack-recovery.json','/s/slack-recovery.json.broken-'+START]]);
+  await r.reconnected();assert.equal(w.files.get('/s/slack-recovery.json').aliveAt,START);
+ }
 });

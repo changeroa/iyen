@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,readdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -14,7 +14,7 @@ let sequence=0;
 
 // Run the real service dispatch loop with a virtual inbox and pane transport.
 // Receipts and composer transitions are driven explicitly, never by wall time.
-async function service({working=false,input='',maxVisibleInputChars=Infinity,cfg={},configFile='/Users/iyen/.dori/slack-runtime.json',qa=true,events=true,pollInbox=async()=>({created:0,polledAt:'poll-time'}),slack=null,seed={}}={}){
+async function service({working=false,input='',maxVisibleInputChars=Infinity,cfg={},configFile='/Users/iyen/.dori/slack-runtime.json',qa=true,events=true,pollInbox=async()=>({created:0,polledAt:'poll-time'}),slack=null,seed={},errors=null}={}){
  const files=new Map(Object.entries(seed)),calls=[],timers=[];
  const stateDir='/virtual',now=new Date().toISOString();
  let view=composer(input,working);
@@ -48,7 +48,7 @@ async function service({working=false,input='',maxVisibleInputChars=Infinity,cfg
   process:{pid:1,on:(sig,fn)=>h.handlers.set(sig,fn),exit:code=>h.exits.push(code)},
   WebSocket:class{addEventListener(){} close(){}},
   logs:[],
-  console:{log:message=>h.logs.push(message),error:message=>{throw new Error(message);}}
+  console:{log:message=>h.logs.push(message),error:message=>{if(!errors)throw new Error(message);errors.push(message);}}
  };
  if(events)for(const [id,ts] of [['Ev1','1'],['Ev2','2']])files.set(stateDir+'/inbox/'+id+'.json',{id,ts,qa,status:'pending',receivedAt:now});
  globalThis.__slackQueueTest=h;
@@ -260,7 +260,7 @@ const fakeSlack=messages=>(method,p)=>{
   :own.filter(m=>!m.thread_ts).map(m=>{const replies=own.filter(r=>r.thread_ts===m.ts);return replies.length?{...m,reply_count:replies.length,latest_reply:replies.at(-1).ts}:m;});
  return {messages:rows.map(({in:_,thread_ts,...m})=>({type:'message',...m,...(thread_ts?{thread_ts}:{})}))};
 };
-const recoveryCfg={ownerUserIds:['owner'],allowedChannels:['C1'],requireMention:true,leadTransport:'monitor'};
+const recoveryCfg={ownerUserIds:['owner'],allowedChannels:['C1'],requireMention:true,leadTransport:'monitor',recoveryPaceMs:0};
 const inbox=h=>[...h.files].filter(([p])=>p.startsWith('/virtual/inbox/')&&p.endsWith('.json')).map(([,e])=>e);
 
 test('a reconnect brings in the five kinds of missed message once each, marked late',async()=>{
@@ -319,4 +319,32 @@ test('poll intake that failed for a while recovers the gap under its own item na
   pollInbox:async()=>{if(down)throw new Error('fetch failed');return {created:0,polledAt:'t'};}});
  down=false;await h.poll();await h.recovery.tick();
  assert.equal(h.event('poll-team-D1-'+ts.replace('.','-')).recovered,true);
+});
+
+test('messages already handled under their old Ev ids are not brought in again by recovery or redelivery',async()=>{
+ const at=seconds=>(Date.now()/1000+seconds).toFixed(6),done=at(-3600),missed=at(-60);
+ const old={id:'Ev9',channel:'D1',ts:done,text:'deploy',status:'handled'};
+ const h=await service({events:false,cfg:recoveryCfg,
+  seed:{'/virtual/slack-recovery.json':{aliveAt:Date.now()-7200000},'/virtual/inbox/Ev9.json':old},
+  slack:fakeSlack([{in:'D1',user:'owner',ts:done,text:'deploy'},{in:'D1',user:'owner',ts:missed,text:'new'}])});
+ await h.recovery.reconnected();await h.recovery.tick();
+ await h.receive({event_id:'EvAgain',event:{type:'message',channel:'D1',user:'owner',ts:done,text:'deploy'}});
+ assert.deepEqual(inbox(h).map(e=>e.id).sort(),['D1.'+missed,'Ev9']);
+});
+
+test('the unified inbox is matched by workspace source, and a broken item does not stop reception',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'slack-known-')),previous=process.env.DORI_INBOX_DIR;
+ process.env.DORI_INBOX_DIR=dir;
+ t.after(async()=>{
+  if(previous===undefined)delete process.env.DORI_INBOX_DIR;else process.env.DORI_INBOX_DIR=previous;
+  await rm(dir,{recursive:true,force:true});
+ });
+ const errors=[],broken={get channel(){throw new SyntaxError('broken item');}};
+ const h=await service({events:false,errors,cfg:{...recoveryCfg,dispatch:'external'},seed:{
+  [dir+'/slack-Ev1.json']:{id:'Ev1',source:'slack',channel:'D1',ts:'3.1'},
+  [dir+'/slack-dat-Ev2.json']:{id:'Ev2',source:'slack-dat',channel:'D1',ts:'4.1'},
+  [dir+'/slack-bad.json']:broken}});
+ for(const ts of ['3.1','4.1'])await h.receive({event_id:'EvNew'+ts,event:{type:'message',channel:'D1',user:'owner',ts,text:'x'}});
+ assert.deepEqual((await readdir(dir)).filter(n=>n.endsWith('.json')),['slack-D1.4.1.json']);
+ assert.equal(errors.length,1);
 });
