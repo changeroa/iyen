@@ -24,7 +24,7 @@ dori launch fix-login --title "Fix the login redirect loop" \
 
 Write the brief like a careful prompt:
 
-- open with the keywords you would type yourself (for example `ulw set goal and work`); a brief for omo has to state a goal, or the lane ends as `STARTUP_NO_GOAL`;
+- open with the keywords you would type yourself (for example `ulw set goal and work`); a brief for omo has to state a goal, or the launch reports `STARTUP_NO_GOAL` and the lane stops after its first turn;
 - where the code is and what has been learned so far;
 - the ideal end state, from the point of view of whoever uses the result;
 - what not to touch;

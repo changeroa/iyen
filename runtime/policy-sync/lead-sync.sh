@@ -11,6 +11,10 @@ END='<!-- END agent-team policies/iyeon-operations.md -->'
 sha=$(gh api repos/IYENTeam/agent-team/commits/main --jq .sha)
 gh api "repos/IYENTeam/agent-team/contents/policies/iyeon-operations.md?ref=$sha" -H "Accept: application/vnd.github.raw" > "$DIR/ops.md.new"
 [ -s "$DIR/ops.md.new" ]
+# Both files are fetched and checked before either is installed.
+POLICY="$HOME/.dori/state/spawn-policy.json"
+gh api "repos/IYENTeam/agent-team/contents/policy-runtime/spawn-policy.json?ref=$sha" -H "Accept: application/vnd.github.raw" > "$POLICY.new"
+python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d["version"] == 1 and d["machines"] and d["tasks"]' "$POLICY.new"
 block=$(printf '%s\n원본: https://github.com/IYENTeam/agent-team/blob/%s/policies/iyeon-operations.md\n\n%s\n%s' "$BEGIN" "$sha" "$(cat "$DIR/ops.md.new" | sed 's/^# /### /; s/^## /#### /')" "$END")
 BLOCK="$block" python3 - "$LEAD" <<'PY'
 import os, re, sys
@@ -21,8 +25,5 @@ if new != s:
     open(p + ".tmp", "w", encoding="utf-8").write(new); os.replace(p + ".tmp", p); print("lead-sync: updated")
 PY
 rm -f "$DIR/ops.md.new"
-POLICY="$HOME/.dori/state/spawn-policy.json"
-gh api "repos/IYENTeam/agent-team/contents/policy-runtime/spawn-policy.json?ref=$sha" -H "Accept: application/vnd.github.raw" > "$POLICY.new"
-python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d["machines"] and d["tasks"]' "$POLICY.new"
 if cmp -s "$POLICY.new" "$POLICY"; then rm -f "$POLICY.new"; else mv "$POLICY.new" "$POLICY"; echo "lead-sync: spawn policy updated"; fi
 echo "$sha" > "$DIR/last-sha"
