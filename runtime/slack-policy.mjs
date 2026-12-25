@@ -17,7 +17,7 @@ const LATE_AFTER_MS=5*60*1000;
 export function lateness(ts,recovered=false,now=Date.now()){
  const posted=Number(ts)*1000;
  if(!recovered&&!(now-posted>LATE_AFTER_MS))return {};
- return {late:true,postedAtKst:new Date(posted+9*3600000).toISOString().slice(0,16).replace('T',' ')+' KST',at:new Date(posted).toISOString()};
+ return {late:true,...(recovered?{recovered:true}:{}),postedAtKst:new Date(posted+9*3600000).toISOString().slice(0,16).replace('T',' ')+' KST',at:new Date(posted).toISOString()};
 }
 export function route(event,cfg,watched=[]){
  // Trusted role bots reach the lead when they mention it or reply in a thread the lead is watching (a ticket it handed off).

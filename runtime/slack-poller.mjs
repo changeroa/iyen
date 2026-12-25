@@ -2,6 +2,8 @@ import {enqueue,slackSource} from './inbox.mjs';
 import {selectedConfigPath} from './slack-common.mjs';
 import {lateness,route,untrustedBotNotice} from './slack-policy.mjs';
 
+// A message the cursor reaches long after it was posted came in through a gap, so it counts as recovered.
+const backlog=ts=>lateness(ts).late?lateness(ts,true):{};
 const stamp=value=>{
  const [seconds,fraction='']=String(value??'0').split('.');
  if(!/^\d+$/.test(seconds)||!/^\d*$/.test(fraction))throw new Error('invalid_slack_timestamp');
@@ -38,12 +40,12 @@ export async function pollInbox({cfg,token,api,json,atomic}){
   if((cfg.ownerOnly&&!event.owner))return;
   const id='poll-'+cfg.teamId+'-'+channel+'-'+event.ts.replace('.','-');
   if(cfg.dispatch==='external'){
-   if(enqueue({id,...event,...lateness(event.ts),source:slackSource(file),teamId:cfg.teamId,selfUserId:cfg.selfUserId,config:file}))created++;
+   if(enqueue({id,...event,...backlog(event.ts),source:slackSource(file),teamId:cfg.teamId,selfUserId:cfg.selfUserId,config:file}))created++;
    return;
   }
   const path=state+'/inbox/'+id+'.json';
   if(await json(path,null))return;
-  await atomic(path,{id,...event,...lateness(event.ts),source:'slack-poll',teamId:cfg.teamId,status:'pending',receivedAt:new Date().toISOString()});
+  await atomic(path,{id,...event,...backlog(event.ts),source:'slack-poll',teamId:cfg.teamId,status:'pending',receivedAt:new Date().toISOString()});
   created++;
  };
  const readAll=async(method,params)=>{

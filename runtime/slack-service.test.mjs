@@ -288,7 +288,7 @@ test('a reconnect brings in the five kinds of missed message once each, marked l
  const got=inbox(h);
  assert.deepEqual(got.map(e=>e.text).sort(),['<@self> mention','<@self> reply','DM','DM thread reply','watched reply']);
  for(const e of got.filter(e=>e.text!=='<@self> mention')){
-  assert.equal(e.late,true,e.text);assert.match(e.postedAtKst,/^\d{4}-\d\d-\d\d \d\d:\d\d KST$/);
+  assert.equal(e.late,true,e.text);assert.equal(e.recovered,true,e.text);assert.match(e.postedAtKst,/^\d{4}-\d\d-\d\d \d\d:\d\d KST$/);
  }
  assert.equal(h.recovery.idle,true);
 });
@@ -297,7 +297,7 @@ test('a message received as posted carries no late mark, and the lead prompt say
  const h=await service({events:false,cfg:recoveryCfg});
  const ts=(Date.now()/1000).toFixed(6);
  await h.receive({event_id:'EvNow',event:{type:'message',channel:'D1',user:'owner',ts,text:'now'}});
- assert.equal(h.event('D1.'+ts).late,undefined);
+ assert.equal(h.event('D1.'+ts).late,undefined);assert.equal(h.event('D1.'+ts).recovered,undefined);
  const e=h.event('D1.'+ts);
  assert.doesNotMatch(slackPrompt(e,'/p','slack'),/late/);
  assert.match(slackPrompt({...e,late:true,postedAtKst:'2026-12-25 19:30 KST'},'/p','slack'),/posted at 2026-12-25 19:30 KST/);
@@ -318,5 +318,5 @@ test('poll intake that failed for a while recovers the gap under its own item na
   slack:fakeSlack([{in:'D1',user:'owner',ts,text:'during outage'}]),
   pollInbox:async()=>{if(down)throw new Error('fetch failed');return {created:0,polledAt:'t'};}});
  down=false;await h.poll();await h.recovery.tick();
- assert.equal(h.event('poll-team-D1-'+ts.replace('.','-')).late,true);
+ assert.equal(h.event('poll-team-D1-'+ts.replace('.','-')).recovered,true);
 });
