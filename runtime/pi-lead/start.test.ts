@@ -14,7 +14,7 @@ const answer = (overageStatus?: string, result: object = { is_error: false, resu
     .map((event) => JSON.stringify(event))
     .join("\n");
 
-async function setup(t: TestContext, status: object, leadTransport = "pi", call = answer("rejected")) {
+async function setup(t: TestContext, status: object, leadTransport = "pi", call = answer("rejected"), config: object = {}) {
   const home = await mkdtemp(join(tmpdir(), "pi-start-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const put = async (path: string, text: string) => {
@@ -25,7 +25,7 @@ async function setup(t: TestContext, status: object, leadTransport = "pi", call 
     await put(`bin/${name}`, `#!/bin/sh\n${body}\n`);
     await chmod(join(home, "bin", name), 0o755);
   };
-  await put(".dori/config.json", JSON.stringify({ leadTransport, leadMemory: join(home, "memory") }));
+  await put(".dori/config.json", JSON.stringify({ leadTransport, leadMemory: join(home, "memory"), ...config }));
   for (const name of ["IDENTITY", "SOUL", "USER"]) await put(`.dori/memory/core/${name}.md`, name);
   await put("memory/system/persona.md", "persona");
   await put("status.json", JSON.stringify(status));
@@ -114,6 +114,14 @@ test("compaction defers to senpi defaults, with retry disabled", async (t) => {
   await h.run();
   const settings = JSON.parse(await h.read(".dori/pi-lead/agent/settings.json"));
   assert.deepEqual(settings, { retry: { enabled: false } });
+});
+
+test("the staged compaction is loaded only when the configuration turns it on", async (t) => {
+  for (const [config, loaded] of [[{}, false], [{ leadCompaction: false }, false], [{ leadCompaction: true }, true], [{ leadCompaction: { swapAt: 0.7 } }, true]] as const) {
+    const h = await setup(t, SUBSCRIBED, "pi", answer("rejected"), config);
+    await h.run();
+    assert.equal(/-e \S*pi-lead\/compaction\/index\.ts/.test(await h.read("pi.args")), loaded, JSON.stringify(config));
+  }
 });
 
 test("OmO's own engine, which is also called pi, is not started as the lead", async (t) => {
