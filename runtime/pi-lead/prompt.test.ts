@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -39,6 +39,19 @@ test("a lead start puts the skill in the prompt and records that it was read", (
   const sha256 = createHash("sha256").update("# Dori mode rules").digest("hex");
   assert.deepEqual(entries, [["dori_skill_read", { path: join(home, skill), sha256 }]]);
   assert.match(leadSection(), /# Dori mode rules/);
+});
+
+test("LEAD.md comes after the skill and is declared to win over it", () => {
+  put(skill, "# Dori mode rules");
+
+  const section = leadSection();
+
+  const body = section.indexOf("# Dori mode rules");
+  const rules = section.indexOf(readFileSync(new URL("../LEAD.md", import.meta.url), "utf8").split("\n")[0]!);
+  assert.ok(body !== -1 && body < rules);
+  const preface = section.slice(0, body);
+  assert.match(preface, /LEAD\.md와 다르면 LEAD\.md를 따릅니다/);
+  assert.match(preface, /이름 묻기, 설치, 온보딩은 이미 끝났으니 하지 않습니다/);
 });
 
 test("a missing skill is recorded and named without stopping the lead", () => {
