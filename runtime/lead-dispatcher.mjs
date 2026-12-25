@@ -3,10 +3,10 @@ import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {rmSync,unlinkSync} from 'node:fs';
 import {atomic,json,locked,api,secret} from './slack-common.mjs';
-import {active,inboxDir,itemPath,list,readEvent,readJson,receipt,root,save,settings} from './inbox.mjs';
+import {active,byPriority,inboxDir,itemPath,list,readEvent,readJson,receipt,root,save,settings} from './inbox.mjs';
 import {instructions} from './inbox-prompts.mjs';
 import {ingestWatch} from './inbox-watch.mjs';
-import {MAX_REDISPATCH,notify,PROCESSING_ALERT_MS,recover,track} from './slack-stuck.mjs';
+import {MAX_REDISPATCH,notify,PROCESSING_ALERT_MS,recover,redispatchDue,track} from './slack-stuck.mjs';
 import * as pane from './lead-pane.mjs';
 import {readLease} from './pi-lead/lease.ts';
 import {leadLink} from './pi-lead/link.ts';
@@ -14,6 +14,7 @@ import {serviceLock} from './service-lock.mjs';
 import {tickWakes} from './pi-lead/wake.ts';
 import {haltPath} from './pi-lead/subscription.ts';
 import {receiptsOf} from './outbound.mjs';
+import {createTriage} from './triage.mjs';
 
 // The digest manifest is published first. Replay membership before selecting pending work,
 // and settle children before the parent so a crash cannot orphan a notice.
@@ -82,20 +83,48 @@ const owedNote=e=>'\n아직 빚진 보고예요('+e.owed.count+'번째). 그때 
 const past=e=>(e.owed?owedNote(e):'')+(e.restarted||e.owed?sentFor(e):'');
 const reminder=(e,path)=>'[QUEUE] '+e.eventId+' 아직 끝나지 않은 항목이에요. '+(e.restarted?'리드가 다시 시작됐어요. ':'')+path+' 의 지시를 이어서 처리해 주세요.'+(e.owed?owedNote(e):'')+sentFor(e);
 
+// A batch only lists its items. Each keeps its own instructions, accept and finish, so nothing is merged or shortened.
+const kst=ms=>new Date(ms+9*3600000).toISOString().slice(0,19).replace('T',' ')+' KST';
+const postedAt=e=>kst(['slack','slack-dat'].includes(e.source)&&Number(e.ts)>0?Number(e.ts)*1000:Date.parse(e.at));
+function batchLine(e,i,dir){
+ const about=[e.eventId,...(e.class==='owner'?['owner=true']:[]),postedAt(e),...(e.channel?[e.channel+(e.threadTs?' / '+e.threadTs:'')]:[]),
+  ...(e.files?.length?['첨부 '+e.files.length+'개']:[]),...(e.recovered||e.late?['늦게 도착']:[]),...(e.restarted||e.redispatchCount||e.owed?['다시 전달']:[])];
+ return (i+1)+'. '+about.join(' · ')+'\n   지시: '+itemPath(dir,e.eventId)+'.prompt.txt';
+}
+const batchText=(id,items,dir)=>'DORI_BATCH_EVENT '+id+'. 기다리던 항목 '+items.length+'개예요. 하나로 합친 일이 아니라 항목마다 따로예요. '+
+ '위에서부터 하나씩 지시 파일을 읽고, 그 항목의 ID로 accept하고, 처리하고, 그 항목의 ID로 finish한 뒤 다음으로 넘어가 주세요. '+
+ 'owner 여부와 답할 곳은 항목마다 그 항목의 JSON만 따르고, 묶음 ID로는 accept나 finish를 하지 않아요.\n'+items.map((e,i)=>batchLine(e,i,dir)).join('\n');
+// The same Slack message under two ids, as when it came in live and was read again after an outage. The copy is closed.
+function closeRepeats(dir,all,now){
+ const first=new Map(),key=e=>[e.source,e.channel,e.ts].join(' ');
+ const slack=all.filter(e=>['slack','slack-dat'].includes(e.source)&&e.channel&&e.ts&&!e.duplicateOf);
+ // One the lead has had stays. Of two new ones the live one does.
+ const waiting=slack.filter(e=>e.status==='pending'&&!(e.restarted||e.redispatchCount||e.owed));
+ for(const e of slack)if(!waiting.includes(e))first.set(key(e),e.eventId);
+ let closed=false;
+ for(const e of waiting.sort((a,b)=>Number(!!a.recovered)-Number(!!b.recovered)||Date.parse(a.receivedAt)-Date.parse(b.receivedAt))){
+  if(!first.has(key(e))){first.set(key(e),e.eventId);continue;}
+  save(dir,{...e,status:'handled',handledAt:new Date(now).toISOString(),duplicateOf:first.get(key(e))});
+  closed=true;
+ }
+ return closed;
+}
+
 export const ownerAlert=(cfg,slack)=>info=>notify(cfg,info,slack?.userSecret&&info.reason!=='blocked'?async text=>api(await secret(slack,slack.userSecret),'chat.postMessage',{channel:cfg.alertChannel??'@owner-dm',text}):null);
 
 export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date.now,
  link=cfg.leadTransport==='pi'?leadLink(dir):null,
  deliver=link?(_pane,text)=>push(dir,link,text):pane.deliver,leadState=link?()=>link.state():pane.leadState,
- alert=ownerAlert(cfg,slack)}){
+ alert=ownerAlert(cfg,slack),ask}){
+ const batching=cfg.batch===true,triage=createTriage({dir,cfg,clock,ask});
  let running=false;
  const trackers=new Map(),paneId=cfg.leadPane;
  const monitor=cfg.leadTransport==='monitor';
  // A blocked (ambiguous) delivery stays leased so the lead can still accept or finish it, but it never holds the queue.
  const publish=async entries=>{
   const live=entries.filter(active),held=live.filter(e=>e.status==='blocked');
-  const [primary,steering]=live.filter(e=>e.status!=='blocked').sort((a,b)=>Number(!!a.steered)-Number(!!b.steered));
-  await atomic(join(dir,'active-event.json'),{...primary,steering,held});
+  const [primary,steering,...batch]=live.filter(e=>e.status!=='blocked').sort((a,b)=>Number(!!a.steered)-Number(!!b.steered));
+  await atomic(join(dir,'active-event.json'),{...primary,steering,held,...(batch.length&&live.some(e=>e.batchId)?{batch}:{})});
  };
  async function stuck(e,reason,now){
   const id=e.eventId;
@@ -114,7 +143,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   await writeFile(prompt,text,{mode:0o600});
   // The session holds the item once; every later delivery is a reminder with a number of its own.
   const attempt=(e.redispatchCount??0)+(e.owed?.count??0)*(MAX_REDISPATCH+1);
-  const sending={...e,status:'dispatching',steered:e.steered||others.length>0,epoch:holder?.epoch,alertedAt:undefined,blockedAlertedAt:undefined};
+  const sending={...e,status:'dispatching',steered:e.steered||others.length>0,batchId:undefined,epoch:holder?.epoch,alertedAt:undefined,blockedAlertedAt:undefined};
   save(dir,sending);
   const answer=holder?await link.deliver({eventId:e.eventId,epoch:holder.epoch,text,
    ...(e.restarted||attempt?{reminder:{attempt,text:reminder(e,prompt)}}:{})}):'missing';
@@ -160,7 +189,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   if(link)return hand(e,others,now,held);
   const path=itemPath(dir,e.eventId),prompt=path+'.prompt.txt';
   await writeFile(prompt,instructions(e,path)+past(e),{mode:0o600});
-  const sending={...e,status:'dispatching',steered:others.length>0,alertedAt:undefined,blockedAlertedAt:undefined};
+  const sending={...e,status:'dispatching',steered:others.length>0,batchId:undefined,alertedAt:undefined,blockedAlertedAt:undefined};
   save(dir,sending);
   await publish([...held,...others,sending]);
   let result;
@@ -180,39 +209,107 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   else if(next.status==='blocked')await stuck(next,'blocked',now);
   else trackers.delete(e.eventId);
  }
+ // Several items in one message. With a pi lead the batch id marks it in the session log, and the items stay
+ // 'dispatching' until the log holds it; a repeated ask rebuilds the list from the items that are still waiting for that.
+ async function handBatch(items,others,now,held){
+  const again=items[0].status==='dispatching',batchId=again?items[0].batchId:'batch-'+now+'-'+randomUUID().slice(0,8);
+  const holder=link?await readLease(dir):null,text=batchText(batchId,items,dir),at=new Date(now).toISOString();
+  for(const e of items)await writeFile(itemPath(dir,e.eventId)+'.prompt.txt',instructions(e,itemPath(dir,e.eventId))+past(e),{mode:0o600});
+  const sending=items.map(e=>({...e,status:'dispatching',steered:false,batchId,epoch:holder?.epoch,alertedAt:undefined,blockedAlertedAt:undefined}));
+  for(const e of sending)save(dir,e);
+  await publish([...held,...others,...sending]);
+  let answer='missing';
+  if(link){if(holder)answer=await link.deliver({eventId:batchId,epoch:holder.epoch,text});}
+  else{
+   const prompt=join(dir,batchId+'.prompt.txt');
+   await writeFile(prompt,text,{mode:0o600});
+   if(monitor){console.log('DORI_EVENT_READY '+prompt);answer='delivered';}
+   else answer=await deliver(paneId,'Read '+prompt+' and follow its event instructions.',{queueWhileBusy:false,submitLeftover:false}).catch(()=>'failed');
+  }
+  const given=link?answer==='persisted':['queued','delivered'].includes(answer);
+  const next=sending.map((e,i)=>given?{...e,status:'submitted',submittedAt:at}:link&&(answer==='queued'||again)?e:
+   link||answer==='busy'?{...items[i],status:'pending'}:{...e,status:'blocked',reason:'ambiguous_submission'});
+  for(const e of next)save(dir,e);
+  await publish([...held,...others,...next]);
+  if(given)for(const e of next)trackers.delete(e.eventId);
+  else if(!link)for(const e of answer==='busy'?next.slice(0,1):next)await stuck(e,answer==='busy'?'lead_busy':'blocked',now);
+  else if(answer!=='queued')await stuck(next[0],'lead_missing',now);
+  return next;
+ }
+ // The waiting items, owner first. Notices still become digests, each one line of the batch. Past batchSize they go in the
+ // next batch, except the owner's; a notice that waited too long comes right after those, as it does without batches.
+ const tooLong=(e,now)=>e.class==='notice'&&now-Date.parse(e.at)>=(cfg.noticeMaxWaitMs??600000);
+ function bundle(pending,now){
+  const loose=pending.filter(e=>e.class==='notice'&&e.source!=='digest'),items=pending.filter(e=>!loose.includes(e)),size=cfg.digestSize??10;
+  for(let i=0;i<loose.length;i+=size)items.push(digest(dir,loose.slice(i,i+size),now));
+  items.sort(byPriority);
+  const rank=e=>e.class==='owner'?0:tooLong(e,now)?1:2,owners=items.filter(e=>e.class==='owner').length;
+  return items.toSorted((a,b)=>rank(a)-rank(b)).slice(0,Math.max(cfg.batchSize??20,owners)).sort(byPriority);
+ }
+ // Items further down a batch wait their turn, so only its first open item can be stuck.
+ const batchTurn=(e,current)=>!e.batchId||e.status==='blocked'||current.find(c=>c.batchId===e.batchId&&c.status!=='blocked')===e;
  async function cycle(now){
   const epoch=await requeue();
-  const all=list(dir).filter(e=>!e.digestId&&e.status!=='handled');
+  if(triage.enabled)triage.collect(now);
+  let everything=list(dir);
+  const logged=triage.enabled&&triage.record(everything),closed=batching&&closeRepeats(dir,everything,now);
+  if(logged||closed)everything=list(dir);
+  const all=everything.filter(e=>!e.digestId&&e.status!=='handled');
   const reserved=new Set(all.filter(e=>e.source==='digest').flatMap(e=>e.members));
   const entries=all.filter(e=>!reserved.has(e.eventId)).map(e=>active(e)||e.members||e.redispatchCount||e.restarted||e.owed?reconcile(dir,e,epoch):e);
-  const current=entries.filter(active),pending=entries.filter(e=>e.status==='pending'&&due(e,now,cfg.owedRetryMs));
+  const current=entries.filter(active);
+  let pending=entries.filter(e=>e.status==='pending'&&due(e,now,cfg.owedRetryMs));
   await publish(current);
   if(link&&await halted(now,entries.some(e=>e.status!=='handled')))return;
   for(const e of entries)if(e.status==='handled')trackers.delete(e.eventId);
-  for(let i=0;i<current.length;i++)if(link&&current[i].status==='dispatching')
+  for(let i=0;i<current.length;i++)if(link&&current[i].status==='dispatching'&&!current[i].batchId)
    current[i]=await hand(current[i],current.filter((c,n)=>n!==i&&c.status!=='blocked'),now,current.filter(c=>c.status==='blocked'));
+  for(const id of new Set(current.filter(e=>link&&e.status==='dispatching'&&e.batchId).map(e=>e.batchId))){
+   const items=current.filter(e=>e.batchId===id&&e.status==='dispatching'),others=current.filter(e=>!items.includes(e));
+   for(const e of await handBatch(items,others.filter(e=>e.status!=='blocked'),now,others.filter(e=>e.status==='blocked')))
+    current[current.findIndex(c=>c.eventId===e.eventId)]=e;
+  }
   for(const e of current){
    const patch=await recover(e,cfg,{now,leadState,deliver,command:'~/.dori/bin/inbox'});
    if(patch){
-    const updated=settle(dir,e,patch);
-    await publish(current.map(c=>c===e?updated:c));
+    const updated=settle(dir,e,patch),changed=new Map([[e,updated]]);
+    // The rest of its batch was handed over with it and comes back with it, or an owner message would wait a tick for each.
+    if(updated.status==='pending'&&e.batchId)for(const c of current)if(c!==e&&c.batchId===e.batchId&&redispatchDue(c,undefined,now)){
+     const back=await recover(c,cfg,{now,leadState,deliver,command:'~/.dori/bin/inbox'});
+     if(back)changed.set(c,settle(dir,c,back));
+    }
+    await publish(current.map(c=>changed.get(c)??c));
     if(updated.status==='processing')await stuck(updated,updated.status,now);
     return;
    }
-   await stuck(e,e.status,now);
+   if(batchTurn(e,current))await stuck(e,e.status,now);
   }
   if(!pending.length)return;
+  const flowing=current.filter(e=>e.status!=='blocked'),held=current.filter(e=>e.status==='blocked');
+  let state;
+  const resting=async()=>(state??=monitor?'idle':await leadState(paneId))==='idle';
+  if(triage.enabled){
+   pending=triage.gate(pending,!flowing.length&&await resting(),now,everything);
+   if(!pending.length)return;
+  }
+  if(batching&&!flowing.length&&await resting()){
+   const items=bundle(pending,now);
+   return items.length>1?handBatch(items,[],now,held):submit(items[0],[],now,held);
+  }
   // Notices normally wait for an empty queue; one older than noticeMaxWaitMs goes right after owner work so a busy lead cannot starve it.
-  const overdue=pending.find(e=>e.class==='notice'&&now-Date.parse(e.at)>=(cfg.noticeMaxWaitMs??600000));
-  const first=pending[0].class!=='owner'&&overdue?overdue:pending[0],flowing=current.filter(e=>e.status!=='blocked');
-  if(flowing.length&&(flowing.length!==1||flowing[0].class==='owner'||first.class!=='owner'))return;
-  if(first.class!=='owner'&&!monitor){
-   const state=await leadState(paneId);
-   if(state!=='idle')return stuck(first,'lead_'+state,now);
+  const overdue=pending.find(e=>tooLong(e,now));
+  const first=pending[0].class!=='owner'&&overdue?overdue:pending[0];
+  // An owner message joins work for others. In a batch that can be more than one item.
+  const joins=first.class==='owner'&&(batching||flowing.length===1||flowing.some(e=>e.batchId))&&!flowing.some(e=>e.class==='owner');
+  if(flowing.length&&!joins)return;
+  if(first.class!=='owner'&&!await resting()){
+   // A message gathered on purpose is not stuck while the lead works.
+   const waiting=state==='busy'?[first,...pending].find(e=>!triage.gathered(e)):first;
+   return waiting&&stuck(waiting,'lead_'+state,now);
   }
   const next=first.class==='notice'?
    pending.find(e=>e.source==='digest')??digest(dir,pending.filter(e=>e.class==='notice').slice(0,cfg.digestSize??10),now):first;
-  await submit(next,flowing,now,current.filter(e=>e.status==='blocked'));
+  await submit(next,flowing,now,held);
  }
  return async function tick(){
   if(running)return;
@@ -231,7 +328,7 @@ export const acquire=dir=>serviceLock(join(dir,'dispatcher.lock'));
 if(import.meta.main){
  const dir=inboxDir(),configFile=process.env.DORI_SLACK_CONFIG??join(root,'slack-runtime.json');
  const slack=readJson(configFile,{}),cfg={...slack,...settings()};
- if(!cfg.leadPane||cfg.digestSize!==undefined&&(!Number.isSafeInteger(cfg.digestSize)||cfg.digestSize<1))throw new Error('invalid_dispatcher_config');
+ if(!cfg.leadPane||[cfg.digestSize,cfg.batchSize].some(n=>n!==undefined&&(!Number.isSafeInteger(n)||n<1)))throw new Error('invalid_dispatcher_config');
  const release=await acquire(dir),tick=createDispatcher({dir,cfg,slack,configFile});
  let stopped=false,timer;
  const stop=()=>{stopped=true;if(timer){clearTimeout(timer);void release();}};

@@ -57,7 +57,7 @@ export function list(dir=inboxDir()){
 export const receipt=(dir,key,kind)=>join(dir,'receipts',key+'.'+kind+'.json');
 export function lease(dir,eventId){
  const primary=readJson(join(dir,'active-event.json'),{});
- const matches=[primary,primary.steering,...(primary.held??[])].filter(e=>e?.eventId&&(!eventId||e.eventId===eventId)&&!readJson(receipt(dir,e.eventId,'finish')));
+ const matches=[primary,primary.steering,...(primary.held??[]),...(primary.batch??[])].filter(e=>e?.eventId&&(!eventId||e.eventId===eventId)&&!readJson(receipt(dir,e.eventId,'finish')));
  return matches.map(e=>readEvent(dir,e.eventId)).filter(e=>e&&active(e));
 }
 export const slackSource=file=>file.endsWith('/slack-dat-runtime.json')?'slack-dat':'slack';
