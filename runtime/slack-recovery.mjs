@@ -7,6 +7,8 @@ const MARGIN_MS=120000,UNTIL_MARGIN_MS=5000,RETRY_MAX_MS=60000,RATE_LIMIT_MS=300
 export const ALERT_AFTER_MS=30*60*1000;
 // Recovery reads with the same token as the lead's `slack read`, so it leaves room between requests.
 const PACE_MS=1200;
+// Asking again cannot succeed, so the place is given up instead of being retried and alerted about.
+const PERMANENT=new Set(['channel_not_found','not_in_channel','is_archived','thread_not_found']);
 const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 
 // A broken state file must not keep the receiver from starting: it is set aside and recovery starts empty.
@@ -102,12 +104,15 @@ export async function createRecovery({cfg,token,api,json,atomic,accept,alert,clo
       else if(t.again)state.pending[key]={...t.again};
       else delete state.pending[key];
      }catch(e){
-      console.error('recovery_failed '+key+' '+e.message);
-      t.fails=(t.fails??0)+1;
-      if(e.slackError==='invalid_cursor')delete t.cursor;
-      if(e.httpStatus===429)state.notBefore=clock()+(Number(e.retryAfter)*1000||RATE_LIMIT_MS);
-      else t.notBefore=clock()+Math.min(RETRY_MAX_MS,5000*2**(t.fails-1));
-      toBack(key,t);
+      if(PERMANENT.has(e.slackError)){console.error('recovery_dropped '+key+' '+e.message);delete state.pending[key];}
+      else{
+       console.error('recovery_failed '+key+' '+e.message);
+       t.fails=(t.fails??0)+1;
+       if(e.slackError==='invalid_cursor')delete t.cursor;
+       if(e.httpStatus===429)state.notBefore=clock()+(Number(e.retryAfter)*1000||RATE_LIMIT_MS);
+       else t.notBefore=clock()+Math.min(RETRY_MAX_MS,5000*2**(t.fails-1));
+       toBack(key,t);
+      }
      }finally{reading=null;}
      await save();
     }

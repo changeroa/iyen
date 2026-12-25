@@ -131,3 +131,20 @@ test('a broken state file is set aside and recovery starts empty',async t=>{
   await r.reconnected();assert.equal(w.files.get('/s/slack-recovery.json').aliveAt,START);
  }
 });
+
+test('a place that can never be read is dropped with one log line and no alert, others are retried',async t=>{
+ const lines=[],real=console.error;console.error=line=>lines.push(line);t.after(()=>{console.error=real;});
+ for(const slackError of ['channel_not_found','not_in_channel','is_archived','thread_not_found','internal_error']){
+  lines.length=0;
+  const w=world((method,p)=>{
+   if(p.channel!=='C2')return {messages:[]};
+   throw Object.assign(new Error('conversations.history:'+slackError),{slackError});
+  });
+  const r=await w.start();await r.reconnected();await r.tick();
+  const retried=slackError==='internal_error';
+  assert.equal(r.idle,!retried,slackError);
+  assert.deepEqual(lines,[(retried?'recovery_failed':'recovery_dropped')+' C2 conversations.history:'+slackError]);
+  w.now+=ALERT_AFTER_MS;await r.tick();
+  assert.equal(w.alerts.length,retried?1:0,slackError);
+ }
+});
