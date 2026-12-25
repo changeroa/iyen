@@ -1,7 +1,7 @@
 // The compaction extension inside the real pi. Only the model is a stand-in, so sizes and the prompt cache are simulated.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -12,7 +12,8 @@ const HERE = import.meta.dirname;
 
 type Options = { settings?: object; plan?: object; api?: string; window?: number; reserveTokens?: number };
 type Event = { type: string; [key: string]: any };
-const lines = (path: string): any[] => (existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
+/** Without the last line while pi is still writing it. */
+const lines = (path: string): any[] => (existsSync(path) ? readFileSync(path, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line)) : []);
 /** Prints about this many tokens, as the fake model counts them. */
 const print = (count: number, word = "x") => `node -e "console.log(('${word}'.repeat(79)+'\\n').repeat(${Math.ceil(count / 20)}))"`;
 
@@ -46,6 +47,8 @@ function setup(t: TestContext, { settings = {}, plan = {}, api = "fake", window 
     let wake = () => {};
     child.stderr.on("data", (data) => (errors += data));
     createInterface({ input: child.stdout }).on("line", (line) => {
+      // The last line of one that was stopped may be cut off.
+      if (child.killed) return;
       events.push(JSON.parse(line));
       wake();
     });
@@ -122,6 +125,7 @@ describe("the extension in the real pi", { concurrency: 4, skip: !PI && "needs I
     const message = index(({ message }) => message?.role === "user" && JSON.stringify(message).includes("LATE_MESSAGE"));
     const result = index(({ message }) => message?.role === "toolResult" && JSON.stringify(message).includes("LATE_RESULT"));
     assert.ok(kept < message && kept < result, "covered by the summary");
+    assert.match(swap.summary, /이 뒤에 이어지는 원문이 요약보다 새것이다/);
     const next = leadRequests(h).find(({ at }) => at > Date.parse(swap.timestamp));
     assert.ok(next.input < 60_000, `still ${next.input} tokens`);
   });
@@ -329,5 +333,141 @@ describe("the extension in the real pi", { concurrency: 4, skip: !PI && "needs I
     pi.send({ id: "d", type: "compact", customInstructions: "FOCUS_HERE" });
     await pi.until("the second swap", () => h.swaps().length === 2);
     assert.deepEqual(pi.errors(), []);
+  });
+
+  /** The lead rests just above the line where the first summary is written. What it cannot drop is 6,000 tokens. */
+  const rested = async (t: TestContext, options: Options = {}) => {
+    const h = setup(t, { api: "claude-agent-sdk", ...options });
+    writeFileSync(h.at("agent/AGENTS.md"), "rule ".repeat(4_800));
+    const pi = h.start();
+    await pi.say(`RUN ${JSON.stringify(Array(2).fill(print(7_000)))}`);
+    await pi.until("the summary", () => h.of("ready").length);
+    assert.ok(h.of("prepare")[0].tokens < 25_000, `prepared at ${h.of("prepare")[0].tokens}`);
+    return { h, pi };
+  };
+  const results = (h: Lab) => h.entries().filter(({ message }) => message?.role === "toolResult").length;
+
+  test("a summary from long ago is written anew while the lead works on without a rest, and swapped in at 80%", async (t) => {
+    const { h, pi } = await rested(t, { plan: { limit: 97_600 } });
+    await pi.say(`RUN ${JSON.stringify(Array(16).fill(`sleep 0.1; ${print(5_000)}`))}`);
+    assert.deepEqual(pi.errors(), []);
+    assert.deepEqual(leadRequests(h).filter(({ end }) => end !== "done"), []);
+    assert.equal(h.swaps().length, 1, JSON.stringify(h.of("swap")));
+    const [swap] = h.of("swap");
+    assert.ok(swap.stage !== "force" && swap.before < 90_000, `${swap.stage} at ${swap.before}`);
+    const [{ after }] = h.of("measured");
+    assert.ok(after < 0.4 * swap.before, `${swap.before} became ${after}`);
+    assert.equal(results(h), 18);
+    // One for every 10,000 tokens from half of the window on, not one for every turn.
+    const made = h.of("prepare").map(({ tokens }) => tokens as number);
+    assert.ok(made.length >= 3 && made.length <= 5, `${made}`);
+    for (const [i, tokens] of made.entries()) if (i > 1) assert.ok(tokens - made[i - 1] >= 10_000 || tokens < made[i - 1], `${made}`);
+  });
+
+  test("the old summary stays until the new one is finished", async (t) => {
+    const { h, pi } = await rested(t);
+    h.put("plan.json", { summary: "fail" });
+    // At 55% the old one still frees enough: nothing is dropped because a new one failed.
+    await pi.say(`RUN ${JSON.stringify(Array(5).fill(print(6_500)))}`);
+    assert.ok(h.of("failed").length === 1, JSON.stringify(h.log()));
+    assert.deepEqual(h.of("dropped"), []);
+    pi.send({ id: "c", type: "compact" });
+    await pi.until("the swap", () => h.swaps().length);
+    assert.equal(h.of("swap")[0].how, "prefix");
+  });
+
+  test("at 96% a summary from long ago does not stand in the way of the one code writes", async (t) => {
+    const { h, pi } = await rested(t, { plan: { limit: 97_600 } });
+    h.put("plan.json", { limit: 97_600, summary: "fail" });
+    await pi.say(`RUN ${JSON.stringify(Array(18).fill(print(5_000)))}`);
+    assert.deepEqual(leadRequests(h).filter(({ end }) => end !== "done"), []);
+    assert.equal(h.swaps().length, 1, JSON.stringify(h.of("swap")));
+    const [swap] = h.of("swap");
+    assert.deepEqual([swap.stage, swap.how], ["force", "code"]);
+    assert.ok(h.of("measured")[0].after < 0.4 * swap.before, `${swap.before} became ${h.of("measured")[0].after}`);
+    assert.equal(results(h), 20);
+  });
+
+  test("a request refused as too long is not sent again with a summary from long ago", async (t) => {
+    const { h, pi } = await rested(t, { plan: { limit: 75_000 } });
+    h.put("plan.json", { limit: 75_000, summary: "fail" });
+    await pi.say(`RUN ${JSON.stringify(Array(14).fill(print(5_000)))}`);
+    assert.equal(leadRequests(h).filter(({ end }) => end === "error").length, 1);
+    const [swap] = h.of("swap");
+    assert.deepEqual([swap.stage, swap.how], ["overflow", "code"]);
+    assert.ok(h.of("measured")[0].after < 0.4 * swap.before, `${swap.before} became ${h.of("measured")[0].after}`);
+    assert.equal(results(h), 16);
+  });
+
+  test("at 80% a summary that frees too little is dropped for a new one", async (t) => {
+    const { h, pi } = await rested(t, { settings: { refreshTokens: 1_000_000 } });
+    await pi.say(`RUN ${JSON.stringify([...Array(11).fill(print(5_000)), ...Array(6).fill(`sleep 0.2; ${print(1_000)}`)])}`);
+    assert.equal(h.of("dropped")[0]?.why, "frees too little");
+    const [swap] = h.of("swap");
+    assert.deepEqual([swap?.stage, swap?.how], ["full", "text"]);
+    assert.ok(swap.before < 90_000 && swap.estimate < 0.4 * swap.before, JSON.stringify(swap));
+  });
+
+  for (const [stage, limit] of [["force", 97_600], ["overflow", 85_000]] as const)
+    test(`a summary that is itself too long gives way to the one code writes (${stage})`, async (t) => {
+      const h = setup(t, { plan: { wordy: 78_000, limit } });
+      const pi = h.start();
+      await pi.say(`RUN ${JSON.stringify(Array(20).fill(print(5_000)))}`);
+      const [swap] = h.of("swap");
+      assert.deepEqual([swap.stage, swap.how], [stage, "code"]);
+      assert.ok(h.of("measured")[0].after < 0.4 * swap.before);
+      assert.equal(results(h), 20);
+      // It is kept until enough was added, not written again on every turn.
+      assert.ok(h.of("prepare").filter(({ at }) => at < swap.at).length <= 4, JSON.stringify(h.of("prepare")));
+    });
+
+  test("a swap that freed little does not hold up a summary from a new point", async (t) => {
+    const h = setup(t, { settings: { keepRecentTokens: 46_000 } });
+    const first = h.start();
+    await first.say(`RUN ${JSON.stringify(Array(7).fill(print(7_000)))}`);
+    first.send({ id: "c", type: "compact" });
+    await first.until("the poor swap", () => h.swaps().length);
+    await first.quit();
+    const settings = JSON.parse(readFileSync(h.at("config.json"), "utf8"));
+    settings.leadCompaction.keepRecentTokens = 2_000;
+    h.put("config.json", settings);
+    const second = h.start();
+    await second.say(`RUN ${JSON.stringify([print(3_000), print(3_000)])}`);
+    const [{ saved, after }] = h.of("measured");
+    assert.ok(saved < 0.2, `saved ${saved}`);
+    await second.until("the summary", () => h.of("prepare").length === 2);
+    assert.ok(h.of("prepare")[1].tokens < after / 0.8, `${h.of("prepare")[1].tokens} after ${after}`);
+  });
+
+  test("when the provider counts far more than the conversation shows, swaps do not follow one another", async (t) => {
+    const h = setup(t, { plan: { hidden: 62_000 } });
+    const pi = h.start();
+    await pi.say(`RUN ${JSON.stringify(Array(24).fill(print(1_500)))}`);
+    const saved = h.of("measured").map((line) => line.saved as number);
+    assert.ok(saved.length >= 1 && saved[0] < 0.2, `${saved}`);
+    // The next one waits until it frees enough, by what the first one really did.
+    for (const share of saved.slice(1)) assert.ok(share >= 0.2, `${saved}`);
+  });
+
+  test("a draft is used when there was no time left to rewrite it", async (t) => {
+    const h = setup(t, { plan: { summary: "forgetful", repairMs: 10_000 }, settings: { summaryTimeoutMs: 800 } });
+    const pi = h.start();
+    await pi.say(`회장님 요청 원문 RUN ${JSON.stringify(Array(4).fill(print(7_000)))}`);
+    await pi.until("the summary", () => h.of("ready").length || h.of("failed").length);
+    assert.deepEqual(h.of("failed"), []);
+    assert.deepEqual(h.of("ready")[0].missing, ["request"]);
+  });
+
+  test("originals are dropped while the lead runs, not only when it starts", async (t) => {
+    const h = setup(t);
+    const pi = h.start();
+    await pi.say("hello");
+    const dir = h.at("compaction/tool-output/s");
+    mkdirSync(dir, { recursive: true });
+    for (const name of ["old", "new"]) writeFileSync(join(dir, name), name);
+    utimesSync(join(dir, "old"), 0, 0);
+    await pi.say("hello");
+    await pi.until("the old one to go", () => !existsSync(join(dir, "old")), 5);
+    assert.ok(existsSync(join(dir, "new")));
   });
 });

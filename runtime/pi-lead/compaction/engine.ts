@@ -31,6 +31,7 @@ export type Host = {
 /** What the summary was made from. It may only be used while all of this still holds. */
 type Basis = { firstKept: string; after: string | null; model: string; covered: string };
 export type Ready = Basis & { summary: string; missing: Fact[]; usage?: Usage; how: "prefix" | "text" | "code"; madeAt: number };
+type Found = { ready: Ready; cut: number };
 type Mode = "prefix" | "text";
 type Job = { mode: Mode; stop: AbortController; done: Promise<void> };
 export type Swap = { summary: string; firstKeptEntryId: string; tokensBefore: number; usage?: Usage; details: object };
@@ -43,6 +44,8 @@ const ONE_AT_A_TIME = new Set(["claude-agent-sdk"]);
 /** A summary is assumed to be this long before it is written, in characters. */
 const TYPICAL_SUMMARY = 12_000;
 export const MARK = "lead-compaction";
+
+const sizeWith = (view: View, { ready, cut }: Found): number => sizeAfter(view, cut, ready.summary.length);
 
 /** Adds every number two usage reports hold, the costs inside as well. */
 const sum = <T extends object>(a: T, b: T): T => {
@@ -109,7 +112,7 @@ export class Compaction {
   }
 
   /** The finished summary if the messages it covers, the last compaction and the model are still the same. If not, it is dropped. */
-  private usable(view: View): { ready: Ready; cut: number } | null {
+  private usable(view: View): Found | null {
     const { ready } = this;
     if (!ready) return null;
     const cut = view.entries.findIndex(({ sourceEntry }) => sourceEntry.id === ready.firstKept);
@@ -119,6 +122,27 @@ export class Compaction {
     this.ready = null;
     this.host.record("dropped", { why });
     return null;
+  }
+
+  /**
+   * The finished summary. It is dropped as well when it frees too little by now and a new one from here would free enough:
+   * what it covers never grows, so it would only stand in the way.
+   */
+  private current(ctx: ExtensionContext, view: View): Found | null {
+    const found = this.usable(view);
+    if (!found || this.frees(ctx, view, sizeWith(view, found))) return found;
+    const cut = cutIndex(view, this.host.config.keepRecentTokens);
+    const length = Math.max(TYPICAL_SUMMARY, found.ready.summary.length);
+    if (cut === null || cut <= found.cut || !this.frees(ctx, view, sizeAfter(view, cut, length))) return found;
+    this.ready = null;
+    this.host.record("dropped", { why: "frees too little" });
+    return null;
+  }
+
+  /** What a new summary would cover on top of the finished one. */
+  private behind(view: View, { cut }: Found): number {
+    const next = cutIndex(view, this.host.config.keepRecentTokens);
+    return next === null ? 0 : tokensFrom(view, cut) - tokensFrom(view, next);
   }
 
   /** An unreadable inbox or worklog must not cost the lead its summary. */
@@ -180,7 +204,8 @@ export class Compaction {
         // A rewrite that loses more than it adds is worse than the draft.
         if (missingFacts(second.text, facts).length + missingSections(second.text).length < gaps.length + sections.length) summary = second.text;
       } catch (error) {
-        if (signal.aborted) throw error;
+        // Out of time is no reason to lose the draft. Being told to stop is.
+        if (signal.aborted && signal.reason?.name !== "TimeoutError") throw error;
         this.host.record("repair failed", { error: String(error) });
       }
     }
@@ -234,15 +259,22 @@ export class Compaction {
   // ---- the swap ---------------------------------------------------------------------------------------------------
 
   /**
-   * Whether a swap would free enough. After one that freed too little, the size it really reached counts: estimates said
-   * otherwise, and trying again under the same conditions would only repeat it.
+   * The size a swap would reach. After one that freed too little, what it missed its estimate by counts on top, or the
+   * next one would only repeat it. One that was known to free little says nothing about a summary from a new point.
    */
-  private worth(ctx: ExtensionContext, view: View, estimate: number): boolean {
-    const { minSaving } = this.host.config;
+  private reached(ctx: ExtensionContext, estimate: number): number {
     const last = lastSwap(ctx.sessionManager.getBranch());
-    const poor = last?.after != null && saving(last.before, last.after) < minSaving;
-    const after = poor ? Math.max(estimate, last.after as number) : estimate;
-    if (saving(view.tokens, after) >= minSaving) return true;
+    if (last?.after == null || saving(last.before, last.after) >= this.host.config.minSaving) return estimate;
+    return last.estimate === null ? Math.max(estimate, last.after) : estimate + Math.max(0, last.after - last.estimate);
+  }
+
+  private frees = (ctx: ExtensionContext, view: View, estimate: number): boolean =>
+    saving(view.tokens, this.reached(ctx, estimate)) >= this.host.config.minSaving;
+
+  /** Whether a swap would free enough. Says so once if not. */
+  private worth(ctx: ExtensionContext, view: View, estimate: number): boolean {
+    if (this.frees(ctx, view, estimate)) return true;
+    const after = this.reached(ctx, estimate);
     this.tell(ctx, `poor ${view.after}`, `지금 교체해도 ${view.tokens} 토큰이 ${after} 토큰쯤으로밖에 안 줄어서 하지 않아요. 고정 바닥(지시문·툴·지난 요약)은 ${view.floor} 토큰이에요.`);
     return false;
   }
@@ -256,7 +288,7 @@ export class Compaction {
     }
   }
 
-  private swapWith(ctx: ExtensionContext, view: View, { ready, cut }: { ready: Ready; cut: number }, stage: string): Swap {
+  private swapWith(ctx: ExtensionContext, view: View, { ready, cut }: Found, stage: string): Swap {
     // What came after the summary stays word for word, but the owner's words may only be in the inbox item it names.
     const kept = view.entries.slice(cut);
     const facts = this.facts(this.messages(kept)).filter(({ kind }) => kind === "request");
@@ -265,10 +297,18 @@ export class Compaction {
     const summary = compose(ready.summary, missing, this.openTasks(), ctx.sessionManager.getSessionFile());
     const after = sizeAfter(view, cut, summary.length);
     this.host.record("swap", { stage, how: ready.how, before: view.tokens, estimate: after, added: tokensFrom(view, cut) });
-    return { summary, firstKeptEntryId: ready.firstKept, tokensBefore: view.tokens, usage: ready.usage, details: { by: MARK, stage, how: ready.how, model: ready.model } };
+    return { summary, firstKeptEntryId: ready.firstKept, tokensBefore: view.tokens, usage: ready.usage, details: { by: MARK, stage, how: ready.how, model: ready.model, estimate: after } };
   }
 
-  private byCode(ctx: ExtensionContext, view: View): { ready: Ready; cut: number } | null {
+  /** When there is no time for another try: the finished summary if it frees enough, or else what code writes from here. */
+  private lastResort(ctx: ExtensionContext, view: View, found: Found | null): Found | null {
+    if (found && this.frees(ctx, view, sizeWith(view, found))) return found;
+    this.job?.stop.abort();
+    const code = this.byCode(ctx, view);
+    return found && (!code || sizeWith(view, found) <= sizeWith(view, code)) ? found : code;
+  }
+
+  private byCode(ctx: ExtensionContext, view: View): Found | null {
     const cut = cutIndex(view, this.host.config.keepRecentTokens);
     if (cut === null) return null;
     const covered = this.messages(view.entries.slice(0, cut));
@@ -296,18 +336,16 @@ export class Compaction {
     const lines = this.lines(ctx, view);
     if (lines.floorTooBig)
       this.tell(ctx, "floor", `고정 바닥이 ${view.floor} 토큰이라 창(${this.window(ctx)})에 비해 너무 커요. 지시문이나 툴을 줄여야 컴팩션이 제대로 돌아요.`);
-    const step = atTurnEnd(lines, { tokens: view.tokens, ready: this.usable(view) !== null, writing: this.job !== null });
+    let found = this.current(ctx, view);
+    const step = atTurnEnd(this.host.config, lines, { tokens: view.tokens, behind: found && this.behind(view, found), writing: this.job !== null });
     if (step.prepare) this.prepare(ctx, view, this.mode(ctx, false), { always: step.swap === "force" && this.worthForce(ctx, view) });
     if (step.swap === "no") return;
-    if (step.swap !== "ready" && !this.ready) await this.finished(ctx, ctx.signal);
+    if (step.swap !== "ready" && !(found && this.frees(ctx, view, sizeWith(view, found)))) await this.finished(ctx, ctx.signal);
     if (ctx.signal?.aborted) return;
     view = this.view(ctx) ?? view;
-    let found = this.usable(view);
-    if (!found && step.swap === "force") {
-      this.job?.stop.abort();
-      found = this.byCode(ctx, view);
-    }
-    if (!found || !this.worth(ctx, view, sizeAfter(view, found.cut, found.ready.summary.length))) return;
+    found = this.current(ctx, view);
+    if (step.swap === "force") found = this.lastResort(ctx, view, found);
+    if (!found || !this.worth(ctx, view, sizeWith(view, found))) return;
     const swap = this.swapWith(ctx, view, found, step.swap === "force" ? "force" : step.swap === "wait" ? "wait" : "full");
     this.clear();
     return swap;
@@ -322,7 +360,7 @@ export class Compaction {
   settled(ctx: ExtensionContext): void {
     const view = this.view(ctx);
     if (view) {
-      const found = this.usable(view);
+      const found = this.current(ctx, view);
       const lines = this.lines(ctx, view);
       const added = found ? tokensFrom(view, found.cut) : null;
       if (atRest(this.host.config, lines, { tokens: view.tokens, added, writing: this.job !== null })) this.prepare(ctx, view, this.mode(ctx, true));
@@ -351,8 +389,8 @@ export class Compaction {
   private swapAtRest(ctx: ExtensionContext, stage: string): void {
     if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
     const view = this.view(ctx);
-    const found = view && this.usable(view);
-    if (!view || !found || !this.worth(ctx, view, sizeAfter(view, found.cut, found.ready.summary.length))) return;
+    const found = view && this.current(ctx, view);
+    if (!view || !found || !this.worth(ctx, view, sizeWith(view, found))) return;
     this.handed = this.swapWith(ctx, view, found, stage);
     ctx.compact({
       onComplete: () => this.clear(),
@@ -388,7 +426,7 @@ export class Compaction {
       this.clear();
       await this.finished(ctx, event.signal);
     }
-    if (!this.usable(view)) {
+    if (!this.current(ctx, view)) {
       // pi's own limit can be set lower than the floor allows. Then every turn would end in a compaction.
       const low = view.tokens < Math.min(config.floorFactor * view.floor, config.forceAt * this.window(ctx));
       if (event.reason === "threshold" && (low || !this.worthForce(ctx, view))) return "cancel";
@@ -398,16 +436,13 @@ export class Compaction {
     }
     if (event.signal.aborted) return "cancel";
     view = this.view(ctx, true) ?? view;
-    let found = this.usable(view);
-    if (!found) {
-      // pi writes its own summary for /compact and reports the error if that fails as well. Below the last line there is
-      // still room to go on and try again. Only then does code have to do without a model.
-      if (event.reason === "manual") return;
-      if (event.reason === "threshold" && view.tokens < this.lines(ctx, view).force) return "cancel";
-      found = this.byCode(ctx, view);
-    }
+    let found = this.current(ctx, view);
+    // pi writes its own summary for /compact and reports the error if that fails as well. Below the last line there is
+    // still room to go on and try again. Only then does code have to do without a model.
+    if (event.reason === "overflow" || (event.reason === "threshold" && view.tokens >= this.lines(ctx, view).force)) found = this.lastResort(ctx, view, found);
+    else if (!found) return event.reason === "manual" ? undefined : "cancel";
     if (!found) return;
-    if (event.reason === "threshold" && !this.worth(ctx, view, sizeAfter(view, found.cut, found.ready.summary.length))) return "cancel";
+    if (event.reason === "threshold" && !this.worth(ctx, view, sizeWith(view, found))) return "cancel";
     const swap = this.swapWith(ctx, view, found, event.reason);
     this.clear();
     return swap;

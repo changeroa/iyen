@@ -3,18 +3,22 @@ import { test } from "node:test";
 import { atRest, atTurnEnd, coldAt, DEFAULTS, linesFor, namedLimit, readConfig, saving } from "./policy.ts";
 
 const M = 1_000_000;
-const free = { ready: false, writing: false };
+const free = { behind: null, writing: false };
 
 test("the stages start where the design puts them on a window of a million tokens", () => {
   const lines = linesFor(DEFAULTS, M, 60_000);
   assert.deepEqual(lines, { idle: 200_000, prepare: 500_000, swap: 800_000, wait: 830_000, force: 960_000, floorTooBig: false });
-  const step = (tokens: number, now = free) => atTurnEnd(lines, { tokens, ...now });
+  const step = (tokens: number, now: { behind: number | null; writing: boolean } = free) => atTurnEnd(DEFAULTS, lines, { tokens, ...now });
   assert.deepEqual(step(499_999), { prepare: false, swap: "no" });
   assert.deepEqual(step(500_000), { prepare: true, swap: "no" });
-  assert.deepEqual(step(600_000, { ready: false, writing: true }), { prepare: false, swap: "no" });
-  assert.deepEqual(step(600_000, { ready: true, writing: false }), { prepare: false, swap: "no" });
-  assert.deepEqual(step(800_000, { ready: false, writing: true }), { prepare: false, swap: "ready" });
-  assert.deepEqual(step(830_000, { ready: false, writing: true }), { prepare: false, swap: "wait" });
+  assert.deepEqual(step(600_000, { behind: null, writing: true }), { prepare: false, swap: "no" });
+  assert.deepEqual(step(600_000, { behind: 99_999, writing: false }), { prepare: false, swap: "no" });
+  assert.deepEqual(step(600_000, { behind: 100_000, writing: false }), { prepare: true, swap: "no" });
+  assert.deepEqual(step(499_999, { behind: 300_000, writing: false }), { prepare: false, swap: "no" });
+  // Here the finished one is swapped in: a new one would be stopped at once.
+  assert.deepEqual(step(800_000, { behind: 100_000, writing: false }), { prepare: false, swap: "ready" });
+  assert.deepEqual(step(800_000, { behind: null, writing: true }), { prepare: false, swap: "ready" });
+  assert.deepEqual(step(830_000, { behind: null, writing: true }), { prepare: false, swap: "wait" });
   assert.deepEqual(step(960_000), { prepare: true, swap: "force" });
 });
 

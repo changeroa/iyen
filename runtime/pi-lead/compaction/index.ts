@@ -61,7 +61,11 @@ export default function compaction(pi: ExtensionAPI): void {
     const swap = await engine.turnEnd(ctx);
     if (swap) return { entries: [...event.entries, entry(swap)] };
   });
-  pi.on("agent_settled", (_event, ctx) => engine.settled(ctx));
+  pi.on("agent_settled", (_event, ctx) => {
+    // The lead's session goes on for weeks, so its start is not enough.
+    dropOldOutputs(outputs, config.keepOriginalsDays, Date.now());
+    engine.settled(ctx);
+  });
   pi.on("session_before_compact", async (event, ctx) => {
     const swap = await engine.beforeCompact(ctx, event);
     if (swap === "cancel") return { cancel: true };

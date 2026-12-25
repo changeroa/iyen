@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -161,16 +161,17 @@ export function shortenResult(result: Result, budget: number, dir: string): stri
   return cutOutput(output, budget, path) + status;
 }
 
-/** Drops the originals of sessions that were not written to for `days`. */
+/** Drops originals older than `days`, and the folders of old sessions once they are empty. */
 export function dropOldOutputs(root: string, days: number, now: number): void {
-  let names: string[];
+  const old = (path: string): boolean => now - statSync(path).mtimeMs > days * 86_400_000;
   try {
-    names = readdirSync(root);
+    for (const name of readdirSync(root)) {
+      const dir = join(root, name);
+      const over = old(dir);
+      for (const file of readdirSync(dir)) if (old(join(dir, file))) rmSync(join(dir, file), { force: true });
+      if (over && !readdirSync(dir).length) rmdirSync(dir);
+    }
   } catch {
-    return;
-  }
-  for (const name of names) {
-    const dir = join(root, name);
-    if (now - statSync(dir).mtimeMs > days * 86_400_000) rmSync(dir, { recursive: true, force: true });
+    // No folder yet, or another lead was faster. The next time gets the rest.
   }
 }

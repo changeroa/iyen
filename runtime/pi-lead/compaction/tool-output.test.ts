@@ -104,3 +104,12 @@ test("originals of old sessions are dropped", (t) => {
   assert.deepEqual([existsSync(join(dir, "old")), existsSync(join(dir, "new"))], [false, true]);
   dropOldOutputs(join(dir, "missing"), 14, Date.now());
 });
+
+test("old originals go one by one from a session that is still written to", (t) => {
+  const dir = folder(t);
+  mkdirSync(join(dir, "s"));
+  for (const name of ["old", "new"]) writeFileSync(join(dir, "s", name), name);
+  utimesSync(join(dir, "s", "old"), 0, 0);
+  dropOldOutputs(dir, 14, Date.now());
+  assert.deepEqual([existsSync(join(dir, "s", "old")), existsSync(join(dir, "s", "new"))], [false, true]);
+});

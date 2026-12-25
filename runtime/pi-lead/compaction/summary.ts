@@ -120,6 +120,7 @@ export function compose(summary: string, missing: Fact[], open: Task[], log: str
   const tasks = open.length ? open.map(({ line }) => `- ${line}`).join("\n") : "- 없음";
   parts.push(`## 열린 작업 (방금 디스크에서 읽음. 위 요약과 다르면 이것이 맞다)\n${tasks}`);
   if (log) parts.push(`줄이기 전 대화 원문은 ${log} 에 그대로 있다. 요약에 없는 것이 필요하면 거기서 찾는다.`);
+  parts.push('이 뒤에 이어지는 원문이 요약보다 새것이다. "남은 일"이나 "다음 행동"과 다르면 원문을 따른다.');
   return parts.join("\n\n");
 }
 

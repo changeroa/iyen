@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { inboxDir, list, readEvent, root, settings } from "../../inbox.mjs";
+import { inboxDir, list, readEvent, receipt, root, settings } from "../../inbox.mjs";
 import { textOf, type Message } from "./conversation.ts";
 
 export type Task = { id: string; line: string };
@@ -21,12 +21,13 @@ export function openWorklog(path: string): Task[] {
   if (!existsSync(path)) return [];
   const open = new Map<string, { title: string; source: string; next?: string }>();
   for (const line of readFileSync(path, "utf8").split("\n")) {
-    let event: WorklogEvent;
+    let event: WorklogEvent | null;
     try {
       event = JSON.parse(line);
     } catch {
       continue;
     }
+    if (!event) continue;
     const item = open.get(event.id);
     if (event.op === "add") open.set(event.id, { title: event.title ?? "", source: event.source ?? "" });
     else if (event.op === "next" && item) item.next = event.text;
@@ -42,8 +43,11 @@ const stateDir = (): string => {
 
 /** Items the lead has taken and not finished. Someone else's text stays out: here it would read like an instruction. */
 function openInbox(): Task[] {
-  return list()
-    .filter(({ status, owed }) => status === "processing" || owed)
+  const dir = inboxDir();
+  // The receipt comes first, the dispatcher writes it into the item later. One for a digest counts for its members.
+  const finished = (id?: string) => id !== undefined && existsSync(receipt(dir, id, "finish"));
+  return list(dir)
+    .filter(({ eventId, digestId, status, owed }) => (status === "processing" || (owed && status !== "handled")) && !finished(eventId) && !finished(digestId))
     .map(({ eventId, status, owner, text, owed }) => ({
       id: eventId,
       line: `inbox ${eventId}: ${owed ? `보고가 빚으로 남음(${owed.missing})` : status}${owner === true && text ? `. 회장님 말씀: ${JSON.stringify(text.slice(0, 200))}` : ""}`,

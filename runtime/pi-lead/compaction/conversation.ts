@@ -83,8 +83,8 @@ export function cutIndex(view: View, keepRecentTokens: number): number | null {
   while (from > start && kept < keepRecentTokens) kept += sizeOf([entries[--from]]) * scale;
   let cut = from;
   while (cut < entries.length && !startsKept(entries[cut])) cut++;
-  // The newest tool results alone fill the budget: keep the call they answer.
-  if (cut === entries.length) for (cut = from; cut > start && !startsKept(entries[cut]); cut--);
+  // The newest tool results alone fill the budget, or there is none: keep the call they answer, or the last message.
+  if (cut === entries.length) for (cut = Math.min(from, cut - 1); cut > start && !startsKept(entries[cut]); cut--);
   return sizeOf(entries.slice(start, cut)) > 0 && startsKept(entries[cut]) ? cut : null;
 }
 
@@ -109,14 +109,17 @@ export const answered = (message: Message): message is Assistant =>
   message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted" && contextTokens(message) > 0;
 export const contextTokens = ({ usage }: Assistant): number => usage.totalTokens || usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
 
-/** What the last compaction really did: the size before it, and the size the provider counted in the first answer after it. */
-export function lastSwap(branch: BranchEntry[]): { id: string; before: number; after: number | null; first?: Assistant } | null {
+type LastSwap = { id: string; before: number; estimate: number | null; after: number | null; first?: Assistant };
+/** What the last compaction really did: the size before it, the size it was to reach, and the size the provider counted in the first answer after it. */
+export function lastSwap(branch: BranchEntry[]): LastSwap | null {
   const index = branch.findLastIndex(({ type }) => type === "compaction");
   const entry = branch[index];
   if (entry?.type !== "compaction") return null;
+  const estimate = (entry.details as { estimate?: number } | undefined)?.estimate ?? null;
+  const swap = { id: entry.id, before: entry.tokensBefore, estimate };
   for (const later of branch.slice(index + 1))
-    if (later.type === "message" && answered(later.message)) return { id: entry.id, before: entry.tokensBefore, after: contextTokens(later.message), first: later.message };
-  return { id: entry.id, before: entry.tokensBefore, after: null };
+    if (later.type === "message" && answered(later.message)) return { ...swap, after: contextTokens(later.message), first: later.message };
+  return { ...swap, after: null };
 }
 
 /** The last time the provider read or wrote the cached conversation, and its usage reports, newest first. */

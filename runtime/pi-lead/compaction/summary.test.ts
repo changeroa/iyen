@@ -23,6 +23,10 @@ test("the kept part is counted from the end and never starts with a tool result"
   assert.equal(cutIndex(view(list), 10_000), null);
   const running = entries(user("a".repeat(100)), calls("bash", { x: 1 }), result("b".repeat(100)));
   assert.equal(cutIndex(view(running), 50), 1);
+  // With nothing to keep, the last message that can stand alone stays: the summary needs one to stand before.
+  assert.equal(cutIndex(view(list), 0), 4);
+  assert.equal(cutIndex(view(running), 0), 1);
+  assert.equal(cutIndex(view([]), 0), null);
 });
 
 test("sizes follow the provider's count, not a fixed number of characters", () => {
@@ -80,4 +84,7 @@ test("the summary code writes has all sections, the words themselves, and the su
 test("missing words and the open work stand behind the summary", () => {
   const text = compose("S", [{ kind: "file", needle: "/a", original: "/a" }], [], "/log.jsonl");
   assert.match(text, /^S\n\n## 요약에 빠져서 덧붙인 원문\n- 수정 중인 파일: \/a\n\n## 열린 작업[^\n]*\n- 없음\n\n.*\/log\.jsonl/);
+  // The words kept after it may be steps ahead of its "다음 행동".
+  assert.match(text, /\n\n이 뒤에 이어지는 원문이 요약보다 새것이다[^\n]*$/);
+  assert.match(compose("S", [], [], undefined), /요약보다 새것이다[^\n]*$/);
 });

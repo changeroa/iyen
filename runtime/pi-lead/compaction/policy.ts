@@ -8,7 +8,7 @@ export type Config = {
   idleTokens: number;
   /** Newest part of the conversation that stays word for word. */
   keepRecentTokens: number;
-  /** At rest, a finished summary is written anew once this much was added after it. */
+  /** A finished summary is written anew once this much was added after it. */
   refreshTokens: number;
   /** A swap that frees less than this share is not worth losing detail for. */
   minSaving: number;
@@ -86,11 +86,12 @@ export type Step = {
   swap: "no" | "ready" | "wait" | "force";
 };
 
-/** After every turn, while the lead may go on working. */
-export function atTurnEnd(lines: Lines, now: { tokens: number; ready: boolean; writing: boolean }): Step {
+/** After every turn, while the lead may go on working. `behind` is what a new summary would cover on top of the finished one. */
+export function atTurnEnd(config: Config, lines: Lines, now: { tokens: number; behind: number | null; writing: boolean }): Step {
   const { tokens } = now;
   const swap = tokens >= lines.force ? "force" : tokens >= lines.wait ? "wait" : tokens >= lines.swap ? "ready" : "no";
-  return { swap, prepare: tokens >= lines.prepare && !now.ready && !now.writing };
+  const due = now.behind === null || (swap === "no" && now.behind >= config.refreshTokens);
+  return { swap, prepare: tokens >= lines.prepare && due && !now.writing };
 }
 
 /** When the lead comes to rest: the cache is still warm and nobody is waiting. `added` is what came after the finished summary. */

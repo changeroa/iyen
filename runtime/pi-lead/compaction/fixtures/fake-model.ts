@@ -9,12 +9,18 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 type Plan = {
   /** How long a summary takes. */
   summaryMs?: number;
+  /** How long a second try takes, if not as long. */
+  repairMs?: number;
   /** good, forgetful (leaves out everything it was told to keep), fail, or tool (calls a tool instead). */
   summary?: "good" | "forgetful" | "fail" | "tool";
+  /** Tokens a summary is longer than it has to be. */
+  wordy?: number;
   /** Whether a second try puts back what was missing. */
   repair?: boolean;
   /** The provider's real limit, when it is below the window in the settings. */
   limit?: number;
+  /** Tokens the provider counts in every request that the conversation does not show. */
+  hidden?: number;
   ttlMs?: number;
 };
 type Block = { type: string; text?: string; id?: string };
@@ -36,12 +42,12 @@ const SECTIONS = ["사용자 요청", "최종 목표", "제약", "한 일", "작
 const summarize = (kept: string): string => `<summary>\n${SECTIONS.map((name, i) => `## ${i + 1}. ${name}\n${i === 0 ? kept || "없음" : "없음"}`).join("\n")}\n</summary>`;
 
 function answer(messages: Message[], kind: string): { text?: string; command?: string } {
-  const { summary = "good", repair = true } = plan();
+  const { summary = "good", repair = true, wordy = 0 } = plan();
   const last = text(messages.at(-1) as Message);
   if (kind === "repair") return { text: summarize(repair ? last.slice(last.indexOf("</draft>"), last.indexOf("## 1.")) : "") };
   if (kind !== "lead") {
     if (summary === "tool" && kind === "prefix") return { command: "echo no" };
-    return { text: summarize(summary === "forgetful" ? "" : (last.split("글자 그대로 들어가야 한다.")[1] ?? "")) };
+    return { text: summarize(summary === "forgetful" ? "" : (last.split("글자 그대로 들어가야 한다.")[1] ?? "") + "z".repeat(wordy * 4)) };
   }
   // Taken from the message itself, not from a summary that quotes it.
   const asked = /RUN (\[.*\])$/.exec(last)?.[1];
@@ -62,9 +68,9 @@ export default function fake(pi: ExtensionAPI): void {
       const last = text(messages.at(-1) as Message);
       const kind = last.startsWith("<draft>") ? "repair" : last.startsWith("[컨텍스트 정리") ? "prefix" : last.startsWith("<conversation>") ? "text" : "lead";
       const now = Date.now();
-      const { summaryMs = 0, summary, limit = Number.POSITIVE_INFINITY, ttlMs = 3_600_000 } = plan();
+      const { summaryMs = 0, repairMs = summaryMs, summary, limit = Number.POSITIVE_INFINITY, hidden = 0, ttlMs = 3_600_000 } = plan();
       const shared = parts.slice(0, 2).join();
-      const input = tokens(parts);
+      const input = tokens(parts) + hidden;
       let read = 0;
       if (options?.cacheRetention !== "none" && !(api === "claude-agent-sdk" && busy.has(shared)))
         for (const entry of cached) {
@@ -104,7 +110,7 @@ export default function fake(pi: ExtensionAPI): void {
         finish();
       };
       busy.add(shared);
-      const timer = setTimeout(run, kind === "lead" ? 5 : summaryMs);
+      const timer = setTimeout(run, kind === "lead" ? 5 : kind === "repair" ? repairMs : summaryMs);
       options?.signal?.addEventListener("abort", () => (clearTimeout(timer), busy.has(shared) && finish("aborted", "stopped")), { once: true });
       return stream;
     },
