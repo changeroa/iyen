@@ -61,15 +61,16 @@ messages still join it.
 wake or gather. Gathered messages wait at most ten minutes after they arrived, and go along with anything that wakes the
 lead before, or when the clock goes back. `shadow` records verdicts and changes no delivery, **but it already sends message
 text to Cloudflare**.
-`on` works without `batch`, but then the gathered messages follow one at a time.
+`on` needs `batch`: one at a time, some gathered messages would come long after their ten minutes. Without `batch` it runs as
+`shadow` and the dispatcher logs `triage_on_needs_batch` once at start. That still sends text to Cloudflare; use `off` to stop it.
 
 The model is only asked about senders in `triageModel.userIds`, in `shadow` too. Without that list, or with an empty one, it
 is never asked. List role bots that write for themselves. **Never list a bot that passes on what the owner said**, such as one
 that relays calls: nothing in its text tells that apart. What a listed bot quotes is only caught by quote lines, mentions of
-the owner and words that match an owner message in the inbox.
+the owner and words that match an owner message in the inbox: ten letters or digits in a row, or four in quote marks.
 
-With `batch` or with `triage` on, a second copy of the same Slack message (live and recovered) is closed with `duplicateOf`.
-`shadow` alone closes none.
+With `batch`, a second copy of the same Slack message (live and recovered) is closed with `duplicateOf`.
+`triage` alone closes none.
 
 The verdict is on the item (`triage`), and `triage.jsonl` in the inbox gets one line per judged and delivered item: id,
 verdict, reason, probability, model, input tokens, both times, never the text. Reasons to wake without a call: `owner`,

@@ -105,6 +105,14 @@ test('a quotation is found by its words, whatever the marks and spaces around it
  assert.equal(repeats('착수: 문서 정리 / 예상 10분',said),false);
  assert.equal(repeats('착수: https://example.com/a/very/long/path',['봐 https://example.com/a/very/long/path']),false);
 });
+test('a short quotation in quote marks is found when the owner wrote those words',()=>{
+ const said=['색은 바꾸지 말고 글자만 키워 줘'];
+ for(const [open,close] of ['""',"''",'“”','‘’','「」'])
+  assert.equal(skipReason(slack({text:'착수: '+open+'…바꾸지 말고'+close+' 반영'}),{ownerTexts:said,userIds:['BOT']}),'may_quote_owner',open);
+ for(const text of ["착수: it's '바꾸지 말고' 반영",'착수: "문서 정리", "글자만 키워" 반영',"착수: \"'글자만' 키워\" 반영"])assert.equal(repeats(text,said),true,text);
+ // Not the owner's words, fewer than four letters, or no marks.
+ for(const text of ['착수: "문서 정리" 반영','착수: "말고" 반영','착수: 바꾸지 말고 반영'])assert.equal(repeats(text,said),false,text);
+});
 test('the key is read from its file at each call',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'triage-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
  const file=join(dir,'key');writeFileSync(file,'from-file\n');

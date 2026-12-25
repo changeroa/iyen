@@ -276,27 +276,38 @@ test("AC4 a gathered message is delivered ten minutes after it arrived, also acr
 });
 
 test("AC4 a message that wakes the lead earlier takes the gathered ones along", async (t) => {
-  for (const batch of [true, false]) {
-    const h = await setup(t, { batch, triage: "on" });
-    h.add("1");
-    h.add("2");
-    await h.at(0);
-    await h.at(5 * SECOND);
-    assert.equal(h.log.length, 0);
-    h.ask = async () => ({ probability: 0.9 });
-    h.add("3", { text: "막힘: 시험이 실패했어요" });
-    await h.at(MIN);
-    await h.at(MIN + 5 * SECOND);
-    if (batch) assert.deepEqual(itemsIn(h.log[0]), ["slack-1", "slack-2", "slack-3"]);
-    else {
-      // Without batches they follow one at a time and are not held again.
-      for (const [i, id] of ["slack-1", "slack-2", "slack-3"].entries()) {
-        assert.ok(h.log[i].startsWith(`[inbox ${id}]\n`));
-        await h.finish(id);
-        await h.at(MIN + (i + 2) * 5 * SECOND);
-      }
-    }
-  }
+  const h = await setup(t, { batch: true, triage: "on" });
+  h.add("1");
+  h.add("2");
+  await h.at(0);
+  await h.at(5 * SECOND);
+  assert.equal(h.log.length, 0);
+  h.ask = async () => ({ probability: 0.9 });
+  h.add("3", { text: "막힘: 시험이 실패했어요" });
+  await h.at(MIN);
+  await h.at(MIN + 5 * SECOND);
+  assert.deepEqual(itemsIn(h.log[0]), ["slack-1", "slack-2", "slack-3"]);
+});
+
+test("triage on without batch only records, says so in one line, and holds nothing", async (t) => {
+  const errors: string[] = [];
+  t.mock.method(console, "error", (line: string) => void errors.push(line));
+  const off = await day(t, {}, gather);
+  assert.deepEqual(errors, []);
+  const on = await day(t, { triage: "on" }, gather);
+  assert.deepEqual(errors, ["triage_on_needs_batch: treated as shadow"]);
+  for (const key of ["seen", "active", "states", "alerts"] as const) assert.deepEqual(on[key], off[key], key);
+  assert.ok(on.h.records().some(({ mode, verdict }) => mode === "shadow" && verdict === "hold"));
+  // What was held goes out at once when batch is turned off.
+  const h = await setup(t, { batch: true, triage: "on" });
+  h.add("1");
+  await h.at(0);
+  await h.at(5 * SECOND);
+  assert.equal(h.log.length, 0);
+  h.cfg = { triage: "on" };
+  h.restartDispatcher();
+  await h.at(10 * SECOND);
+  assert.equal(h.log.length, 1);
 });
 
 test("AC5 when the ten minutes end while the lead works, nothing interrupts it or alerts, and the first batch has them", async (t) => {
@@ -784,8 +795,8 @@ test("a clock that goes back does not make a gathered message wait longer", asyn
 });
 
 test("shadow closes no copy of a message: both go out, as with triage off", async (t) => {
-  const run = async (triage: string) => {
-    const h = await setup(t, { triage }, async () => ({ probability: 0.9 }));
+  const run = async (triage: string, batch = false) => {
+    const h = await setup(t, { triage, batch }, async () => ({ probability: 0.9 }));
     const ts = String(T0 / SECOND);
     h.add("live", { ts });
     h.add("again", { ts, recovered: true });
@@ -795,7 +806,7 @@ test("shadow closes no copy of a message: both go out, as with triage off", asyn
     }
     return { log: h.log.map((text) => text.replaceAll(h.dir, "")), copies: list(h.dir).filter((e) => e.duplicateOf).length };
   };
-  const [off, shadow, on] = [await run("off"), await run("shadow"), await run("on")];
+  const [off, shadow, on] = [await run("off"), await run("shadow"), await run("on", true)];
   assert.equal(off.log.length, 2);
   assert.deepEqual(shadow, off);
   assert.deepEqual([on.log.length, on.copies], [1, 1]);

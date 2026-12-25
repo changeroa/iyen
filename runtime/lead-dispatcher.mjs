@@ -252,7 +252,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   const epoch=await requeue();
   if(triage.enabled)triage.collect(now);
   let everything=list(dir);
-  const logged=triage.enabled&&triage.record(everything),closed=(batching||triage.live)&&closeRepeats(dir,everything,now);
+  const logged=triage.enabled&&triage.record(everything),closed=batching&&closeRepeats(dir,everything,now);
   if(logged||closed)everything=list(dir);
   const all=everything.filter(e=>!e.digestId&&e.status!=='handled');
   const reserved=new Set(all.filter(e=>e.source==='digest').flatMap(e=>e.members));

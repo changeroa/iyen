@@ -48,13 +48,16 @@ const TOKENS=[/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*-----|$)
 export const mask=text=>TOKENS.reduce((t,p)=>t.replace(p,'[가림]'),redact(text));
 
 const bare=text=>(text??'').normalize('NFC').replace(/<?https?:\/\/[^\s>|]+/g,'').replace(/[^\p{L}\p{N}]/gu,'').toLowerCase();
-const RUN=10,SHORT=6;
-/** Whether the text repeats something the owner wrote: a run of 10 letters or digits, or all of a shorter message. */
+const RUN=10,SHORT=6,QUOTED=4;
+// Everything between two marks of a kind, so an apostrophe before a quotation cannot hide it.
+const quoted=text=>[/["“”]/,/['‘’]/,/[「」]/].flatMap(marks=>text.split(marks).slice(1,-1)).map(bare).filter(t=>t.length>=QUOTED);
+/** Whether the text repeats something the owner wrote: a run of 10 letters or digits, all of a shorter message, or 4 in quote marks. */
 export function repeats(text,ownerTexts){
- const own=bare(text),runs=new Set();
+ const own=bare(text),runs=new Set(),quotes=quoted(text);
  for(let i=0;i+RUN<=own.length;i++)runs.add(own.slice(i,i+RUN));
  return ownerTexts.some(t=>{
   const said=bare(t);
+  if(quotes.some(q=>said.includes(q)))return true;
   if(said.length<RUN)return said.length>=SHORT&&own.includes(said);
   for(let i=0;i+RUN<=said.length;i++)if(runs.has(said.slice(i,i+RUN)))return true;
   return false;
@@ -132,7 +135,10 @@ export async function judge(text,{ask,usage,holdBelow=HOLD_BELOW}){
 export function createTriage({dir,cfg,clock=Date.now,ask}){
  const known=['shadow','on'].includes(cfg.triage);
  if(!known&&![undefined,'off'].includes(cfg.triage))console.error('triage_unknown_mode: treated as off');
- const mode=known?cfg.triage:'off',options=cfg.triageModel??{},model=options.model??'clef-flash',timeoutMs=options.timeoutMs??TIMEOUT_MS;
+ // Without batches, gathered messages would follow one at a time, some long after their ten minutes.
+ const alone=cfg.triage==='on'&&cfg.batch!==true;
+ if(alone)console.error('triage_on_needs_batch: treated as shadow');
+ const mode=alone?'shadow':known?cfg.triage:'off',options=cfg.triageModel??{},model=options.model??'clef-flash',timeoutMs=options.timeoutMs??TIMEOUT_MS;
  const ownerIds=[...(cfg.ownerUserIds??[]),...Object.values(cfg.channelOwnerUserIds??{}).flat()];
  // Not a .json name: the inbox reads every one of those as an item, and a broken one would stop all delivery.
  const usage=dailyUsage({path:join(dir,'triage-usage.txt'),model,limit:options.dailyNeurons,clock});
@@ -155,7 +161,6 @@ export function createTriage({dir,cfg,clock=Date.now,ask}){
  }
  return {
   enabled:mode!=='off',
-  live:mode==='on',
   gathered:e=>mode==='on'&&e.triage?.verdict==='hold',
   /** First in a tick: writes down the answers that came in, and a line for each judged item that has been delivered. */
   collect(now){
