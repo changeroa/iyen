@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-// Sends the "지금 하는 일" board to DUI (POST /api/ingest/now): only Dori lanes whose pane is live now, and IYEN tickets that are
+// Sends the "지금 하는 일" board to DUI (POST /api/ingest/now): only Dori lanes whose pane is live now
+// (or could not be checked, and says so), and IYEN tickets that are
 // moving (In Progress/In Review touched in the last 3 days), waiting on the owner, or carrying curated decision history.
 // Each item carries an explanation (무슨 일 / 왜 / 어디까지 / 막힌 것 / 결정). Lane parts come from the brief and reports.jsonl.
 // An open decision exists only while the Linear issue carries the `결정 대기` label (contract v1, linear-decisions.mjs) and
@@ -8,7 +9,9 @@
 // Lanes from a DM or private channel are shown in full (owner decision 2026-12-17) and marked private; every item's text
 // goes through dui-redact.mjs first, which masks secrets, personal information and customer-internal terms.
 // Usage: bun dui-now-sync.mjs [--dry-run [--dump <owner-only local file>]]
+import {execFile} from 'node:child_process';
 import {readFile, readdir} from 'node:fs/promises';
+import {promisify} from 'node:util';
 import {config, secret, api} from './slack-common.mjs';
 import {isWaiting, openQuestion, readGql, WAIT_LABEL_ID} from './linear-decisions.mjs';
 import {nowSnapshot} from './dui-contract/now.mjs';
@@ -58,6 +61,27 @@ function linearDecision(i) {
 }
 
 const live = await Bun.$`herdr-core ls`.json().then(r => new Set(r.terminals.filter(t => t.state === 'live').map(t => t.address)));
+
+// A lane opened with `iyen launch` is recorded by its hub's address, so that hub is asked, once per run for all its lanes.
+const hubs = new Map();
+const askHub = hc => {
+  if (!hubs.has(hc)) hubs.set(hc, promisify(execFile)(hc, ['ls', '--json'], {timeout: 20_000, maxBuffer: 1 << 24}).then(({stdout}) => {
+    const {machines = [], terminals} = JSON.parse(stdout);
+    return {connected: new Set(machines.filter(m => m.state === 'connected').map(m => m.name)),
+      live: new Set(terminals.filter(t => t.state === 'live').map(t => t.address))};
+  }).catch(() => { console.error('hub_unchecked: a hub did not answer, its lanes are shown as not checked'); return null; }));
+  return hubs.get(hc);
+};
+async function liveness(lane) {
+  const at = lane.sessionRef?.hub;
+  if (!at) return live.has(lane.pane) ? 'live' : 'ended';
+  const hub = await askHub(at.hc);
+  // An address without a machine is on the hub itself.
+  const answered = hub && (!at.id.includes('/') || hub.connected.has(at.id.slice(0, at.id.lastIndexOf('/'))));
+  if (answered) return hub.live.has(at.id) ? 'live' : 'ended';
+  // `dori watch` clears hcTerminal once it finds the terminal dead: without it an old record would come back here.
+  return lane.hcTerminal ? 'unchecked' : 'ended';
+}
 
 const shared = new Map();
 async function threadLink(thread) {
@@ -128,7 +152,8 @@ for (const file of (await readdir(LANES)).filter(f => f.endsWith('.json'))) {
   const lane = JSON.parse(await readFile(`${LANES}/${file}`, 'utf8'));
   const closedAt = lane.closedAt ?? lane.history?.findLast?.(h => h.status === 'closed')?.at ?? null;
   const closed = !!closedAt || lane.status === 'closed';
-  if (closed ? !closedAt || Date.now() - Date.parse(closedAt) > DONE_KEEP_MS : !live.has(lane.pane)) continue;
+  const alive = closed ? null : await liveness(lane);
+  if (closed ? !closedAt || Date.now() - Date.parse(closedAt) > DONE_KEEP_MS : alive === 'ended') continue;
   const link = await threadLink(lane.thread);
   if (withhold(link)) continue;
   if (link.private) privateShown++;
@@ -138,6 +163,7 @@ for (const file of (await readdir(LANES)).filter(f => f.endsWith('.json'))) {
   const steps = [{label: '시작', state: 'done', at: lane.openedAt ?? null},
     ...reps.filter(r => r.kind === 'milestone').slice(-3).map(r => ({label: clip(r.text, 60), state: 'done', at: r.at})),
     ...(closed ? [{label: '완료', state: 'done', at: closedAt}] : [
+      ...(alive === 'unchecked' ? [{label: '확인 못 함: 일하는 기기가 응답하지 않아요', state: 'now'}] : []),
       {label: last && last.kind !== 'milestone' ? clip(last.text, 60) : '작업 중', state: 'now', at: last?.at ?? null},
       {label: '완료 확인', state: 'todo'}])];
   const extra = curated[lane.key] ?? {};
