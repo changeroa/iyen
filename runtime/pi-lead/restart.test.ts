@@ -124,6 +124,13 @@ async function setup(t: TestContext, { turnWait = 30 } = {}) {
         child.on("close", (code) => resolve({ code, out, err }));
       }),
     hc: (...args: string[]) => sh(programs.hc, ...args),
+    /** The app's spaces, as the Herdr app reads them from this core. */
+    spaces(): { id: string; name: string }[] {
+      const calls = [{ id: 0, method: "hello", params: { generation: 1 } }, { id: 1, method: "doc.get", params: { name: "herdr-app" } }];
+      const input = calls.map((call) => `${JSON.stringify({ jsonrpc: "2.0", ...call })}\n`).join("");
+      const { stdout } = spawnSync(programs.hc, ["connect"], { env, input, encoding: "utf8", timeout: 20_000 });
+      return stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line)).find(({ id }) => id === 1).result.value?.spaces ?? [];
+    },
     /** The lead runs a command as its own child, the way its shell tool does. */
     async byLead(line: string) {
       rmSync(at("turn.json"), { force: true });
@@ -172,7 +179,9 @@ test("the lead restarts itself: same name, role and conversation, a later epoch,
   assert.ok(!alive(h.first.lease.pid) && alive(lease.pid));
   assert.equal(lease.sessionId, h.first.lease.sessionId);
   const { name, labels, state, address } = h.terminal();
-  assert.deepEqual({ name, labels, state }, { name: "lead", labels: { role: "lead" }, state: "live" });
+  const [app] = h.spaces();
+  assert.equal(app.name, "iyen");
+  assert.deepEqual({ name, labels, state }, { name: "lead", labels: { role: "lead", "herdr.space": app.id }, state: "live" });
   assert.notEqual(address, h.first.terminal.address);
   assert.ok(existsSync(join(h.home, "loaded")));
   assert.doesNotMatch(h.read("launchctl.log"), /bootout/);

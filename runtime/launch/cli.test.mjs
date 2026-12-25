@@ -156,7 +156,7 @@ test('iyen with no lead starts the pi lead by the machine\'s script, not agentCo
   }
   assert.equal(first.status, 0, first.stderr);
   const started = JSON.parse(first.stdout);
-  assert.deepEqual([started.started, started.spaceCreated], [true, true]);
+  assert.deepEqual([started.started, started.spaceCreated], [true, false]);
   assert.deepEqual(c.spaces(), [{ folder: '', id: started.space, name: 'iyen', tabs: [] }]);
   const runs = () => c.calls().filter(([command]) => command === 'run');
   assert.deepEqual(runs(), [['run', '--name', 'lead', '--label', 'role=lead', '--', 'pi']]);
@@ -168,6 +168,30 @@ test('iyen with no lead starts the pi lead by the machine\'s script, not agentCo
   assert.equal(runs().length, 1);
   assert.equal(lease().epoch, 1);
 });
+
+for (const action of ['restart', 'start-pi']) {
+  test(`iyen lead ${action} puts the lead it starts in the app's iyen space`, async t => {
+    const c = core(t);
+    const config = join(c.dir, 'config.json');
+    writeFileSync(config, JSON.stringify({ leadTransport: 'pi', telegramAlertDryRun: true }));
+    writeFileSync(join(c.dir, 'ctl.sh'), leadCtl);
+    writeFileSync(join(c.dir, 'launchctl'), '#!/bin/sh\n', { mode: 0o700 });
+    const inbox = join(c.dir, '.dori/state/unified-inbox');
+    const env = { ...c.env, HOME: c.dir, PATH: `${c.dir}:${process.env.PATH}`, DORI_CONFIG: config, IYEN_LEAD_CTL: join(c.dir, 'ctl.sh'),
+      FAKE_PI: fileURLToPath(new URL('../pi-lead/fixtures/fake-pi.ts', import.meta.url)), DORI_INBOX_DIR: inbox };
+    t.after(() => {
+      const path = join(inbox, 'lead-lease.json');
+      if (existsSync(path)) try { process.kill(JSON.parse(readFileSync(path, 'utf8')).pid); } catch {}
+    });
+    const result = spawnSync(cli, ['lead', action], { encoding: 'utf8', timeout: 30000, env });
+    assert.equal(result.status, 0, result.stderr);
+    const labelled = () => existsSync(c.env.CALLS) ? c.calls().find(([command]) => command === 'label') : undefined;
+    for (const end = Date.now() + 20000; !labelled() && Date.now() < end;) await new Promise(done => setTimeout(done, 100));
+    const [space] = c.spaces();
+    assert.equal(space.name, 'iyen');
+    assert.deepEqual(labelled()?.slice(0, 3), ['label', 't1', `herdr.space=${space.id}`]);
+  });
+}
 
 test('iyen starts nothing when the config does not name the pi lead', t => {
   const c = core(t);
