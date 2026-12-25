@@ -108,7 +108,8 @@ for (const [key, lane] of Object.entries(REMOTE))
 
 test('a hub is asked once for all its lanes, and a lane it no longer lists is left out', async t => {
   const {body, hubCalls} = await sync(t, 'dui-now-sync.mjs', quiet, {hub: inventory(),
-    remote: {...REMOTE, ended: {pane: 'worker/t9'}, 'ended-on-lead': {pane: 'lead-box/t2'}}});
+    // The last two carry the number of a terminal that is live elsewhere.
+    remote: {...REMOTE, ended: {pane: 'worker/t9'}, 'ended-on-lead': {pane: 'lead-box/t2'}, 'same-number-as-lead': {pane: 'worker/t1'}, 'same-number-as-hub': {pane: 'worker/t6'}}});
   assert.deepEqual(Object.keys(lanesOf(body)).sort(), ['demo', ...Object.keys(REMOTE)].sort());
   assert.deepEqual(hubCalls, ['ls --json']);
 });
@@ -129,6 +130,14 @@ test('when the hub does not answer, its lanes stay as unchecked, without the one
   assert.deepEqual(Object.keys(REMOTE).map(key => unchecked(shown[key])), [true, true, true]);
   assert.deepEqual([shown['on-worker'].state, shown['on-hub'].state, unchecked(shown.demo)], ['blocked', 'progress', false]);
   assert.equal(hubCalls.length, 1);
+});
+
+test('one lane record without its hub address does not stop the board', async t => {
+  const {body} = await sync(t, 'dui-now-sync.mjs', quiet, {hub: inventory(),
+    remote: {...REMOTE, broken: {pane: 'worker/t5', sessionRef: {runtime: 'hc', id: 'worker/t5', hub: {}}}}});
+  const shown = lanesOf(body);
+  assert.deepEqual(Object.keys(shown).sort(), ['broken', 'demo', ...Object.keys(REMOTE)].sort());
+  assert.equal(unchecked(shown.broken), true);
 });
 
 test('when only one machine is cut off from the hub, only its lanes are unchecked', async t => {

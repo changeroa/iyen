@@ -65,7 +65,7 @@ const live = await Bun.$`herdr-core ls`.json().then(r => new Set(r.terminals.fil
 // A lane opened with `iyen launch` is recorded by its hub's address, so that hub is asked, once per run for all its lanes.
 const hubs = new Map();
 const askHub = hc => {
-  if (!hubs.has(hc)) hubs.set(hc, promisify(execFile)(hc, ['ls', '--json'], {timeout: 20_000, maxBuffer: 1 << 24}).then(({stdout}) => {
+  if (!hubs.has(hc)) hubs.set(hc, promisify(execFile)(hc, ['ls', '--json'], {timeout: 20_000, killSignal: 'SIGKILL', maxBuffer: 1 << 24}).then(({stdout}) => {
     const {machines = [], terminals} = JSON.parse(stdout);
     return {connected: new Set(machines.filter(m => m.state === 'connected').map(m => m.name)),
       live: new Set(terminals.filter(t => t.state === 'live').map(t => t.address))};
@@ -75,6 +75,7 @@ const askHub = hc => {
 async function liveness(lane) {
   const at = lane.sessionRef?.hub;
   if (!at) return live.has(lane.pane) ? 'live' : 'ended';
+  if (!at.hc || !at.id) return lane.hcTerminal ? 'unchecked' : 'ended';
   const hub = await askHub(at.hc);
   // An address without a machine is on the hub itself.
   const answered = hub && (!at.id.includes('/') || hub.connected.has(at.id.slice(0, at.id.lastIndexOf('/'))));
