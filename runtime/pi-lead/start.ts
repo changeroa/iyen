@@ -73,6 +73,7 @@ function leadArgs(): string[] {
     ...piArgs(),
     ...["--session-dir", join(BASE, "sessions"), "--continue"],
     ...["./extension.ts", "./guardrail.ts", "./prompt.ts", "./wake.ts", "./cell.ts", "./memory.ts", "./tools.ts", "./web.ts"].flatMap(extension),
+    ...(settings().leadCompaction ? extension("./compaction/index.ts") : []),
     ...(existsSync(HERDR) ? ["-e", HERDR] : []),
     ...["--provider", PROVIDER, "--model", MODEL],
   ];
