@@ -1,6 +1,6 @@
 import {enqueue,slackSource} from './inbox.mjs';
 import {selectedConfigPath} from './slack-common.mjs';
-import {route,untrustedBotNotice} from './slack-policy.mjs';
+import {lateness,route,untrustedBotNotice} from './slack-policy.mjs';
 
 const stamp=value=>{
  const [seconds,fraction='']=String(value??'0').split('.');
@@ -38,23 +38,24 @@ export async function pollInbox({cfg,token,api,json,atomic}){
   if((cfg.ownerOnly&&!event.owner))return;
   const id='poll-'+cfg.teamId+'-'+channel+'-'+event.ts.replace('.','-');
   if(cfg.dispatch==='external'){
-   if(enqueue({id,...event,source:slackSource(file),teamId:cfg.teamId,selfUserId:cfg.selfUserId,config:file}))created++;
+   if(enqueue({id,...event,...lateness(event.ts),source:slackSource(file),teamId:cfg.teamId,selfUserId:cfg.selfUserId,config:file}))created++;
    return;
   }
   const path=state+'/inbox/'+id+'.json';
   if(await json(path,null))return;
-  await atomic(path,{id,...event,source:'slack-poll',teamId:cfg.teamId,status:'pending',receivedAt:new Date().toISOString()});
+  await atomic(path,{id,...event,...lateness(event.ts),source:'slack-poll',teamId:cfg.teamId,status:'pending',receivedAt:new Date().toISOString()});
   created++;
  };
  const readAll=async(method,params)=>{
-  let cursor;const messages=[];
-  for(let page=0;page<10;page++){
+  let cursor;const messages=[],cursorsSeen=new Set();
+  for(;;){
    const d=await api(token,method,{...params,limit:100,...(cursor?{cursor}:{})});
    messages.push(...(d.messages??[]));
    cursor=d.response_metadata?.next_cursor;
    if(!cursor){if(d.has_more)throw new Error('slack_poll_pagination_incomplete');return messages;}
+   if(cursorsSeen.has(cursor))throw new Error('slack_poll_cursor_repeated');
+   cursorsSeen.add(cursor);
   }
-  throw new Error('slack_poll_page_limit');
  };
  const threadRoots=new Map(),rootMetadata=new Map();
  for(const key of Object.keys(cursors.threads)){

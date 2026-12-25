@@ -12,6 +12,13 @@ export function untrustedBotNotice(event,cfg,now=new Date()){
  const name=event.bot_profile?.name??event.username;
  return {id:'botcheck-'+event.user+'-'+kstDay(now).replaceAll('-',''),source:'dori-watch',owner:true,status:'pending',ts:String(now.getTime()/1000),receivedAt:now.toISOString(),botUserId:event.user,text:'[새 봇 수신 확인] '+event.user+(name?' ('+name+')':'')+' '+link+' — 신뢰 목록에 없음'};
 }
+// A message that did not come in as it was posted says when it was, so the lead can apologize for the delay first.
+const LATE_AFTER_MS=5*60*1000;
+export function lateness(ts,recovered=false,now=Date.now()){
+ const posted=Number(ts)*1000;
+ if(!recovered&&!(now-posted>LATE_AFTER_MS))return {};
+ return {late:true,postedAtKst:new Date(posted+9*3600000).toISOString().slice(0,16).replace('T',' ')+' KST',at:new Date(posted).toISOString()};
+}
 export function route(event,cfg,watched=[]){
  // Trusted role bots reach the lead when they mention it or reply in a thread the lead is watching (a ticket it handed off).
  const botRoot=event.thread_ts??event.ts;

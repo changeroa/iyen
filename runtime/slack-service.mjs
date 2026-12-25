@@ -4,7 +4,8 @@ import {slackPrompt} from './inbox-prompts.mjs';
 import {ingestWatch} from './inbox-watch.mjs';
 import {config,selectedConfigPath,secret,api,atomic,json} from './slack-common.mjs';
 import {leadState,deliver} from './lead-pane.mjs';
-import {route,untrustedBotNotice} from './slack-policy.mjs';
+import {lateness,route,untrustedBotNotice} from './slack-policy.mjs';
+import {createRecovery} from './slack-recovery.mjs';
 import {track,PROCESSING_ALERT_MS,recover,notify} from './slack-stuck.mjs';
 import {handleInteractive} from './decision-box.mjs';
 import {readdir,readFile,writeFile} from 'node:fs/promises';
@@ -28,19 +29,55 @@ async function noteStuck(id,reason,threshold){
  const now=Date.now(),r=track(stuck,id,reason,now,threshold);stuck=r.tracker;
  if(r.alert)await notify(cfg,{id,reason,minutes:Math.round((now-stuck.since)/60000)},text=>api(userToken,'chat.postMessage',{channel:cfg.alertChannel??'@owner-dm',text}));
 }
-async function receive(payload){
+async function receive(payload,{recovered=false}={}){
  if(payload.team_id&&payload.team_id!==cfg.teamId)return;
  const ledger=await json(cfg.stateDir+'/slack-threads.json',[]);
  const e=route(payload.event??{},cfg,Array.isArray(ledger)?ledger:Object.values(ledger));
  if(!e){const n=untrustedBotNotice(payload.event??{},cfg);if(!n)return;console.log('BOT_NOT_TRUSTED '+n.botUserId+' '+payload.event.channel+' '+payload.event.ts);if(cfg.dispatch==='external'){enqueue({...n,source:'bot-notice',config:configFile});return;}const path=cfg.stateDir+'/inbox/'+n.id+'.json';if(await json(path,null))return;await atomic(path,n);console.log('BOT_NOTICE '+n.id);void dispatch();return;}
- const id=payload.event_id??(e.channel+'.'+e.ts);
- if(!/^[\w.-]+$/.test(id)||seen.includes(id))return;
- const entry={id,...e,teamId:cfg.teamId,selfUserId:cfg.selfUserId,status:'pending',receivedAt:new Date().toISOString()};
+ // Named after the message, not the delivery, so a redelivery or a recovery read finds the same item.
+ const id=e.channel+'.'+e.ts;
+ if(!/^[\w.-]+$/.test(id)||seen.includes(id)||seen.includes(payload.event_id))return;
+ const entry={id,...e,...lateness(e.ts,recovered),teamId:cfg.teamId,selfUserId:cfg.selfUserId,status:'pending',receivedAt:new Date().toISOString()};
  if(cfg.dispatch==='external'){if(!enqueue({...entry,source:slackSource(configFile),config:configFile}))return;}
  else{const path=cfg.stateDir+'/inbox/'+id+'.json';if(await json(path,null))return;await atomic(path,entry);}
  seen=[...seen.slice(-4999),id];await atomic(seenPath,seen);
  await status({lastInbound:{eventId:id,channel:e.channel,ts:e.ts,user:e.user}});
  console.log('INBOUND '+id+' '+e.channel);void dispatch();
+}
+// Recovered messages share the live intake and its queue, so the two never write at once.
+function accept(channel,message){
+ const done=receiveQueue.then(()=>receive({event:{...message,type:'message',channel,channel_type:channel.startsWith('D')?'im':'channel'}},{recovered:true}));
+ receiveQueue=done.catch(()=>{});return done;
+}
+// Poll intake writes under its own names; recovery has to use the same ones.
+async function acceptPolled(channel,message){
+ const raw={...message,type:'message',channel,channel_type:channel.startsWith('D')?'im':'channel'};
+ const watched=await json(cfg.stateDir+'/slack-threads.json',[]);
+ const e=route(raw,cfg,watched);
+ if(!e){const n=untrustedBotNotice(raw,cfg);if(n)await put({...n,config:configFile},'bot-notice');return;}
+ await put({id:'poll-'+cfg.teamId+'-'+channel+'-'+e.ts.replace('.','-'),...e,...lateness(e.ts,true),teamId:cfg.teamId,selfUserId:cfg.selfUserId,config:configFile,status:'pending',receivedAt:new Date().toISOString()},cfg.dispatch==='external'?slackSource(configFile):'slack-poll');
+}
+async function put(entry,source){
+ if(cfg.dispatch==='external'){enqueue({...entry,source});return;}
+ const path=cfg.stateDir+'/inbox/'+entry.id+'.json';
+ if(!await json(path,null))await atomic(path,{...entry,source:entry.source??source});
+}
+async function recoveryAlert({startedAt,targets}){
+ const at=new Date().toISOString();
+ await put({id:'recovery-'+startedAt,owner:true,status:'pending',ts:String(Date.now()/1000),receivedAt:at,config:configFile,
+  text:'[수신 복구 지연] '+lateness(startedAt/1000,true).postedAtKst+'에 시작한 Slack 누락 글 복구가 30분 넘게 끝나지 않았어요. 남은 대상: '+targets.join(', ')},cfg.dispatch==='external'?'recovery':'dori-watch');
+ void dispatch();
+}
+const recovery=await createRecovery({cfg,token:userToken,api,json,atomic,accept:cfg.transport==='poll'?acceptPolled:accept,alert:recoveryAlert});
+const runRecovery=()=>recovery.tick(()=>stopped).then(()=>dispatch()).catch(e=>console.error('recovery_failed '+e.message));
+// The socket can stay open and silent when the network drops, so reachability is checked on its own.
+let offline=false;
+async function probe(){
+ if(stopped)return;
+ try{await api(userToken,'auth.test');}catch(e){if(e.httpStatus===undefined){offline=true;await status({connected:false,error:'network_unreachable'});}return;}
+ if(!offline)return;
+ offline=false;if(!sock||sock.readyState===3)return;
+ const old=sock;sock=null;connecting=false;old?.close();await connect();
 }
 async function dispatch(){
  if(cfg.dispatch==='external')return;
@@ -90,9 +127,9 @@ async function connect(){
   const d=await api(appToken,'apps.connections.open');const ws=new WebSocket(d.url);sock=ws;let hello=false;
   const helloTimer=setTimeout(()=>{if(!hello)ws.close();},25000);
   const refreshTimer=setTimeout(()=>ws.close(),30*60*1000);
-  ws.addEventListener('message',async raw=>{try{const m=JSON.parse(String(raw.data));if(m.type==='hello'){hello=true;clearTimeout(helloTimer);await status({connected:true,lastConnect:new Date().toISOString(),error:null});console.log('SOCKET_READY');}else if(m.type==='events_api'){receiveQueue=receiveQueue.then(async()=>{await receive(m.payload??{});if(m.envelope_id&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({envelope_id:m.envelope_id}));}).catch(()=>console.error('event_failed'));}else if(m.type==='interactive'){if(m.envelope_id)ws.send(JSON.stringify({envelope_id:m.envelope_id}));handleInteractive(m.payload,userToken).then(h=>{if(h)console.log('DECISION_BOX_UPDATED');}).catch(e=>console.error('interactive_failed '+e.message));}else{if(m.envelope_id)ws.send(JSON.stringify({envelope_id:m.envelope_id}));if(m.type==='disconnect')ws.close();}}catch{console.error('event_failed');}});
-  ws.addEventListener('close',()=>{clearTimeout(helloTimer);clearTimeout(refreshTimer);connecting=false;void status({connected:false});if(!stopped)setTimeout(()=>void connect(),3000);});
-  ws.addEventListener('error',()=>{void status({connected:false,error:'socket_error'});ws.close();});
+  ws.addEventListener('message',async raw=>{try{const m=JSON.parse(String(raw.data));if(m.type==='hello'){hello=true;clearTimeout(helloTimer);receiveQueue=receiveQueue.then(()=>recovery.reconnected()).catch(()=>console.error('recovery_failed'));await status({connected:true,lastConnect:new Date().toISOString(),error:null});console.log('SOCKET_READY');}else if(m.type==='events_api'){receiveQueue=receiveQueue.then(async()=>{await receive(m.payload??{});await recovery.alive();if(m.envelope_id&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({envelope_id:m.envelope_id}));}).catch(()=>console.error('event_failed'));}else if(m.type==='interactive'){if(m.envelope_id)ws.send(JSON.stringify({envelope_id:m.envelope_id}));handleInteractive(m.payload,userToken).then(h=>{if(h)console.log('DECISION_BOX_UPDATED');}).catch(e=>console.error('interactive_failed '+e.message));}else{if(m.envelope_id)ws.send(JSON.stringify({envelope_id:m.envelope_id}));if(m.type==='disconnect')ws.close();}}catch{console.error('event_failed');}});
+  ws.addEventListener('close',()=>{clearTimeout(helloTimer);clearTimeout(refreshTimer);if(sock!==ws)return;connecting=false;void status({connected:false});if(!stopped)setTimeout(()=>void connect(),3000);});
+  ws.addEventListener('error',()=>{if(sock!==ws)return;void status({connected:false,error:'socket_error'});ws.close();});
  }catch{connecting=false;await status({connected:false,error:'connect_failed'});if(!stopped)setTimeout(()=>void connect(),10000);}
 }
 if(cfg.dispatch!=='external')for(const name of await readdir(cfg.stateDir+'/inbox')){if(!name.endsWith('.json'))continue;const path=cfg.stateDir+'/inbox/'+name;const e=await json(path,null);if(e?.status==='dispatching')await atomic(path,{...e,status:'blocked',reason:'restart_during_ambiguous_submission'});}
@@ -103,11 +140,18 @@ async function poll(){
   pollInbox??=(await import('./slack-poller.mjs')).pollInbox;
   const {created,polledAt}=await pollInbox({cfg,token:userToken,api,json,atomic});
   if(stopped)return;
+  const gap=offline||Date.now()-recovery.aliveAt>Math.max(120000,4*(cfg.pollIntervalMs??15000));
+  offline=false;await (gap?recovery.reconnected():recovery.alive());
   await status({connected:true,error:null,polledAt,created});await dispatch();
- }catch{if(!stopped)await status({connected:false,error:'poll_failed'});}finally{polling=false;}
+ }catch{
+  offline=true;
+  if(!stopped){await status({connected:false,error:'poll_failed'});if(recovery.idle)await recovery.reconnected({advance:false});}
+ }finally{polling=false;}
 }
 await status({connected:false});
 if(cfg.transport==='poll'){await poll();pollTimer=setInterval(()=>void poll(),cfg.pollIntervalMs??15000);}else await connect();
 setInterval(()=>void dispatch(),5000);
+setInterval(()=>void runRecovery(),5000);
+if(cfg.transport!=='poll')setInterval(()=>void probe(),30000);
 setInterval(()=>void status({heartbeatAt:new Date().toISOString()}),30000);
 for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{stopped=true;if(pollTimer!==null)clearInterval(pollTimer);sock?.close();void status({connected:false,stoppedAt:new Date().toISOString()}).finally(async()=>{await unlock();process.exit(0);});});

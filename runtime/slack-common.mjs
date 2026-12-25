@@ -41,9 +41,9 @@ async function slackApi(token,method,params={}){
  }
  const r=await fetch(url,{method:read?'GET':'POST',headers,...(read?{}:{body:form?new URLSearchParams(params):JSON.stringify(params)}),redirect:'error',signal:AbortSignal.timeout(20000)});
  let d;
- try{d=await r.json();}catch(cause){throw Object.assign(new Error(method+':invalid_response',{cause}),{httpStatus:r.status});}
+ try{d=await r.json();}catch(cause){throw Object.assign(new Error(method+':invalid_response',{cause}),{httpStatus:r.status,retryAfter:r.headers?.get('retry-after')});}
  if(!r.ok||!d?.ok)throw Object.assign(new Error(method+':'+(d?.error??r.status)),{
-  httpStatus:r.status,slackRejected:r.ok&&d?.ok===false,slackError:d?.error,
+  httpStatus:r.status,retryAfter:r.headers?.get('retry-after'),slackRejected:r.ok&&d?.ok===false,slackError:d?.error,
  });
  return d;
 }
