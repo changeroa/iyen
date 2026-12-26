@@ -5,6 +5,8 @@ import {mkdtemp,readFile,readdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
+import {createServer} from 'node:http';
+import {channel,subscribe,unsubscribe} from 'node:diagnostics_channel';
 import {createLeadPane} from './lead-pane.mjs';
 import {slackPrompt} from './inbox-prompts.mjs';
 
@@ -14,7 +16,7 @@ let sequence=0;
 
 // Run the real service dispatch loop with a virtual inbox and pane transport.
 // Receipts and composer transitions are driven explicitly, never by wall time.
-async function service({working=false,input='',maxVisibleInputChars=Infinity,cfg={},configFile='/Users/iyen/.dori/slack-runtime.json',qa=true,events=true,pollInbox=async()=>({created:0,polledAt:'poll-time'}),slack=null,seed={},errors=null}={}){
+async function service({working=false,input='',maxVisibleInputChars=Infinity,cfg={},configFile='/Users/iyen/.dori/slack-runtime.json',qa=true,events=true,pollInbox=async()=>({created:0,polledAt:'poll-time'}),slack=null,seed={},errors=null,clock=null}={}){
  const files=new Map(Object.entries(seed)),calls=[],timers=[];
  const stateDir='/virtual',now=new Date().toISOString();
  let view=composer(input,working);
@@ -42,11 +44,11 @@ async function service({working=false,input='',maxVisibleInputChars=Infinity,cfg
    assert.equal(method,'apps.connections.open');
    return {url:'wss://test.invalid'};
   },
-  setInterval:(fn,ms)=>{const timer={fn,ms};timers.push(timer);return timer;},
+  setInterval:(fn,ms)=>{const timer={fn,ms};timers.push(timer);clock?.add(timer,ms,true);return timer;},
   clearInterval:timer=>{timer.cleared=true;},
-  setTimeout:()=>0,clearTimeout:()=>{},
+  setTimeout:(fn,ms)=>clock?clock.add({fn},ms,false):0,clearTimeout:timer=>{if(timer)timer.cleared=true;},
   process:{pid:1,on:(sig,fn)=>h.handlers.set(sig,fn),exit:code=>h.exits.push(code)},
-  WebSocket:class{addEventListener(){} close(){}},
+  WebSocket:clock?fakeSocket(clock):class{addEventListener(){} close(){}},
   logs:[],
   console:{log:message=>h.logs.push(message),error:message=>{if(!errors)throw new Error(message);errors.push(message);}}
  };
@@ -223,6 +225,7 @@ test('poll transport skips app credentials/socket, dispatches intake, and stops 
  }});
  assert.equal(calls,1);
  assert.deepEqual(h.secrets,['user-secret']);assert.deepEqual(h.apiCalls,['auth.test']);
+ assert.equal(h.timers.some(t=>t.ms===10000),false);
  assert.equal(h.event('Ev1').status,'submitted');
  const health=h.files.get('/virtual/slack-health.json');
  assert.equal(health.connected,true);assert.equal(health.created,2);assert.equal(health.polledAt,'test-poll-time');
@@ -347,4 +350,120 @@ test('the unified inbox is matched by workspace source, and a broken item does n
  for(const ts of ['3.1','4.1'])await h.receive({event_id:'EvNew'+ts,event:{type:'message',channel:'D1',user:'owner',ts,text:'x'}});
  assert.deepEqual((await readdir(dir)).filter(n=>n.endsWith('.json')),['slack-D1.4.1.json']);
  assert.equal(errors.length,1);
+});
+
+const settle=async()=>{for(let i=0;i<20;i++)await new Promise(resolve=>setImmediate(resolve));};
+// Virtual time for Date.now and the service's timers, one second at a time.
+function virtualClock(t){
+ t.mock.timers.enable({apis:['Date'],now:1800000000000});
+ const timers=[],clock={sockets:[],
+  add(timer,ms,repeat){Object.assign(timer,{at:Date.now()+ms,every:repeat?ms:0});timers.push(timer);return timer;},
+  async advance(seconds){
+   for(let i=0;i<seconds;i++){
+    t.mock.timers.tick(1000);
+    for(const timer of [...timers]){
+     if(timer.cleared||timer.at>Date.now())continue;
+     if(timer.every)timer.at+=timer.every;else timer.cleared=true;
+     timer.fn();
+    }
+    await settle();
+   }
+  }};
+ return clock;
+}
+// close() only records the call: a dead peer never answers, so 'close' arrives only when a test emits it.
+const fakeSocket=clock=>class{
+ static OPEN=1;
+ constructor(){this.readyState=1;this.closed=0;this.listeners={};this.openedAt=Date.now();clock.sockets.push(this);}
+ addEventListener(name,fn){this.listeners[name]=fn;}
+ send(){}
+ close(){this.closed++;this.readyState=2;}
+ async emit(name,data){if(name==='close')this.readyState=3;await this.listeners[name]?.(data===undefined?{}:{data:JSON.stringify(data)});await settle();}
+};
+const silentCfg={...recoveryCfg,recoveryPaceMs:0};
+
+test('a socket that goes silent without close is replaced within two minutes, again and again',async t=>{
+ const clock=virtualClock(t),messages=[];
+ const h=await service({events:false,clock,cfg:silentCfg,slack:fakeSlack(messages)});
+ const [first]=clock.sockets;
+ await first.emit('message',{type:'hello'});
+ const lastData=Date.now(),at=()=>(Date.now()/1000).toFixed(6);
+ await clock.advance(10);
+ const parent=at();messages.push({in:'C1',user:'peer',ts:parent,text:'<@self> channel'});
+ await clock.advance(1);messages.push({in:'C1',user:'peer',ts:at(),thread_ts:parent,text:'<@self> thread reply'});
+ await clock.advance(1);messages.push({in:'D1',user:'owner',ts:at(),text:'owner DM'});
+ await clock.advance(108);
+ assert.equal(clock.sockets.length,2);
+ const second=clock.sockets[1];
+ assert.ok(second.openedAt-lastData<120000);
+ assert.equal(first.closed,1);
+ await second.emit('message',{type:'hello'});
+ const secondData=Date.now();
+ assert.equal(h.logs.filter(l=>l==='SOCKET_READY').length,2);
+ assert.equal(h.files.get('/virtual/slack-health.json').connected,true);
+ await h.recovery.tick();
+ const texts=()=>inbox(h).map(e=>e.text).sort();
+ const expected=['<@self> channel','<@self> thread reply','owner DM'];
+ assert.deepEqual(texts(),expected);
+
+ const {in:channel,...late}=messages[0];
+ await first.emit('message',{type:'events_api',payload:{event_id:'EvOld',event:{...late,type:'message',channel}}});
+ await first.emit('message',{type:'hello'});
+ await first.emit('error');await first.emit('close');
+ await clock.advance(20);
+ assert.deepEqual(texts(),expected);
+ assert.equal(clock.sockets.length,2);
+ assert.equal(h.logs.filter(l=>l==='SOCKET_READY').length,2);
+
+ // The second one dies the same way, and so does the third before it ever says hello.
+ await clock.advance(100);
+ assert.equal(clock.sockets.length,3);
+ assert.ok(clock.sockets[2].openedAt-secondData<120000);
+ await clock.advance(120);
+ assert.equal(clock.sockets.length,4);
+});
+
+test('pings or messages keep a quiet socket, without extra Slack calls',async t=>{
+ const clock=virtualClock(t),h=await service({events:false,clock,cfg:silentCfg});
+ const [socket]=clock.sockets;
+ await socket.emit('message',{type:'hello'});
+ for(let i=0;i<10;i++){await clock.advance(60);channel('undici:websocket:ping').publish({payload:Buffer.alloc(0)});}
+ for(let i=0;i<10;i++){await clock.advance(60);await socket.emit('message',{type:'other'});}
+ assert.equal(clock.sockets.length,1);
+ assert.equal(h.apiCalls.filter(m=>m==='apps.connections.open').length,1);
+});
+
+test('a disconnect message and close reconnect as before, and nothing reconnects after SIGTERM',async t=>{
+ const clock=virtualClock(t),h=await service({events:false,clock,cfg:silentCfg});
+ const [first]=clock.sockets;
+ await first.emit('message',{type:'hello'});
+ await first.emit('message',{type:'disconnect'});
+ assert.equal(first.closed,1);
+ await first.emit('close');
+ await clock.advance(2);assert.equal(clock.sockets.length,1);
+ await clock.advance(1);assert.equal(clock.sockets.length,2);
+ await clock.sockets[1].emit('message',{type:'hello'});
+ h.handlers.get('SIGTERM')();await settle();
+ await clock.sockets[1].emit('close');
+ await clock.advance(300);
+ assert.equal(clock.sockets.length,2);
+});
+
+// The silence check depends on this: Node's WebSocket shows pings only on this channel.
+test('the running Node reports server pings on the channel the service listens to',async t=>{
+ const server=createServer(),peers=[];
+ server.on('upgrade',(request,peer)=>{
+  peers.push(peer);
+  const accept=createHash('sha1').update(request.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  peer.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+accept+'\r\n\r\n');
+  peer.write(Buffer.from([0x89,0]));
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ let onPing;const pinged=new Promise(resolve=>{onPing=resolve;});
+ subscribe('undici:websocket:ping',onPing);
+ const socket=new WebSocket('ws://127.0.0.1:'+server.address().port);
+ t.after(()=>{unsubscribe('undici:websocket:ping',onPing);for(const peer of peers)peer.destroy();server.close();});
+ const timeout=new Promise((_,reject)=>setTimeout(()=>reject(new Error('no ping reported')),5000).unref());
+ await Promise.race([pinged,timeout]);
+ socket.close();
 });

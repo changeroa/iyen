@@ -8,6 +8,7 @@ import {lateness,route,untrustedBotNotice} from './slack-policy.mjs';
 import {createRecovery} from './slack-recovery.mjs';
 import {track,PROCESSING_ALERT_MS,recover,notify} from './slack-stuck.mjs';
 import {handleInteractive} from './decision-box.mjs';
+import {subscribe} from 'node:diagnostics_channel';
 import {readdir,readFile,writeFile} from 'node:fs/promises';
 const cfg=await config();
 const configFile=selectedConfigPath();
@@ -85,6 +86,17 @@ async function recoveryAlert({startedAt,targets}){
 }
 const recovery=await createRecovery({cfg,token:userToken,api,json,atomic,accept:cfg.transport==='poll'?acceptPolled:accept,alert:recoveryAlert});
 const runRecovery=()=>recovery.tick(()=>stopped).then(()=>dispatch()).catch(e=>console.error('recovery_failed '+e.message));
+// A dead socket may never emit 'close', not even after close(), so it is let go of without waiting for one.
+function replaceSocket(){const old=sock;sock=null;connecting=false;old.close();return connect();}
+// Slack pings well inside 30 seconds, so this long without a ping or a message means the socket is dead.
+const SILENT_MS=90000;
+let lastData=0;
+async function checkSilence(){
+ if(stopped||!sock||Date.now()-lastData<SILENT_MS)return;
+ console.log('SOCKET_SILENT '+Math.round((Date.now()-lastData)/1000)+'s');
+ void status({connected:false,error:'socket_silent'});
+ await replaceSocket();
+}
 // The socket can stay open and silent when the network drops, so reachability is checked on its own.
 let offline=false;
 async function probe(){
@@ -92,7 +104,7 @@ async function probe(){
  try{await api(userToken,'auth.test');}catch(e){if(e.httpStatus===undefined){offline=true;await status({connected:false,error:'network_unreachable'});}return;}
  if(!offline)return;
  offline=false;if(!sock||sock.readyState===3)return;
- const old=sock;sock=null;connecting=false;old?.close();await connect();
+ await replaceSocket();
 }
 async function dispatch(){
  if(cfg.dispatch==='external')return;
@@ -139,11 +151,11 @@ async function dispatch(){
 async function connect(){
  if(connecting||stopped)return;connecting=true;
  try{
-  const d=await api(appToken,'apps.connections.open');const ws=new WebSocket(d.url);sock=ws;let hello=false;
+  const d=await api(appToken,'apps.connections.open');const ws=new WebSocket(d.url);sock=ws;lastData=Date.now();let hello=false;
   const helloTimer=setTimeout(()=>{if(!hello)ws.close();},25000);
   const refreshTimer=setTimeout(()=>ws.close(),30*60*1000);
-  ws.addEventListener('message',async raw=>{try{const m=JSON.parse(String(raw.data));if(m.type==='hello'){hello=true;clearTimeout(helloTimer);receiveQueue=receiveQueue.then(()=>recovery.reconnected()).catch(()=>console.error('recovery_failed'));await status({connected:true,lastConnect:new Date().toISOString(),error:null});console.log('SOCKET_READY');}else if(m.type==='events_api'){receiveQueue=receiveQueue.then(async()=>{await receive(m.payload??{});await recovery.alive();if(m.envelope_id&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({envelope_id:m.envelope_id}));}).catch(()=>console.error('event_failed'));}else if(m.type==='interactive'){if(m.envelope_id)ws.send(JSON.stringify({envelope_id:m.envelope_id}));handleInteractive(m.payload,userToken).then(h=>{if(h)console.log('DECISION_BOX_UPDATED');}).catch(e=>console.error('interactive_failed '+e.message));}else{if(m.envelope_id)ws.send(JSON.stringify({envelope_id:m.envelope_id}));if(m.type==='disconnect')ws.close();}}catch{console.error('event_failed');}});
-  ws.addEventListener('close',()=>{clearTimeout(helloTimer);clearTimeout(refreshTimer);if(sock!==ws)return;connecting=false;void status({connected:false});if(!stopped)setTimeout(()=>void connect(),3000);});
+  ws.addEventListener('message',async raw=>{if(sock===ws)lastData=Date.now();try{const m=JSON.parse(String(raw.data));if(m.type==='hello'){if(sock!==ws)return;hello=true;clearTimeout(helloTimer);receiveQueue=receiveQueue.then(()=>recovery.reconnected()).catch(()=>console.error('recovery_failed'));await status({connected:true,lastConnect:new Date().toISOString(),error:null});console.log('SOCKET_READY');}else if(m.type==='events_api'){receiveQueue=receiveQueue.then(async()=>{await receive(m.payload??{});await recovery.alive();if(m.envelope_id&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({envelope_id:m.envelope_id}));}).catch(()=>console.error('event_failed'));}else if(m.type==='interactive'){if(m.envelope_id)ws.send(JSON.stringify({envelope_id:m.envelope_id}));handleInteractive(m.payload,userToken).then(h=>{if(h)console.log('DECISION_BOX_UPDATED');}).catch(e=>console.error('interactive_failed '+e.message));}else{if(m.envelope_id)ws.send(JSON.stringify({envelope_id:m.envelope_id}));if(m.type==='disconnect')ws.close();}}catch{console.error('event_failed');}});
+  ws.addEventListener('close',()=>{clearTimeout(helloTimer);clearTimeout(refreshTimer);if(sock!==ws)return;sock=null;connecting=false;void status({connected:false});if(!stopped)setTimeout(()=>void connect(),3000);});
   ws.addEventListener('error',()=>{if(sock!==ws)return;void status({connected:false,error:'socket_error'});ws.close();});
  }catch{connecting=false;await status({connected:false,error:'connect_failed'});if(!stopped)setTimeout(()=>void connect(),10000);}
 }
@@ -167,6 +179,11 @@ await status({connected:false});
 if(cfg.transport==='poll'){await poll();pollTimer=setInterval(()=>void poll(),cfg.pollIntervalMs??15000);}else await connect();
 setInterval(()=>void dispatch(),5000);
 setInterval(()=>void runRecovery(),5000);
-if(cfg.transport!=='poll')setInterval(()=>void probe(),30000);
+if(cfg.transport!=='poll'){
+ setInterval(()=>void probe(),30000);
+ // Node's WebSocket hides pings from its own events; undici reports them here. This process holds one socket.
+ subscribe('undici:websocket:ping',()=>{lastData=Date.now();});
+ setInterval(()=>void checkSilence(),10000);
+}
 setInterval(()=>void status({heartbeatAt:new Date().toISOString()}),30000);
 for(const sig of ['SIGTERM','SIGINT'])process.on(sig,()=>{stopped=true;if(pollTimer!==null)clearInterval(pollTimer);sock?.close();void status({connected:false,stoppedAt:new Date().toISOString()}).finally(async()=>{await unlock();process.exit(0);});});
