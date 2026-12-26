@@ -402,3 +402,23 @@ test('iyen launch starts the command configured for the agent on that machine, a
   assert.deepEqual(shown('jomarchy', 'agy', '--model', 'some-model'), ['agy', '--model', 'some-model', '--prompt=']);
   assert.equal(shown('oracle-1', 'pi'), 'default');
 });
+
+test('iyen launch sends the documented agy-worker command for agy', t => {
+  const c = core(t, { value: { spaces: [] }, version: 1 });
+  const docs = readFileSync(new URL('../../harness/skills/dori-mode/references/scripts.md', import.meta.url), 'utf8');
+  const example = docs.match(/```json\n(\{ "workerCommands".*)\n```/)[1];
+  const policy = join(c.dir, 'policy.json');
+  writeFileSync(policy, JSON.stringify({ version: 1, tasks: { coding: { jomarchy: ['agy'] } }, machines: {
+    jomarchy: { minMemoryBytes: 1, minDiskBytes: 2 ** 30, maxLoad1: 4, maxSessions: 4, memoryMetric: 'linux-available',
+      diskChart: 'disk_space./' } } }));
+  const config = join(c.dir, 'config.json');
+  writeFileSync(config, example);
+  const brief = join(c.dir, 'agy-a.md');
+  writeFileSync(brief, 'brief of agy-a\n');
+  const result = spawnSync(cli, ['launch', 'agy-a', '--task', 'coding', '--machine', 'jomarchy', '--agent', 'agy',
+    '--title', 'Check', '--brief', brief, '--done', 'merged o/r#1', '--cwd', '/tmp'], { encoding: 'utf8', timeout: 12000,
+    env: { ...c.env, DORI_CONFIG: config, IYEN_HC_BIN: join(c.dir, 'hc'), IYEN_LAUNCH_HUB: 'oracle-1', IYEN_SPAWN_POLICY: policy } });
+  assert.equal(result.status, 3, result.stderr);
+  const send = c.calls().find(([command]) => command === 'send');
+  assert.match(send.at(-1), /^exec \/home\/tester\/\.local\/bin\/agy-worker \/home\/tester\/work\/my-repo '[^']*agy-a\.md in full/);
+});

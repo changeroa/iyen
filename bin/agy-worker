@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# `iyen launch` workerCommands entry for agy: agy-worker <folder> <prompt>...
+set -euo pipefail
+[ -n "${1-}" ] || { echo 'usage: agy-worker <folder> <prompt>...' >&2; exit 2; }
+unset CDPATH
+cd -- "$1"
+shift
+# The folder goes into JSON: escape its backslashes and quotes.
+folder=$(printf '%s' "$PWD" | sed 's/[\\"]/\\&/g')
+# --settings applies to this session only: agy does not ask to trust the folder, and saves nothing.
+exec agy --dangerously-skip-permissions --settings "$(printf '{"trustedWorkspaces":["%s"]}' "$folder")" -i "$@"
