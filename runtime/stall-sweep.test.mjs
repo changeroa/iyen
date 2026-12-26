@@ -283,11 +283,11 @@ test('검수: without a run signal the due mention is reported even when others 
  assert.match(await h.at(30),/접수 안 됨: 기획 30분째 답 없음 \(run signal unavailable\)$/);
 });
 
-test('검수: a mention that falls due after an alert is its own stop',async t=>{
- const h=review(t,{messages:[ASK,post(20,HUMAN,`<@${PO}> 봐 주세요`)]});
- assert.match(await h.at(30),/답 없음$/);
- assert.match(await h.at(90),/기획 90분째 답 없음, PO 70분째 답 없음$/);
- assert.equal(await h.at(150),null);
+test('검수: a mention that falls due after an alert is reported at once, not after 60 min',async t=>{
+ const h=review(t,{messages:[ASK,post(5,HUMAN,`<@${PO}> 봐 주세요`)]});
+ assert.match(await h.at(30),/접수 안 됨: 기획 30분째 답 없음$/);
+ assert.match(await h.at(35),/기획 35분째 답 없음, PO 30분째 답 없음$/);
+ for(const m of [60,89,90,600])assert.equal(await h.at(m),null,String(m));
 });
 
 test('검수: every attached thread is checked, a reply link reads its root, and a description link is not checked',async t=>{

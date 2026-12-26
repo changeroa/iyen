@@ -160,11 +160,12 @@ export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues
    reason+=' (run signal unavailable)';
   }
   // A 검수 ticket counts each thread on its own, and a mention that falls due after the last alert is a new stop.
-  // A hold that has not run out yet is not.
+  // A hold that has not run out yet is not. A newly due mention does not wait out DEDUPE_MIN either.
   const stop=review?`${issue.identifier} ${key}`:issue.identifier;
   const alerted=seen[stop]??0;
   const sameStop=Math.max(posted,ended,held?0:deadline??0,...waiting.map(w=>w.due))<=alerted;
-  flags.push({stop,id:issue.identifier,url:thread.url,reason,at:Math.max(now,posted),deduped:sameStop||now-alerted<DEDUPE_MIN*60000});
+  const newlyDue=waiting.some(w=>w.due>alerted);
+  flags.push({stop,id:issue.identifier,url:thread.url,reason,at:Math.max(now,posted),deduped:sameStop||(!newlyDue&&now-alerted<DEDUPE_MIN*60000)});
  }
  const fresh=flags.filter(f=>!f.deduped);
  if(dryRun||!fresh.length)return {flags,delivered:null};
