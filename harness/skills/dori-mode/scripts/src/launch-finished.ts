@@ -27,16 +27,18 @@ export const launchScreen = async (
 };
 
 /**
- * pi has no goal mode, so it never shows a goal marker: its readiness is its own idle/working report, which hc records
- * with the app name (`status.app`, or pi in front). Only an hc session hc names `pi` skips the launch's goal check; omo
- * and every other agent keep it. A failed lookup is not pi, so the goal check still decides.
+ * pi and agy have no goal mode, so they never show a goal marker: their readiness is their own idle/working report,
+ * which hc records with the app name (`status.app`, or the program in front); hc calls agy `antigravity`. Only an hc
+ * session hc names so skips the launch's goal check; omo and every other agent keep it. A failed lookup is neither,
+ * so the goal check still decides.
  */
-export const runsPi = async (rts: Runtimes, ref: SessionRef): Promise<boolean> => {
-  if (ref.runtime !== "hc") return false;
+export const goallessAgent = async (rts: Runtimes, ref: SessionRef): Promise<"pi" | "antigravity" | undefined> => {
+  if (ref.runtime !== "hc") return undefined;
   try {
-    return (await rts.for(ref).probe(ref)).agent === "pi";
+    const { agent } = await rts.for(ref).probe(ref);
+    return agent === "pi" || agent === "antigravity" ? agent : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 };
 

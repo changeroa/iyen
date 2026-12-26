@@ -14,7 +14,7 @@ import type { BudgetLimits } from "./supervision-observe.ts";
 import { Lessons, renderLessons } from "./lessons.ts";
 import { laneLaunchEnv, TokenFileError } from "./slack-token.ts";
 import { startupFailure } from "./startup-screen.ts";
-import { launchFinished, launchScreen, launchStatus, runsPi } from "./launch-finished.ts";
+import { launchFinished, launchScreen, launchStatus, goallessAgent } from "./launch-finished.ts";
 import { closedMeanwhile } from "./sessions.ts";
 
 export type LaunchInput = {
@@ -198,7 +198,9 @@ const startupCheck = async (
   if (ready(status) || (unreported(status) && !error)) {
     const marker = deps.config.goalMarker;
     const hasGoal = async (shown: string): Promise<boolean> =>
-      goalShown(shown, marker) || laneGoalActive(deps.config.sessionsDir, cwd, key, started) || runsPi(rts, ref);
+      goalShown(shown, marker) ||
+      laneGoalActive(deps.config.sessionsDir, cwd, key, started) ||
+      (await goallessAgent(rts, ref)) !== undefined;
     const rechecks = Math.max(0, Math.ceil((deps.config.startupWaitSeconds * 1000 - FIRST_CHECK_MS) / RECHECK_MS));
     let shown = screen;
     let current = status;
@@ -225,8 +227,10 @@ const startupCheck = async (
         return `STARTUP_UNCONFIRMED ${key} ${pane}: ${lost} while waiting for its goal; last lines: ${lastLines(shown)}`;
       }
       // A late failure stops the agent. A working agent's own output may quote these phrases (a file or log it reads),
-      // so only an idle agent with no goal is checked for one.
-      const failed = current !== "working" && !(await hasGoal(shown)) ? startupFailure(shown) : null;
+      // so only an idle agent with no goal is checked for one; agy never has one, so an idle agy is always checked.
+      const checked =
+        current !== "working" && (!(await hasGoal(shown)) || (await goallessAgent(rts, ref)) === "antigravity");
+      const failed = checked ? startupFailure(shown) : null;
       if (failed) return `STARTUP_ERROR ${key} ${pane}: ${failed}`;
     }
     return `STARTUP_OK ${key} ${pane}`;

@@ -114,3 +114,57 @@ test("on hc, an agent that already ended its first turn (`done`) has started; bl
     state.done();
   }
 });
+
+test("on hc, agy (`antigravity`) shows no goal: its first ready report is STARTUP_OK, and its failures still count", async () => {
+  const state = withState();
+  try {
+    const brief = join(state.dir, "brief.md");
+    writeFileSync(brief, "brief");
+    // `states[n]` is the status after the n-th wait (the last one stays); undefined has not reported.
+    const launch = async (key: string, app: string, states: readonly (string | undefined)[], screen = "") => {
+      const world = newWorld();
+      let waits = 0;
+      const show = () => {
+        const term = world.terminals["t1"];
+        const word = states[Math.min(Math.max(waits - 1, 0), states.length - 1)];
+        if (!term) return;
+        const report = word === undefined ? {} : { status: { state: word, app } };
+        Object.assign(term, { foreground: { name: app, argv: [app], pid: 1 }, ...report });
+      };
+      const sleep = async () => {
+        waits++;
+        show();
+      };
+      const base = depsFor(world, { ...fakeClock(0), sleep }, state.dir, { runtime: "hc" });
+      const run = async (argv: readonly string[]) => {
+        if (argv[2] === "read" && screen && waits > 0)
+          return { code: 0, out: JSON.stringify({ text: screen }), err: "" };
+        const result = await base.run(argv);
+        if (argv[2] === "send") show();
+        return result;
+      };
+      const { startup } = await launchLane({ ...base, run }, { key, title: "t", brief, done: "closed a/b#1" });
+      return { startup, waits };
+    };
+    for (const word of ["idle", "working"])
+      expect(await launch(`agy-${word}`, "antigravity", [word])).toEqual({
+        startup: `STARTUP_OK agy-${word} t1`,
+        waits: 1,
+      });
+    expect(await launch("agy-late", "antigravity", [undefined, undefined, "idle"])).toEqual({
+      startup: "STARTUP_OK agy-late t1",
+      waits: 3,
+    });
+    expect((await launch("agy-bad", "antigravity", ["idle"], "No API key")).startup).toStartWith(
+      "STARTUP_ERROR agy-bad t1",
+    );
+    expect((await launch("agy-bad-late", "antigravity", [undefined, "idle"], "No API key")).startup).toStartWith(
+      "STARTUP_ERROR agy-bad-late t1",
+    );
+    expect((await launch("agy-silent", "antigravity", [undefined])).startup).toStartWith(
+      "STARTUP_UNCONFIRMED agy-silent t1: no ready agent status",
+    );
+  } finally {
+    state.done();
+  }
+});
