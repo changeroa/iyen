@@ -3,16 +3,22 @@ import {enqueue} from './inbox.mjs';
 // next owner become ONE "[STALL] ..." inbox event per sweep, which slack-service hands to the lead like any event.
 // A thread where a role bot's turn runs or waits is skipped, and one stop is reported once (IYEN-129): only a post, an
 // ended turn or an expired stall-hold-until after the last alert makes a new stop.
+// A `검수` ticket waits on observation, so quiet time says nothing there (IYEN-236): it is reported only when a role bot
+// mentioned in one of its attached threads has not posted for QUIET_MIN, stall-hold-until or not.
 // A ticket carrying the Linear `결정 대기` label waits on the owner and is skipped (contract v1, linear-decisions.mjs).
 // node stall-sweep.mjs [--dry-run]
 import {selectedConfigPath,config,secret,api,atomic,json} from './slack-common.mjs';
 import {isWaiting,readGql,WAIT_LABEL_ID} from './linear-decisions.mjs';
-import {holdDeadline,threadOf} from './ticket-thread.mjs';
+import {holdDeadline,threadOf,threadsOf} from './ticket-thread.mjs';
+import {idOf} from './aspects/personal.mjs';
 import {threadStatus,turnStateCommand} from './bridge-turn-state.mjs';
 import {readOracle} from './oracle-read.mjs';
 
 export const QUIET_MIN=30,DEDUPE_MIN=60;
-const ACTIVE_STATES=new Set(['To Do','Ready','In Progress','In Review']);
+const ACTIVE_STATES=new Set(['To Do','Ready','In Progress']);
+const REVIEW_STATE='검수';
+const ROLE_NAMES={po:'PO',pm:'PM',plan:'기획',design:'디자인',dev:'개발'};
+const roleBotIds=()=>new Map(Object.entries(ROLE_NAMES).map(([role,name])=>[idOf(`bot-${role}`,'slack'),name]).filter(([id])=>id));
 
 // An ETA ("예상 N분") still runs while its message time plus N minutes is in the future.
 export function etaRunning(messages,now){
@@ -44,6 +50,18 @@ export function classify({issue,messages,now,botIds,owners,lead}){
  return null;
 }
 
+// Role bots whose last mention (by someone else) is QUIET_MIN old with no post of theirs since. roleBots: id -> name.
+export function unanswered(messages,roleBots,now){
+ const asked=new Map();
+ for(const m of messages){
+  asked.delete(m.user);
+  for(const [,id] of (m.text??'').matchAll(/<@([A-Z0-9]+)(?:\|[^>]*)?>/g))
+   if(roleBots.has(id)&&id!==m.user)asked.set(id,Number(m.ts)*1000);
+ }
+ return [...asked].filter(([,at])=>now-at>=QUIET_MIN*60000)
+  .map(([id,at])=>({name:roleBots.get(id),due:at+QUIET_MIN*60000,minutes:Math.floor((now-at)/60000)}));
+}
+
 // A role bridge that could not start a turn logs {to:'iyen',kind:'turn_failed',key:'CH/TS',mention,reason} to
 // oracle-1 ~/roles/metrics/alerts.jsonl (IYEN-103). It counts while no bot has replied in the thread since that mention.
 export function turnFailure(records,thread,messages,botIds){
@@ -71,7 +89,7 @@ async function threadMessages(token,thread){
  return messages;
 }
 
-// Ticket id -> time of its last alert. A lost or broken file means every current stop is reported once more, in one event.
+// Ticket id (검수: ticket id and thread) -> time of its last alert. A lost or broken file means every current stop is reported once more, in one event.
 async function lastAlerts(path,now){
  let seen;try{seen=await json(path,{});}catch(e){console.error('stall-sweep state unreadable, starting over:',e.message);}
  return Object.fromEntries(Object.entries(seen??{}).filter(([,at])=>Number.isFinite(at)&&at<=now));
@@ -81,6 +99,15 @@ export function stallLine(flags){
  return '[STALL] '+flags.map(f=>`${f.id} ${f.url} ${f.reason}`).join(' | ');
 }
 
+// One dead link among a ticket's attachments must not stop every alert; any other failed read still throws.
+async function attachedMessages(token,thread){
+ try{return await threadMessages(token,thread);}
+ catch(e){
+  if(!['thread_not_found','channel_not_found'].includes(e.slackError))throw e;
+  console.error(`skip unreadable thread ${thread.url}: ${e.slackError}`);return [];
+ }
+}
+
 // A failed or partial page throws, so the sweep delivers nothing instead of judging an incomplete list.
 async function linearIssues(){
  const d=await readGql('{issues(first:100,filter:{team:{key:{eq:"IYEN"}},state:{type:{nin:["completed","canceled"]}}}){pageInfo{hasNextPage} nodes{identifier state{name} assignee{name} labels{nodes{id}} attachments{nodes{url}} description}}}');
@@ -88,26 +115,39 @@ async function linearIssues(){
  return d.issues.nodes;
 }
 
-export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues,loadSignals=botSignals}={}){
+export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues,loadSignals=botSignals,roleBots=roleBotIds()}={}){
  const cfg=await config();const token=await secret(cfg,cfg.userSecret);
  const botIds=new Set(cfg.trustedBotUserIds??[]);const owners=new Set([...botIds,cfg.selfUserId,...(cfg.ownerUserIds??[])]);
  const statePath=cfg.stateDir+'/stall-sweep.json';const seen=await lastAlerts(statePath,now);
  const flags=[],threads=[];
  for(const issue of await loadIssues()){
   if(isWaiting(issue)){console.log(`skip owner-wait ${issue.identifier} (label ${WAIT_LABEL_ID.slice(0,8)})`);continue;}
-  const deadline=holdDeadline(issue.description);
-  if(deadline!==null&&now<deadline){
-   console.log(`skip stall-hold ${issue.identifier} at ${new Date(now).toISOString()} until ${new Date(deadline).toISOString()}`);
+  const deadline=holdDeadline(issue.description),held=deadline!==null&&now<deadline;
+  const review=issue.state?.name===REVIEW_STATE;
+  if(held){
+   console.log(`${review?'mentions-only':'skip'} stall-hold ${issue.identifier} at ${new Date(now).toISOString()} until ${new Date(deadline).toISOString()}`);
+   if(!review)continue;
+  }
+  if(!review){
+   const thread=threadOf(issue);
+   if(thread)threads.push({issue,thread,deadline,held,review,messages:await threadMessages(token,thread)});
    continue;
   }
-  const thread=threadOf(issue);if(!thread)continue;
-  threads.push({issue,thread,deadline,messages:await threadMessages(token,thread)});
+  if(!roleBots.size)console.error(`stall-sweep: no bot-* role ids in people.json, cannot check ${issue.identifier}`);
+  const attached=threadsOf(issue);
+  if(!attached.length)console.log(`skip no-slack-attachment ${issue.identifier}`);
+  for(const thread of attached){
+   const messages=await attachedMessages(token,thread);
+   if(messages.length)threads.push({issue,thread,deadline,held,review,messages});
+  }
  }
  // Read after Slack: a turn that started meanwhile is running here, one that finished meanwhile has endedAt>now.
  const stdout=threads.length?await loadSignals():'',signalAt=Date.now();
  const {failures,turns}=parseRecords(stdout);
- for(const {issue,thread,deadline,messages} of threads){
-  let reason=turnFailure(failures,thread,messages,botIds)??classify({issue,messages,now,botIds,owners,lead:cfg.selfUserId});
+ for(const {issue,thread,deadline,held,review,messages} of threads){
+  const waiting=review?unanswered(messages,roleBots,now):[];
+  let reason=waiting.length?'접수 안 됨: '+waiting.map(w=>`${w.name} ${w.minutes}분째 답 없음`).join(', '):
+   held?null:turnFailure(failures,thread,messages,botIds)??(review?null:classify({issue,messages,now,botIds,owners,lead:cfg.selfUserId}));
   if(!reason)continue;
   const key=thread.channel+'/'+thread.ts,posted=Number(messages.at(-1).ts)*1000;
   const ended=Math.max(0,...turns.filter(t=>t.key===key).map(t=>t.endedAt));
@@ -115,19 +155,23 @@ export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues
   if(status==='busy'||ended>now){console.log(`skip running ${issue.identifier}`);continue;}
   if(status==='unknown'){
    // Neither idle nor busy: wait until the thread has been quiet for QUIET_MIN, then report and say so.
-   if(now-posted<QUIET_MIN*60000){console.log(`skip run-signal-unknown ${issue.identifier}`);continue;}
+   // An unanswered mention is already QUIET_MIN old; later posts by others do not put it off.
+   if(!waiting.length&&now-posted<QUIET_MIN*60000){console.log(`skip run-signal-unknown ${issue.identifier}`);continue;}
    reason+=' (run signal unavailable)';
   }
-  const alerted=seen[issue.identifier]??0;
-  const sameStop=Math.max(posted,ended,deadline??0)<=alerted;
-  flags.push({id:issue.identifier,url:thread.url,reason,at:Math.max(now,posted),deduped:sameStop||now-alerted<DEDUPE_MIN*60000});
+  // A 검수 ticket counts each thread on its own, and a mention that falls due after the last alert is a new stop.
+  // A hold that has not run out yet is not.
+  const stop=review?`${issue.identifier} ${key}`:issue.identifier;
+  const alerted=seen[stop]??0;
+  const sameStop=Math.max(posted,ended,held?0:deadline??0,...waiting.map(w=>w.due))<=alerted;
+  flags.push({stop,id:issue.identifier,url:thread.url,reason,at:Math.max(now,posted),deduped:sameStop||now-alerted<DEDUPE_MIN*60000});
  }
  const fresh=flags.filter(f=>!f.deduped);
  if(dryRun||!fresh.length)return {flags,delivered:null};
  const id='stall-'+now;const text=stallLine(fresh);
  const entry={id,source:'dori-watch',owner:true,status:'pending',ts:String(now/1000),receivedAt:new Date(now).toISOString(),text};
  if(cfg.dispatch==='external')enqueue({...entry,source:'stall',config:selectedConfigPath()});else await atomic(cfg.stateDir+'/inbox/'+id+'.json',entry);
- for(const f of fresh)seen[f.id]=f.at;await atomic(statePath,seen);
+ for(const f of fresh)seen[f.stop]=f.at;await atomic(statePath,seen);
  return {flags,delivered:{id,text}};
 }
 

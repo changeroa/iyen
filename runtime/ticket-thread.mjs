@@ -17,3 +17,14 @@ export function threadOf(issue){
  for(const u of urls){const m=/slack\.com\/archives\/([A-Z0-9]+)\/p(\d{10})(\d{6})/.exec(u??'');if(m)return {channel:m[1],ts:m[2]+'.'+m[3],url:`https://iyen.slack.com/archives/${m[1]}/p${m[2]}${m[3]}`};}
  return null;
 }
+
+// Every Slack thread attached to the ticket (a description link is only evidence). A link to a reply names its root in thread_ts.
+export function threadsOf(issue){
+ const threads=new Map();
+ for(const {url} of issue.attachments?.nodes??[]){
+  const m=/slack\.com\/archives\/([A-Z0-9]+)\/p(\d{10})(\d{6})/.exec(url??'');if(!m)continue;
+  const root=/[?&]thread_ts=(\d{10})\.(\d{6})/.exec(url)??[null,m[2],m[3]];
+  threads.set(m[1]+'/'+root[1]+'.'+root[2],{channel:m[1],ts:root[1]+'.'+root[2],url:`https://iyen.slack.com/archives/${m[1]}/p${root[1]}${root[2]}`});
+ }
+ return [...threads.values()];
+}

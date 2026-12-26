@@ -88,15 +88,18 @@ function setup(t,h={}){
  process.env.DORI_SLACK_CONFIG=dir+'/cfg.json';
  Object.assign(h,{state:dir+'/stall-sweep.json',reads:0,messages:[STOPPED],turns:[],alerts:[],active:null,pending:[],age:5000,...h});
  globalThis.fetch=async url=>{
-  const page=Number(new URL(url).searchParams.get('cursor')??0),size=h.page??200;
-  const next=page+size<h.messages.length?String(page+size):'';
-  return Response.json({ok:true,messages:h.messages.slice(page,page+size),response_metadata:{next_cursor:next}});
+  const query=new URL(url).searchParams,root=query.get('ts');
+  const all=h.threads?h.threads[root]:h.messages;
+  if(!all)return Response.json({ok:false,error:'thread_not_found'});
+  const page=Number(query.get('cursor')??0),size=h.page??200;
+  const next=page+size<all.length?String(page+size):'';
+  return Response.json({ok:true,messages:all.slice(page,page+size),response_metadata:{next_cursor:next}});
  };
  h.at=async(minute,{description='',labels=[]}={})=>{
   const now=min(minute);Date.now=()=>now;
   const row=role=>({version:1,role,updatedAt:now-h.age,active:role==='dev'?h.active:null,pending:role==='dev'?h.pending:[]});
-  const r=await sweep({now,
-   loadIssues:async()=>[{identifier:'IYEN-1',state:{name:h.issueState??'In Progress'},labels:{nodes:labels},attachments:{nodes:[{url:LINK}]},description}],
+  const r=await sweep({now,roleBots:ROLE_BOTS,
+   loadIssues:async()=>[{identifier:'IYEN-1',state:{name:h.issueState??'In Progress'},labels:{nodes:labels},attachments:{nodes:(h.links??[LINK]).map(url=>({url}))},description}],
    loadSignals:async()=>{h.reads++;return h.down?'':[...ROLES.map(role=>role+'\t'+JSON.stringify(row(role))),
     ...[...h.turns,...h.alerts].map(x=>JSON.stringify(x))].join('\n');}});
   return r.delivered?.text??null;
@@ -205,7 +208,7 @@ test('a running ETA keeps a quiet Ready ticket out',()=>{
 test('the quiet clock covers To Do, Ready and In Progress, not 검수 or Backlog',()=>{
  const quiet=[{user:BOT,ts:ts(31),text:HANDOFF}];
  for(const name of ['To Do','Ready','In Progress'])assert.equal(run(quiet,{...issue,state:{name}}),`no message for 31 min while ${name}`);
- for(const name of ['검수','Backlog'])assert.equal(run(quiet,{...issue,state:{name}}),null,name);
+ for(const name of ['검수','In Review','Backlog'])assert.equal(run(quiet,{...issue,state:{name}}),null,name);
 });
 
 test('a quiet Ready ticket is alerted once, after its running turn ends',async t=>{
@@ -229,4 +232,77 @@ test('an unexpired stall-hold-until keeps a quiet Ready ticket out',async t=>{
 test('a bot 할 일: 없음 hold keeps a quiet Ready ticket out',async t=>{
  const h=setup(t,{issueState:'Ready',messages:[post(-40,PO,'보류합니다. 할 일: 없음'),post(-31,BOT,HANDOFF)]});
  assert.equal(await h.at(0),null);
+});
+
+const PLAN='U0PLAN';
+const ROLE_BOTS=new Map([[PO,'PO'],[PLAN,'기획']]);
+const ASK=post(0,PO,`<@${PLAN}> 재검증 부탁드립니다.`);
+const review=(t,h={})=>setup(t,{issueState:'검수',messages:[ASK],...h});
+const holdUntil=n=>({description:'stall-hold-until: '+new Date(min(n)).toISOString()});
+
+test('검수: an unanswered role mention alerts at 30 min with ticket, thread and role, not at 29',async t=>{
+ const h=review(t);
+ assert.equal(await h.at(29),null);
+ assert.equal(await h.at(30),`[STALL] IYEN-1 ${LINK} 접수 안 됨: 기획 30분째 답 없음`);
+});
+
+test('검수: the clock starts at the last mention, and posts, ETA or 할 일: 없음 by others do not stop it',async t=>{
+ const h=review(t,{messages:[ASK,post(10,PO,`<@${PLAN}> 다시 부탁드립니다.`),post(20,PO,`착수: 정리 / 예상 90분`),post(39,BOT,'할 일: 없음')]});
+ assert.equal(await h.at(39),null);
+ assert.match(await h.at(40),/접수 안 됨: 기획 30분째/);
+});
+
+test('검수: any later post by the mentioned bot answers it; each of two mentioned bots is judged alone',async t=>{
+ const both=post(0,HUMAN,`<@${PO}> <@${PLAN}|기획> 확인해 주세요.`);
+ assert.equal(await review(t,{messages:[ASK,post(3,PLAN,'착수: 재검증 / 예상 5분')]}).at(60),null);
+ assert.match(await review(t,{messages:[both,post(3,PLAN,'통과입니다.')]}).at(60),/접수 안 됨: PO 60분째 답 없음$/);
+ assert.match(await review(t,{messages:[both]}).at(60),/PO 60분째 답 없음, 기획 60분째 답 없음$/);
+ assert.equal(await review(t,{messages:[post(0,PLAN,`제 담당 <@${PLAN}>`)]}).at(60),null,'a self mention');
+});
+
+test('검수: a quiet thread without an unanswered role mention is left alone',async t=>{
+ for(const messages of [[STOPPED],[post(-600,HUMAN,'실사용 지켜보는 중입니다.')],[post(-600,PO,`<@${LEAD}> Done 요청드립니다.`)],
+  [ASK,post(3,PLAN,'착수')]])assert.equal(await review(t,{messages}).at(600),null,messages[0].text);
+});
+
+test('검수: an unexpired hold does not hide an unanswered mention, and the same stop is reported once',async t=>{
+ const h=review(t);
+ assert.ok(await h.at(30,holdUntil(5000)));
+ for(const m of [60,90,600,3000])assert.equal(await h.at(m,holdUntil(5000)),null,String(m));
+ assert.equal(await review(t,{messages:[STOPPED]}).at(60,holdUntil(5000)),null,'held without a mention');
+});
+
+test('검수: the 결정 대기 label and a running or queued turn keep the mention quiet',async t=>{
+ assert.equal(await review(t).at(60,{labels:[{id:WAIT_LABEL_ID}]}),null);
+ assert.equal(await review(t,{active:turnIn(ROOT,{startedAt:NOW})}).at(60),null);
+ assert.equal(await review(t,{pending:[turnIn(ROOT)]}).at(60),null);
+});
+
+test('검수: without a run signal the due mention is reported even when others just posted',async t=>{
+ const h=review(t,{down:true,messages:[ASK,post(29,HUMAN,'ㅇㅇ')]});
+ assert.match(await h.at(30),/접수 안 됨: 기획 30분째 답 없음 \(run signal unavailable\)$/);
+});
+
+test('검수: a mention that falls due after an alert is its own stop',async t=>{
+ const h=review(t,{messages:[ASK,post(20,HUMAN,`<@${PO}> 봐 주세요`)]});
+ assert.match(await h.at(30),/답 없음$/);
+ assert.match(await h.at(90),/기획 90분째 답 없음, PO 70분째 답 없음$/);
+ assert.equal(await h.at(150),null);
+});
+
+test('검수: every attached thread is checked, a reply link reads its root, and a description link is not checked',async t=>{
+ const second='1797000500.000001',url=`https://iyen.slack.com/archives/${CH}/p${second.replace('.','')}`;
+ const reply=`https://iyen.slack.com/archives/${CH}/p1797000999000001?thread_ts=${second}&cid=${CH}`;
+ const gone=`https://iyen.slack.com/archives/${CH}/p1797000111000001`;
+ const threads={[ROOT]:[ASK,post(3,PLAN,'통과')],[second]:[ASK]};
+ assert.equal(await review(t,{threads,links:[LINK,gone,reply]}).at(60),`[STALL] IYEN-1 ${url} 접수 안 됨: 기획 60분째 답 없음`);
+ assert.equal(await review(t,{threads,links:[LINK]}).at(60,{description:'근거: '+url}),null);
+});
+
+test('검수: IYEN-172, PO asked 기획 at 12:16, no answer, hold still set',async t=>{
+ const at=hhmm=>Date.parse(`2026-12-25T${hhmm}:00+09:00`),minute=hhmm=>(at(hhmm)-NOW)/60000;
+ const h=review(t,{messages:[post(minute('12:16'),PO,`<@${PLAN}> 수용 기준 6을 다섯 사례에 재검증해 주세요.`)]});
+ const hold={description:'stall-hold-until: 2026-12-25T18:00:00+09:00'};
+ assert.equal(await h.at(minute('12:45'),hold),null);
+ assert.match(await h.at(minute('12:46'),hold),/접수 안 됨: 기획 30분째/);
 });
