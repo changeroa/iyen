@@ -33,6 +33,10 @@ test("other agents' footers are unchanged", () => {
   for (const text of both(false)) expect(text).not.toContain("search_skills");
 });
 
+test("every lane is told not to open windows the memory limit cannot reach", () => {
+  for (const text of [...both(true), ...both(false)]) expect(text).toContain("never with --no-parent or --on");
+});
+
 test("launching with pi as the agent writes the lines into the brief", async () => {
   using state = {
     ...withState(),
