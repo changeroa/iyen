@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { configPath, fill } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { laneGoalActive } from "./goal-record.ts";
@@ -123,7 +123,7 @@ export const prepareLaunch = async (
   return {
     lane: draft,
     warnings: problems.map((problem) => `LESSON_WARNING ${problem}`),
-    preamble: `${renderLessons(lessons)}${BRIEF_START}\n${await renderBrief(originalBrief(await briefFile.text()))}\n${footer(draft, deps.config.leadPane, deps.config.repoIdentities, hostedCli(deps), deps.config.inboxDir ? "inbox" : leadSendArgv(leadKind(deps), deps.config.leadPane))}`,
+    preamble: `${renderLessons(lessons)}${BRIEF_START}\n${await renderBrief(originalBrief(await briefFile.text()))}\n${footer(draft, deps.config.leadPane, deps.config.repoIdentities, hostedCli(deps), deps.config.inboxDir ? "inbox" : leadSendArgv(leadKind(deps), deps.config.leadPane), basename(deps.config.agentCommand[0] ?? "") === "pi")}`,
   };
 };
 
