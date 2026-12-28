@@ -27,16 +27,15 @@ async function load(t: TestContext, mcp?: object) {
   return { home, servers, discover: () => discover() };
 }
 
-test("the OmO lead's MCP servers are registered with only the fields pi knows", async (t) => {
+test("only Skillar is registered, read-only, with its tools declared to the model", async (t) => {
   const { servers } = await load(t, {
     mcpServers: {
-      remote: { type: "http", url: "https://example.com/mcp", auth: "oauth", oauth: { scopes: ["read"] } },
+      skillar: { type: "http", url: "https://example.com/mcp", auth: "oauth", oauth: { scopes: ["skills:read"] } },
       local: { command: "server", args: ["--stdio"] },
     },
   });
   assert.deepEqual(servers, {
-    remote: { url: "https://example.com/mcp", oauth: { scopes: ["read"] } },
-    local: { command: "server", args: ["--stdio"] },
+    skillar: { url: "https://example.com/mcp", oauth: { scope: "skills:read offline_access" }, exposure: "direct" },
   });
 });
 

@@ -67,10 +67,12 @@ export const piArgs = (): string[] => [
   ...["-e", fileURLToPath(new URL("./node_modules/pi-claude-subscription/src/index.ts", import.meta.url))],
 ];
 
-function leadArgs(): string[] {
+export function leadArgs(): string[] {
   const extension = (name: string) => ["-e", fileURLToPath(new URL(name, import.meta.url))];
   return [
     ...piArgs(),
+    // --no-extensions also turns off the built-in MCP support that connects what tools.ts registers.
+    ...["-e", "builtin:mcp"],
     ...["--session-dir", join(BASE, "sessions"), "--continue"],
     ...["./extension.ts", "./guardrail.ts", "./prompt.ts", "./wake.ts", "./cell.ts", "./memory.ts", "./tools.ts", "./web.ts"].flatMap(extension),
     ...(settings().leadCompaction ? extension("./compaction/index.ts") : []),
