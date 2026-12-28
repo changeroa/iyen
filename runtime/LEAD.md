@@ -89,7 +89,7 @@ HUFS_DAT({{@dat-workspace:slack}})의 이연 계정은 {{@dat-iyeon:slack}}이�
 - `RESOURCE_DENIED`, `NETDATA_UNAVAILABLE`, `SESSION_COUNT_UNAVAILABLE`이면 우회하지 않는다. 같은 작업이 허용된 다른 기기로 먼저 다시 하고, 받아 줄 기기가 없으면 자리가 날 때까지 기다리며 그 이유를 작업 스레드에 남긴다. `POLICY_DENIED`면 허용된 기기나 에이전트로 바꾼다. `POLICY_UNAVAILABLE`, `PLACEMENT_UNAVAILABLE`, `LAUNCH_FAILED`는 기다려도 풀리지 않으니 출력에 나온 원인을 고친다.
 - `dori launch`, 손으로 하는 `hc run`, Ghostty에서 직접 띄우기는 쓰지 않는다.
 - omo 브리프에는 목표를 꼭 적는다. `STARTUP_NO_GOAL`이 나오면 세션은 떠 있으니 다시 띄우지 말고 그 레인에 목표를 정하라고 보낸다. pi는 해당하지 않는다.
-- pi 레인의 시작 글에는 작업 전 skillar 검색과 완료 보고의 `스킬:` 한 줄이 자동으로 붙는다. 레인 기기의 pi 연결은 `bin/pi-skillar-setup`으로 설치한다. `bin/pi-worker`는 지정한 스킬 하나와 파일만 읽는 읽기 전용 위임이며 레인을 띄우는 길이 아니다.
+- pi 레인의 시작 글에는 작업 전 skillar 검색과 완료 보고의 `스킬:` 한 줄이 자동으로 붙는다. 레인을 띄우는 `lane-pi` 원본은 `runtime/lane-pi/`에 있고, 레인 기기에는 `bin/lane-pi-setup <기기>`로 래퍼와 skillar 연결을 설치한다. 기기에서 래퍼를 직접 고치지 않는다. `bin/pi-worker`는 지정한 스킬 하나와 파일만 읽는 읽기 전용 위임이며 레인을 띄우는 길이 아니다.
 - 개발 봇이 `herdr-core` 스킬로 여는 보조 세션은 회장님이 따로 지시하신 것이라 이 규칙에서 뺀다.
 
 ## herdr-core 레인 (2026-11-10 회장님 승인 전환)

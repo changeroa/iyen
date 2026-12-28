@@ -49,4 +49,10 @@ test("launching with pi as the agent writes the lines into the brief", async () 
 
   expect(await prepared("pi")).toContain("search_skills");
   expect(await prepared("omo")).not.toContain("search_skills");
+  // Placement chose pi and started it through a wrapper whose name is not pi.
+  const wrapped = {
+    ...base,
+    config: { ...base.config, agentCommand: ["/home/x/.local/bin/lane-pi", ".", "{prompt}"] },
+  };
+  expect((await prepareLaunch(wrapped, { ...input, agent: "pi" })).preamble).toContain("search_skills");
 });

@@ -22,6 +22,7 @@ export type LaunchInput = {
   readonly title: string;
   readonly brief: string;
   readonly agentBrief?: string;
+  readonly agent?: string; // what placement chose; a wrapper such as lane-pi hides it
   readonly done: string;
   readonly thread?: string;
   readonly outbox?: NonNullable<Lane["outbox"]>;
@@ -70,8 +71,7 @@ const laneEnv = (deps: FlowDeps): Record<string, string> => {
     throw e instanceof TokenFileError ? new LaunchError(`token file refused: ${e.message}`) : e;
   }
 };
-// A lane in an agent session (omo-host) runs in the host's environment, not one launch gives it: its env, with this
-// config's absolute path, rides in every dori command its footer names instead.
+// An agent-session lane (omo-host) runs in the host's environment, so its env rides in its footer's dori commands.
 const hostedCli = (deps: FlowDeps): string | undefined =>
   deps.config.laneRuntime !== undefined && AGENT_SESSION_KINDS.has(deps.config.laneRuntime)
     ? cliCommand(undefined, {
@@ -123,7 +123,7 @@ export const prepareLaunch = async (
   return {
     lane: draft,
     warnings: problems.map((problem) => `LESSON_WARNING ${problem}`),
-    preamble: `${renderLessons(lessons)}${BRIEF_START}\n${await renderBrief(originalBrief(await briefFile.text()))}\n${footer(draft, deps.config.leadPane, deps.config.repoIdentities, hostedCli(deps), deps.config.inboxDir ? "inbox" : leadSendArgv(leadKind(deps), deps.config.leadPane), basename(deps.config.agentCommand[0] ?? "") === "pi")}`,
+    preamble: `${renderLessons(lessons)}${BRIEF_START}\n${await renderBrief(originalBrief(await briefFile.text()))}\n${footer(draft, deps.config.leadPane, deps.config.repoIdentities, hostedCli(deps), deps.config.inboxDir ? "inbox" : leadSendArgv(leadKind(deps), deps.config.leadPane), (input.agent ?? basename(deps.config.agentCommand[0] ?? "")) === "pi")}`,
   };
 };
 
