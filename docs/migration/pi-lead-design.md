@@ -28,7 +28,7 @@ Slack·Telegram·Discord·보드·감시  →  통합 수신함  →  dispatcher
 | 단계별 컴팩션 | 캐시가 따뜻할 때 요약을 만들고, 식은 뒤나 창의 80%에서 교체한다 | [`runtime/pi-lead/compaction`](../../runtime/pi-lead/compaction/README.md) | 구현·테스트. 진짜 pi와 가짜 모델로 확인. 구독 연결에서는 아직 돌리지 않음. `leadCompaction`으로 켬 |
 | 명령 검사 | 도구 실행 전에 검사한다 | `runtime/pi-lead/guardrail.ts` | 구현·테스트. `bash`, `background`, `js`를 검사 |
 | 하위 작업 | 보이는 창에서 도는 레인으로 띄운다 | `dori launch` | 새 코드 없음. 보고가 통합 수신함으로 오는 것은 하네스 테스트로 확인. pi 리드에서 직접 띄우는 일은 그림자에서 확인 |
-| 외부 도구와 스킬 | OmO 리드의 MCP 서버와 스킬 폴더를 그대로 읽는다 | `runtime/pi-lead/tools.ts` | 구현·테스트. 실제 서버 연결은 확인 전 |
+| 외부 도구와 스킬 | OmO 리드의 스킬 폴더를 그대로 읽고, MCP는 그 설정의 skillar만 읽기 전용으로 연결한다(다른 서버는 IYEN-168) | `runtime/pi-lead/tools.ts` | 구현·테스트. 실제 서버 연결은 확인 전 |
 | 웹 | 검색하고 페이지를 읽는다. 같은 구독의 Claude Code 웹 도구를 쓴다 | `runtime/pi-lead/web.ts` | 구현·테스트 |
 | Herdr 상태 | 일하는 중·쉼·막힘을 보여 준다 | Herdr의 공식 pi 연결 | 설치돼 있으면 불러옴. 설치는 전환 때 |
 | 규칙 | 시작할 때 개인 구역까지 채운 규칙 전문을 읽는다 | `runtime/pi-lead/prompt.ts` | 구현. 진짜 pi에서 모델까지 전달되는 것을 확인 |

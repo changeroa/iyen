@@ -149,8 +149,7 @@ async function runLaunch(rest: string[]) {
         const result = await run([hc, ...argv], options?.timeoutMs ? { timeoutMs: options.timeoutMs } : {});
         return { code: result.code, stdout: result.out, stderr: result.err };
       },
-      // The lead's $SHELL may not exist on the target (oracle-1 has no zsh), and agents installed per user (mise, bun)
-      // are on PATH only in a login shell there.
+      // The lead's $SHELL may be missing on the target, and per-user agents (mise, bun) need its login shell's PATH.
       { placement: { space, ...(remote ? { machine: remote } : {}) }, shell: ["bash", "-l"] },
     );
     // Recorded with its machine's name: the hub's own terminals have none, and a bare `t7` is one of the lead's machine.
@@ -183,6 +182,7 @@ async function runLaunch(rest: string[]) {
         title,
         brief,
         agentBrief,
+        agent,
         done,
         ...(outbox ? { outbox } : {}),
         ...(thread !== undefined ? { thread } : {}),

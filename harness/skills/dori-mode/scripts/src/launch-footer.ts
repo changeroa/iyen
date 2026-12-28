@@ -56,8 +56,17 @@ const identityLines = (identities: DoriConfig["repoIdentities"]): string[] =>
       ]
     : [];
 
+// pi has no skill habit of its own: its lanes are told to search Skillar first and to say what they used (IYEN-290).
+const skillLines = (piLane: boolean): string[] =>
+  piLane
+    ? [
+        "- Before your first file change or work command, search for team skills with the skillar MCP server's search_skills (send current_task and next_action) and read the SKILL.md of every skill that applies. If Skillar cannot be reached, keep working without it.",
+        '- Your done report must carry this line: "스킬: 찾음 <names or 없음> / 씀 <names or 없음> / 못 쓴 이유 <reason or 없음>".',
+      ]
+    : [];
+
 /** The footer of a lane on another machine: only `tool`, a script on that machine, and nothing of the lead's. */
-const remoteFooter = (lane: Lane, tool: string, identities: DoriConfig["repoIdentities"] = {}): string => {
+const remoteFooter = (lane: Lane, tool: string, identities: DoriConfig["repoIdentities"], piLane: boolean): string => {
   const run = `sh ${shellQuote(tool)}`;
   return [
     "",
@@ -67,6 +76,7 @@ const remoteFooter = (lane: Lane, tool: string, identities: DoriConfig["repoIden
     `- Done = ${lane.done}. The lane closes only when every signal reads back live.`,
     `- Persist each milestone, blocker, question, halt and completion with ${run} report ${lane.key} --kind milestone|blocker|question|halted|done --text "what, with evidence links". It is recorded on this machine and the lead fetches it. Never send it to a pane.`,
     ...identityLines(identities),
+    ...skillLines(piLane),
     "- This machine has no dori command, so the lead runs verify-pr: report the PR number as a milestone before you claim PR work done.",
     "- Report each completed push, merge or deploy as a milestone with its receipt. After a crash or a resume read the live remote state before you repeat one.",
     `- Supervision ceilings: ${JSON.stringify(lane.budget ?? {})}. A breach marks blocked and alerts; it never kills the agent. Report a blocker and wait for the lead's decision rather than overriding the ceiling.`,
@@ -83,8 +93,9 @@ export const footer = (
   identities: DoriConfig["repoIdentities"] = {},
   cli: string = CLI,
   leadSend: readonly string[] | "inbox" | undefined = undefined,
+  piLane = false,
 ): string => {
-  if (lane.outbox) return remoteFooter(lane, lane.outbox.tool, identities);
+  if (lane.outbox) return remoteFooter(lane, lane.outbox.tool, identities, piLane);
   return [
     "",
     FOOTER_START,
@@ -96,6 +107,7 @@ export const footer = (
       : `- Persist each milestone, blocker, question, halt and completion with ${cli} report ${lane.key} --kind milestone|blocker|question|halted|done --text "what, with evidence links". It appends reports.jsonl and prints the human [REPORT] line; ${leadSend ? `send that line to the lead as this argv array (the line as its last element), never a shell string: ${JSON.stringify([...leadSend, "[REPORT] ..."])}${leadSend[2] === "send-text" ? ` then ${JSON.stringify(["herdr", "pane", "send-keys", leadPane, "enter"])}` : ""}` : `send that line to pane ${leadPane || "(lead pane)"} as an argv array, never a shell string`}.`,
     `- The same report also updates this lane on the DUI board (dui.iyen.dev "지금 하는 일") in the background; blocker shows as blocked, question as waiting on the owner. Nothing else to do, and a DUI failure never blocks the lane.`,
     ...identityLines(identities),
+    ...skillLines(piLane),
     `- Before claiming PR work done, run ${cli} verify-pr <owner/repo> <number>. A PR with source fix commits must change a test or carry a "No test: <reason>" line in its body; a fix commit without its own test is a warning. Run the printed UI test loop at the reported head before calling those tests stable.`,
     `- After each completed step: ${cli} checkpoint ${lane.key} --step <unique-step> --result <result> --evidence <path-or-URL> [--remote-effect <completed-push/merge/deploy-receipt>] (one flag per receipt).`,
     `- On resume, run ${cli} checkpoints ${lane.key} before doing work. Never repeat a recorded remote side effect. If a crash may have happened between the remote action and checkpoint, read the live remote receipt first and use the service's idempotency key; a local journal cannot make that remote action atomic.`,

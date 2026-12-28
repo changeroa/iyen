@@ -372,8 +372,11 @@ test('iyen launch starts the command configured for the agent on that machine, a
   // `~` is the target's home (/home/tester in the fake), not the lead's.
   assert.equal(launch('wrapped', 'jomarchy', 'pi').status, 3);
   assert.match(sent(), /^exec \/home\/tester\/\.local\/bin\/lane-pi \. '[^']*wrapped\.md in full/);
+  // lane-pi is not named pi: the skill lines follow the agent the launch asked for.
+  assert.match(readFileSync(brief, 'utf8'), /search_skills/);
   assert.equal(launch('other', 'jomarchy', 'agy', '--model', 'some-model').status, 3);
   assert.match(sent(), /^exec agy --model some-model '/);
+  assert.doesNotMatch(readFileSync(brief, 'utf8').split('footer start').at(-1), /search_skills/);
 
   // No entry for the machine keeps the default; a misspelt machine is refused rather than started with it.
   configure({ jomarchy: {} });
