@@ -56,6 +56,10 @@ const identityLines = (identities: DoriConfig["repoIdentities"]): string[] =>
       ]
     : [];
 
+// Every lane window has its own memory limit, found through the window it was opened from (IYEN-297).
+const WINDOW_LINE =
+  "- Open helper terminals only with a plain hc run from your own window: never with --no-parent or --on. The memory limit does not reach windows opened that way.";
+
 // pi has no skill habit of its own: its lanes are told to search Skillar first and to say what they used (IYEN-290).
 const skillLines = (piLane: boolean): string[] =>
   piLane
@@ -76,6 +80,7 @@ const remoteFooter = (lane: Lane, tool: string, identities: DoriConfig["repoIden
     `- Done = ${lane.done}. The lane closes only when every signal reads back live.`,
     `- Persist each milestone, blocker, question, halt and completion with ${run} report ${lane.key} --kind milestone|blocker|question|halted|done --text "what, with evidence links". It is recorded on this machine and the lead fetches it. Never send it to a pane.`,
     ...identityLines(identities),
+    WINDOW_LINE,
     ...skillLines(piLane),
     "- This machine has no dori command, so the lead runs verify-pr: report the PR number as a milestone before you claim PR work done.",
     "- Report each completed push, merge or deploy as a milestone with its receipt. After a crash or a resume read the live remote state before you repeat one.",
@@ -107,6 +112,7 @@ export const footer = (
       : `- Persist each milestone, blocker, question, halt and completion with ${cli} report ${lane.key} --kind milestone|blocker|question|halted|done --text "what, with evidence links". It appends reports.jsonl and prints the human [REPORT] line; ${leadSend ? `send that line to the lead as this argv array (the line as its last element), never a shell string: ${JSON.stringify([...leadSend, "[REPORT] ..."])}${leadSend[2] === "send-text" ? ` then ${JSON.stringify(["herdr", "pane", "send-keys", leadPane, "enter"])}` : ""}` : `send that line to pane ${leadPane || "(lead pane)"} as an argv array, never a shell string`}.`,
     `- The same report also updates this lane on the DUI board (dui.iyen.dev "지금 하는 일") in the background; blocker shows as blocked, question as waiting on the owner. Nothing else to do, and a DUI failure never blocks the lane.`,
     ...identityLines(identities),
+    WINDOW_LINE,
     ...skillLines(piLane),
     `- Before claiming PR work done, run ${cli} verify-pr <owner/repo> <number>. A PR with source fix commits must change a test or carry a "No test: <reason>" line in its body; a fix commit without its own test is a warning. Run the printed UI test loop at the reported head before calling those tests stable.`,
     `- After each completed step: ${cli} checkpoint ${lane.key} --step <unique-step> --result <result> --evidence <path-or-URL> [--remote-effect <completed-push/merge/deploy-receipt>] (one flag per receipt).`,
