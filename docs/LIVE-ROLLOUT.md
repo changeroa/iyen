@@ -17,6 +17,19 @@ launchd 등록은 `~/Library/LaunchAgents`에 있고 저장소나 `~/.dori` 밖�
 - 릴스 코드는 `ig-post-reel.mjs`와 `reel-queue.mjs`를 함께 옮깁니다. 하나만 옮기면 실행이 실패합니다.
 - plist는 고치지 않습니다. 이 두 서비스에는 `launchctl bootout`이나 `bootstrap`도 필요 없습니다. **보드 동기화만 예외로**, 코드나 목록을 건드리기 전에 끕니다(아래 절차).
 
+## Slack 수신 내리고 올리기
+
+`com.iyen.dori.slack-watchdog`은 등록이 풀린 `com.iyen.dori.slack`을 60초 안에 다시 등록합니다. 배포나 점검으로 내릴 때는 `disable`을 먼저 걸어야 감시가 되살리지 않습니다.
+
+```sh
+# 내리기
+launchctl disable "gui/$(id -u)/com.iyen.dori.slack" && launchctl bootout "gui/$(id -u)/com.iyen.dori.slack"
+# 올리기
+launchctl enable "gui/$(id -u)/com.iyen.dori.slack" && launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.iyen.dori.slack.plist
+```
+
+올린 뒤 `launchctl print-disabled "gui/$(id -u)"`에 `disabled`로 남아 있으면 감시는 계속 손대지 않습니다. 감시 기록은 `~/.dori/state/slack-watchdog.log`입니다.
+
 ## 보드 동기화 끄고 켜기
 
 공유 보드로 보내는 예약은 `com.iyen.dori.cron.dui-now`(5분마다)와 `com.iyen.dori.cron.dui-decisions-daily`(15분마다) 두 개입니다. 코드와 목록이 서로 맞지 않는 순간에 한 번만 돌아도 비공개 글이 나갈 수 있습니다. 그래서 **반영할 때도 되돌릴 때도 먼저 끄고, 가려지는 것을 확인한 뒤에만 켭니다.**
