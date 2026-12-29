@@ -84,10 +84,12 @@ printf '%s:%s\n' "$$" "$(started $$)" >"$LOCK/pid" || exit 1
 export GATE_STATE=$STATE/$JOB.gate.json GATE_PENDING=$STATE/$JOB.gate.json.pending
 rm -f "$GATE_PENDING"
 trap 'rm -f "$GATE_PENDING"; rm -rf "$LOCK"' EXIT
-GATE=none SID= SESSION_FILE= SANDBOX=()
+GATE=none SID= SESSION_FILE= SANDBOX=() BOX=() BOX_TAG= BOX_SINCE= BOX_HOME=${DORI_PROTECTED_HOME:-$HOME}
 if [ -n "$DRY" ]; then
   GATE_PENDING=$DRY/gate/pending.json
   SANDBOX=("$LIB/dry-run/sandbox" "$DRY/gate" "$ROOT")
+  # The dry-run sandbox refuses the protected folders itself, for the gate and every command.
+  [ ! -x /usr/bin/sandbox-exec ] || BOX_TAG=dori-${DRY##*/} BOX_SINCE=$(date '+%F %T')
   trap 'rm -rf "$LOCK"' EXIT
 fi
 if [ -n "$REPLAY" ] && [ "$(missed status "$REPLAY")" != missed ]; then exit 0; fi
@@ -208,15 +210,33 @@ fi
 # them in passing (measuring sizes stats the photo library and app containers) and nothing is read or missed. A stat of
 # a file inside Desktop, Documents or Downloads stays: a job looking for its input there would take it as absent.
 refused() { # $1=tag $2=start time $3=home
-  local seen
-  seen=$(/usr/bin/log show --start "$2" --style compact --predicate "sender == \"Sandbox\" AND eventMessage CONTAINS \"$1\"") || { echo "unknown: sandbox log unreadable"; return; }
-  printf '%s\n' "$seen" | sed -n 's/.*deny([0-9]*) \(file-.*\)/\1/p' |
+  local seen try mark=$3/Downloads/.$1
+  # The reports reach the log late, later on a busy machine: make one more refusal (a write: it is
+  # reported even though the file is not there) and read until that one is there.
+  /usr/bin/sandbox-exec -D "HOME=$3" -D "TAG=$1" -f "$LIB/pi-protected.sb" /bin/bash -c ': >"$1"' _ "$mark" 2>/dev/null
+  for try in 1 2 3 4 5 6; do
+    sleep 2
+    seen=$(${DORI_LOG_BIN:-/usr/bin/log} show --start "$2" --style compact --predicate "sender == \"Sandbox\" AND eventMessage CONTAINS \"$1\"") || break
+    case $seen in *"$mark"*) break ;; esac
+  done
+  printf '%s\n' "$seen" | grep -vF "$mark" | sed -n 's/.*deny([0-9]*) \(file-.*\)/\1/p' |
     grep -vxE "file-read-metadata $3/(Desktop|Documents|Downloads|(Pictures|Music|Movies|Library/Containers|Library/Application Support/AddressBook)(/.*)?)" | sort -u
+  # Status 1: the log did not show even our own refusal, so there may be more that it has not shown.
+  case $seen in *"$mark"*) return 0 ;; *) return 1 ;; esac
+}
+# Used when the log cannot be trusted: refusals that the run's own records name. A command that drops its error
+# output leaves nothing here.
+said_refused() { # $1=home, then files
+  local home path
+  home=$(printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'); shift
+  path="$home/(Desktop|Documents|Downloads|Pictures|Music|Movies|Library/Containers|Library/Application Support/AddressBook)(/[^:'\"\\]*)?"
+  { grep -ohE "$path: Operation not permitted" "$@"; grep -ohE "EPERM: operation not permitted, [a-z]+ '$path" "$@"; } 2>/dev/null |
+    sed -e 's/: Operation not permitted$//' -e "s/^EPERM: operation not permitted, [a-z]* '//" -e 's/^/said /' | sort -u
 }
 
 # --- run
 OUT=$RUN.out
-BLOCKED=
+BLOCKED= UNCHECKED=
 case $KIND in
   command)
     (cd "$WORKDIR" && with_timeout "$TIMEOUT" "${CMD[@]}" </dev/null >"$OUT" 2>>"$RUN.log"); rc=$?
@@ -269,7 +289,6 @@ $CONTEXT"
       echo "engine=pi session=$SID in $SESSIONS" >>"$RUN.log"
     fi
     # A dry run has its own sandbox around pi's commands, and sandboxes do not nest.
-    BOX=() BOX_TAG= BOX_HOME=${DORI_PROTECTED_HOME:-$HOME}
     if [ "$ENGINE" = pi ] && [ -z "$DRY" ] && [ -x /usr/bin/sandbox-exec ]; then
       BOX_TAG=dori-pi-$SID BOX_SINCE=$(date '+%F %T')
       BOX=(/usr/bin/sandbox-exec -D "HOME=$BOX_HOME" -D "TAG=$BOX_TAG" -f "$LIB/pi-protected.sb")
@@ -279,12 +298,17 @@ $CONTEXT"
         --model "$MODEL" --no-model-fallback --no-recommended-models ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} --append-system-prompt "$ROOT/lib/job-system.md" "$PROMPT" \
         </dev/null >"$OUT" 2>"$RUN.model-error"); rc=$?
     cat "$RUN.model-error" >>"$RUN.log"
+    [ -z "$SID" ] || SESSION_FILE=$(find "$SESSIONS" -name "*$SID*.jsonl" | head -n 1)
     if [ -n "$BOX_TAG" ] && [ $rc -eq 0 ]; then
       sleep 2  # the kernel's reports reach the log a moment later
-      BLOCKED=$(refused "$BOX_TAG" "$BOX_SINCE" "$BOX_HOME")
+      BLOCKED=$(refused "$BOX_TAG" "$BOX_SINCE" "$BOX_HOME") || UNCHECKED=REFUSAL_UNCHECKED
+      if [ -n "$UNCHECKED" ]; then
+        # Not a failure: the sandbox refused whatever was tried, only the list of it is not known to be whole.
+        log "$UNCHECKED: the sandbox log did not answer (거부 확인 못 함)"
+        BLOCKED=$( { printf '%s\n' "$BLOCKED"; said_refused "$BOX_HOME" "$RUN.log" ${SESSION_FILE:+"$SESSION_FILE"}; } | sed '/^$/d')
+      fi
       [ -z "$BLOCKED" ] || { echo "--- refused by the sandbox ---"; printf '%s\n' "$BLOCKED"; } >>"$RUN.log"
     fi
-    [ -z "$SID" ] || SESSION_FILE=$(find "$SESSIONS" -name "*$SID*.jsonl" | head -n 1)
     # Confirmed publication uses stdout as the report, not as a log entry.
     if [ "$CONFIRM_SLACK" != 1 ]; then
       { echo "--- agent output ---"; cat "$OUT"; } >>"$RUN.log"
@@ -299,8 +323,9 @@ esac
 
 if head -n 1 "$OUT" | grep -q '^JOB_FAILED'; then fail "$(head -n 1 "$OUT" | cut -c1-300)"; fi
 if [ -n "$DRY" ]; then
+  [ -z "$BLOCKED" ] || fail "JOB_PARTIAL: protected_folder_blocked $(printf '%s' "$BLOCKED" | head -n 3 | tr '\n' ';' | cut -c1-200)"
   [ -n "$(tr -d '[:space:]' <"$OUT")" ] || [ "$ALLOW_EMPTY" = 1 ] || fail "agent returned empty output"
-  dry_end ok "$(head -n 1 "$OUT" | grep '^JOB_PARTIAL' | cut -c1-300)"
+  dry_end ok "$(printf '%s' "$UNCHECKED $(head -n 1 "$OUT" | grep '^JOB_PARTIAL' | cut -c1-300)" | sed -e 's/^ //' -e 's/ $//')"
 fi
 if [ "$JOB" = policy-review-daily ]; then
   "$ROOT/bin/node" "$ROOT/lib/policy-review-report.mjs" "$POLICY_REVIEW_INPUT" "$POLICY_REVIEW_DRAFT" \
@@ -350,7 +375,7 @@ elif [ "$REPLAY_MISSED" = 1 ] && [ -z "$REPLAY_QUEUE" ]; then
   # A successful manual run covers today's missed round. With a queue (slots), one success does not cover another slot.
   missed close-today "$TS" || fail "missed round status commit failed"
 fi
-record ok "${TARGET:+to $TARGET}" "$SENT" || fail "job status commit failed"
+record ok "$(printf '%s' "${TARGET:+to $TARGET} $UNCHECKED" | sed -e 's/^ //' -e 's/ $//')" "$SENT" || fail "job status commit failed"
 log "ok"
 # keep the newest ~60 runs per job (up to 3 files each)
 prune_logs
