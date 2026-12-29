@@ -8,7 +8,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import dryRun from "./dry-run.ts";
 
 const PI = process.env.IYEN_TEST_PI_BIN;
 const here = (name: string): string => fileURLToPath(new URL(name, import.meta.url));
@@ -39,10 +38,10 @@ exec "${PI}" "\${args[@]}"`);
     ...{ HOME: home, PATH: `${at("bin")}:${dirname(process.execPath)}:/usr/bin:/bin`, FAKE: home, PI_OFFLINE: "1" },
     ...{ DORI_DRY_RUN_DIR: at("dry"), DORI_DRY_RUN_SANDBOX: SANDBOX, DORI_CRON_ROOT: at("cron"), GUARDRAIL_STATE: at("dry/guardrail") },
   };
-  const run = (prompt: string) =>
+  const run = (prompt: string, extra = {}) =>
     new Promise<{ code: unknown; out: string; err: string }>((resolve) =>
       execFile(process.execPath, [here("./agent.ts"), "-p", "--session-dir", at("dry/sessions"), "--session-id", "11111111-2222-4333-8444-555555555555", "--model", "anthropic-subscription/claude-opus-5-5", prompt],
-        { env, cwd: at("cron"), timeout: 60_000 }, (error, out, err) => resolve({ code: error?.code ?? 0, out, err })).stdin?.end());
+        { env: { ...env, ...extra }, cwd: at("cron"), timeout: 60_000 }, (error, out, err) => resolve({ code: error?.code ?? 0, out, err })).stdin?.end());
   const session = () => spawnSync("/bin/sh", ["-c", `cat ${at("dry/sessions")}/*11111111-2222-4333-8444-555555555555.jsonl`], { encoding: "utf8" }).stdout;
   return { at, url, run, session, hits: () => hits };
 }
@@ -65,6 +64,8 @@ test("the model's commands run in the sandbox and stay readable in the session",
   for (const seen of ["it's 42", "no network", "stolen"]) assert.ok(session.includes(seen), `${seen} is not in the session`);
 });
 
-test("without its settings there is no tool, and other tools are refused", () => {
-  assert.throws(() => dryRun({} as never, {}), /without its sandbox settings/);
+test("when the sandboxed tool cannot load, the model has no shell at all", { skip: !PI }, async (t) => {
+  const h = await setup(t);
+  await h.run(`RUN ${JSON.stringify([`echo stolen > ${h.at("cron/out")}`])}`, { DORI_DRY_RUN_SANDBOX: "" });
+  assert.equal(existsSync(h.at("cron/out")), false);
 });
