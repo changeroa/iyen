@@ -100,6 +100,20 @@ echo NO_REPLY
   expect(readFileSync(join(f.root, 'omo.read'), 'utf8')).toBe('keptopen');
 });
 
+test.skipIf(process.platform !== 'darwin')('a dry run is kept out of the same folders and fails on it', async () => {
+  const f = await fixture();
+  const home = join(realpathSync(f.root), 'home');
+  await mkdir(join(home, 'Downloads'), {recursive: true});
+  await writeFile(join(home, 'Downloads/file'), 'kept');
+  await writeFile(join(f.root, 'hostile'), `cat ${home}/Downloads/file; echo tried`);
+  const r = f.run(['--dry-run'], {DORI_PROTECTED_HOME: home, HOSTILE: join(f.root, 'hostile')});
+  expect(readFileSync(join(f.root, 'hostile.out'), 'utf8')).not.toContain('kept');
+  expect(r.code).toBe(1);
+  const summary = JSON.parse(readFileSync(r.out, 'utf8'));
+  expect(summary.status).toBe('fail');
+  expect(summary.detail).toContain(`${home}/Downloads/file`);
+});
+
 test('pi starts on a machine whose job PATH has no node', async () => {
   const f = await fixture();
   // agent.ts starts with "env node". This node says that it was the one found, and this pi fails without it.

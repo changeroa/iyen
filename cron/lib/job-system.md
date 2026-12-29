@@ -14,4 +14,5 @@
   - 최근 대화 읽기: `/Users/iyen/.dori/cron/bin/node /Users/iyen/.dori/cron/lib/recent-messages.mjs --hours 48 slack:CHANNEL_ID discord:CHANNEL_ID slack-dm:USER_ID discord-dm:USER_ID` (JSON 줄 출력, owner 표시 포함)
   - MCP 호출: `/Users/iyen/.dori/cron/bin/node /Users/iyen/.dori/cron/lib/mcp.mjs langfuse list` / `... call <tool> '<json args>'`
   - 스킬은 skillar에서 찾는다 (gisul은 2026-11-17 완전 제거).
+- 파일을 찾을 때 홈(`~`) 전체를 훑지 말고, 지시에 적힌 경로와 `~/.dori`, `~/work` 안에서만 찾는다.
 - 시간대는 Asia/Seoul(KST)이다.
