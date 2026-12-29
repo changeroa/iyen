@@ -104,6 +104,21 @@ export async function conversation({ after, until }: Range, dir = sessionsDir())
   return { earlier: all.filter(({ ts }) => ts <= after).slice(-6), lines };
 }
 
+/** What one run of the extraction job can read through. A longer backlog is taken in several runs. */
+export const BATCH = 100_000;
+
+/** The time of the last line that fits in one run. Lines of one time stay together, and at least one time is taken. */
+export function batchEnd(lines: Line[], budget = BATCH): string {
+  let used = 0;
+  let end = lines[0].ts;
+  for (let from = 0, to = 0; from < lines.length; from = to) {
+    while (to < lines.length && lines[to].ts === lines[from].ts) used += lines[to++].text.length + 200;
+    if (used > budget && from > 0) break;
+    end = lines[from].ts;
+  }
+  return end;
+}
+
 /** The lines one session entry holds, for checking a source. */
 export async function linesAt(session: string, ts: string, dir = sessionsDir()): Promise<Line[]> {
   if (!/^[\w.-]+\.jsonl$/.test(session) || !existsSync(join(dir, session))) return [];

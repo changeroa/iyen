@@ -7,7 +7,8 @@ import { readJson } from "../inbox.mjs";
 import { conversation, type Line, type Range } from "./conversation.ts";
 import { changeAsJob, type JobChange, memoryRepo, readNotes } from "./memory.ts";
 
-const PAGE = 60_000;
+// Claude Code puts a tool result of more than 50,000 characters into a file and shows the model its first 2KB.
+export const PAGE = 25_000;
 const DAY_MS = 86_400_000;
 const SPEAKERS = { owner: "회장님", other: "다른 사람", lead: "이연" };
 
@@ -20,12 +21,34 @@ export function range(env = process.env, now = Date.now()): Range {
 const show = ({ session, ts, item, speaker, who, text }: Line): string =>
   `### ${SPEAKERS[speaker]} (${who})\nsession=${session} ts=${ts}${item ? ` item=${item}` : ""}\n${text}`;
 
+/** Cut at line ends where possible. A longer line is cut between characters. */
+function pages(whole: string): string[] {
+  const found = [""];
+  for (const line of whole.split(/(?<=\n)/))
+    for (const part of line.match(/[^]{1,12000}/gu) ?? []) {
+      if (found[found.length - 1].length + part.length > PAGE) found.push(part);
+      else found[found.length - 1] += part;
+    }
+  return found;
+}
+
+function pageOf(parts: string[], page: number) {
+  if (!Number.isInteger(page) || page < 1 || page > parts.length) throw new Error(`there are pages 1 to ${parts.length}`);
+  return text(parts.length === 1 ? parts[0] : `${parts[page - 1]}\n\n(${page}/${parts.length}쪽)`);
+}
+
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: {} });
 const string = (description: string) => ({ type: "string", description });
 
 export default function memoryJob(pi: Pick<ExtensionAPI, "registerTool">, env = process.env): void {
   // The job that reads conversations cannot delete, and the one that merges files reads no conversations.
   const merging = env.LEAD_MEMORY_MERGE === "1";
+  // Which pages of each file were handed out: a file that was only seen in part must not be merged away.
+  const seen = new Map<string, { content: string; read: Set<number> }>();
+  const readToEnd = (path: string): boolean => {
+    const held = seen.get(path);
+    return !!held && held.content === readFileSync(join(memoryRepo(), path), "utf8") && held.read.size === pages(held.content).length;
+  };
   if (!merging)
     pi.registerTool({
       name: "conversation",
@@ -34,33 +57,51 @@ export default function memoryJob(pi: Pick<ExtensionAPI, "registerTool">, env = 
       parameters: { type: "object", properties: { page: { type: "number", description: "From 1" } } } as never,
       async execute(_id, { page = 1 }: { page?: number }) {
         const { earlier, lines } = await conversation(range(env));
+        // A range that is tried again may hold messages an earlier attempt already saved something from.
+        const notes = readNotes(memoryRepo(), 0);
+        const marked = (line: Line): string => {
+          const at = `(세션 ${line.session}, ${line.ts}${line.item ? `, ${line.item}` : ""})`;
+          const saved = notes.filter((note) => note.text.includes(at)).map((note) => note.path);
+          if (!saved.length) return show(line);
+          const [who, source, ...said] = show(line).split("\n");
+          return [who, `${source} saved=${saved.join(",")}`, ...said].join("\n");
+        };
         const whole = [
           ...(earlier.length ? ["## 앞선 맥락 (이미 처리함, 새로 저장하지 않음)", ...earlier.map(show)] : []),
           "## 새 대화",
-          ...lines.map(show),
+          ...lines.map(marked),
         ].join("\n\n");
-        const pages = Math.ceil(whole.length / PAGE);
-        return text(`${whole.slice((page - 1) * PAGE, page * PAGE)}\n\n(${page}/${pages}쪽)`);
+        return pageOf(pages(whole), page);
       },
     });
 
   pi.registerTool({
     name: "memory_read",
     label: "Read memory",
-    description: "Without arguments: every memory file and its description. With path: that file. With search: the lines that hold those words.",
-    parameters: { type: "object", properties: { path: string("Such as notes/facts/x.md"), search: string("Words to find") } } as never,
-    async execute(_id, { path, search }: { path?: string; search?: string }) {
+    description:
+      "Without arguments: every memory file and its description. With path: that file. With search: the lines that hold those words. " +
+      "A long answer comes in pages: ask for one page at a time.",
+    parameters: {
+      type: "object",
+      properties: { path: string("Such as notes/facts/x.md"), search: string("Words to find"), page: { type: "number", description: "From 1" } },
+    } as never,
+    async execute(_id, { path, search, page = 1 }: { path?: string; search?: string; page?: number }) {
       const notes = readNotes(memoryRepo());
       if (path) {
         if (!notes.some((note) => note.path === path)) throw new Error("no such memory");
-        return text(readFileSync(join(memoryRepo(), path), "utf8"));
+        const content = readFileSync(join(memoryRepo(), path), "utf8");
+        const parts = pages(content);
+        const result = pageOf(parts, page);
+        const held = seen.get(path)?.content === content ? seen.get(path)! : { content, read: new Set<number>() };
+        seen.set(path, { content, read: held.read.add(page) });
+        return result;
       }
-      if (!search) return text(notes.map((note) => `- ${note.path}: ${note.description}`).join("\n") || "(없음)");
+      if (!search) return pageOf(pages(notes.map((note) => `- ${note.path}: ${note.description}`).join("\n") || "(없음)"), page);
       const words = search.toLowerCase().split(/\s+/).filter(Boolean);
       const found = notes.flatMap((note) =>
         note.text.split("\n").filter((line) => words.some((word) => line.toLowerCase().includes(word))).map((line) => `${note.path}: ${line.slice(0, 500)}`),
       );
-      return text(found.slice(0, 100).join("\n") || "(없음)");
+      return pageOf(pages(found.join("\n") || "(없음)"), page);
     },
   });
 
@@ -109,6 +150,11 @@ export default function memoryJob(pi: Pick<ExtensionAPI, "registerTool">, env = 
     } as never,
     async execute(_id, { changes }: { changes: JobChange[] }) {
       if (!merging && changes.some(({ merge }) => merge)) throw new Error("this job cannot merge files");
+      const notes = readNotes(memoryRepo(), 0).map(({ path }) => path);
+      for (const { path, from = [] } of changes.filter(({ merge }) => merge)) {
+        const unread = [...from, path].find((name) => notes.includes(name) && !readToEnd(name));
+        if (unread) throw new Error(`nothing was saved: read every page of ${unread} with memory_read before merging it`);
+      }
       return text(`committed ${(await changeAsJob(memoryRepo(), changes)).join(" ")}`);
     },
   });
