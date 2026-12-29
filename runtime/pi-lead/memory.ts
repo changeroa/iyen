@@ -120,6 +120,40 @@ export function sensitive(text: string): boolean {
 
 const SOURCE = /^\s*(?:[-*]\s*)?출처\s*[:\uFF1A].*$/gm;
 const sourceLines = (text: string): string[] => text.match(SOURCE) ?? [];
+const SOURCE_LINE = /^\s*(?:[-*]\s*)?출처\s*[:\uFF1A]/;
+const OWNER_LINE = /^\s*(?:[-*]\s*)?출처\s*[:\uFF1A]\s*회장님 말씀 /;
+
+/** Every quote of the owner in a file, with the text it stands under: the lines since the last blank or 출처 line. */
+function quoted(content: string): { line: string; body: string }[] {
+  const found = [];
+  let body: string[] = [];
+  let sources = false;
+  for (const line of content.replace(/^---\n[\s\S]*?\n---\n/, "").split("\n")) {
+    if (SOURCE_LINE.test(line)) {
+      sources = true;
+      if (OWNER_LINE.test(line)) found.push({ line: line.trim(), body: body.join("\n") });
+      continue;
+    }
+    if (sources || !line.trim()) body = [];
+    sources = false;
+    if (line.trim()) body.push(line.trimEnd());
+  }
+  return found;
+}
+
+/** Puts each quote a merge carries over under its own text, which must be in the merged text as it was. */
+function carry(text: string, quotes: { line: string; body: string }[]): string {
+  const lines = text.split("\n");
+  const edge = (line: string | undefined) => line === undefined || !line.trim() || SOURCE_LINE.test(line);
+  for (const { line, body } of quotes) {
+    if (lines.some((other) => other.trim() === line)) continue;
+    const block = body.split("\n");
+    const at = lines.findIndex((_, i) => edge(lines[i - 1]) && block.every((part, j) => lines[i + j]?.trimEnd() === part) && edge(lines[i + block.length]));
+    if (!body || at < 0) throw new Error(`keep this entry, which quotes the owner, word for word and set off by blank lines: ${body}`);
+    lines.splice(at + block.length, 0, `  - ${line.replace(/^[-*]\s*/, "")}`);
+  }
+  return lines.join("\n");
+}
 const WRITERS = {
   owner: "회장님 메시지를 보고 정리함(말씀 그대로가 아님)",
   other: "다른 사람의 글(회장님 말씀 아님)",
@@ -155,18 +189,37 @@ async function jobChange(repo: string, change: JobChange): Promise<Change> {
   const kept = sourceLines(old ?? "");
   if (sourceLines(text).some((line) => !kept.includes(line))) throw new Error("do not write 출처 lines; give sources");
   if (old === undefined && readNotes(repo).some((note) => note.text.includes(text) && !(merge && from.includes(note.path)))) throw new Error("this is already saved");
-  const merged = merge ? from.flatMap((name) => sourceLines(readFileSync(join(repo, name), "utf8"))) : [];
+  const merged = merge ? from.map((name) => readFileSync(join(repo, name), "utf8")) : [];
+  const carried = merged.flatMap(quoted);
+  const added = await Promise.all(sources.map(sourceLine));
   const lines = [
-    ...[...kept, ...merged].filter((line) => !text.includes(line)),
-    ...(await Promise.all(sources.map(sourceLine))),
+    ...[...kept, ...merged.flatMap(sourceLines).filter((line) => !OWNER_LINE.test(line))].filter((line) => !text.includes(line)),
+    ...added,
     ...(from.length ? [`  - 출처: ${merge ? "합친 기억" : "기억 대조"} ${from.join(", ")}`] : []),
   ];
-  const entry = [text, ...new Set(lines)].join("\n");
-  if (old !== undefined) return { path, old, text: old.endsWith("\n") ? `${entry}\n` : entry, reason };
+  const entry = [carry(text, carried), ...new Set(lines)].join("\n");
   const before = read(join(repo, path));
-  if (before !== null) return { path, text: `${before.trimEnd()}\n${entry}\n`, reason };
-  if (!description?.trim()) throw new Error("a new file needs a description");
-  return { path, text: `---\ndescription: ${description.replace(/\s+/g, " ").trim()}\n---\n${entry}\n`, reason };
+  let saved: Change;
+  if (old !== undefined) saved = { path, old, text: old.endsWith("\n") ? `${entry}\n` : entry, reason };
+  else if (before !== null) saved = { path, text: `${before.trimEnd()}\n\n${entry}\n`, reason };
+  else if (!description?.trim()) throw new Error("a new file needs a description");
+  else saved = { path, text: `---\ndescription: ${description.replace(/\s+/g, " ").trim()}\n---\n${entry}\n`, reason };
+  const after = old === undefined ? (saved.text as string) : (before ?? "").replace(old, () => saved.text as string);
+  keepQuotes(quoted(before ?? ""), quoted(after), carried, added);
+  return saved;
+}
+
+/**
+ * The owner's words stay under the text they were saved with. Only a change that brings new words of the owner may
+ * rewrite that text, and no quote appears, disappears or changes except through a checked source.
+ */
+function keepQuotes(before: ReturnType<typeof quoted>, after: ReturnType<typeof quoted>, carried: ReturnType<typeof quoted>, added: string[]): void {
+  const fresh = added.filter((line) => OWNER_LINE.test(line)).map((line) => line.trim());
+  const same = (a: { line: string; body: string }, b: { line: string; body: string }) => a.line === b.line && a.body === b.body;
+  const lost = before.find((b) => !after.some((a) => (fresh.length ? a.line === b.line : same(a, b))));
+  const made = after.find((a) => ![...before, ...carried].some((b) => b.line === a.line) && !fresh.includes(a.line));
+  if (lost || made || carried.some((c) => !after.some((a) => same(a, c))))
+    throw new Error("this rewrites or drops text that quotes the owner: keep it as it is, or give the owner's new words as a source (by: owner)");
 }
 
 /**

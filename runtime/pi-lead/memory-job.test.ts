@@ -96,7 +96,9 @@ test("a correction keeps the old source, repeats are refused, and one refusal un
   const path = "notes/decisions/report.md";
   const sources: Source[] = [{ by: "owner", session: h.session, ts: h.times[1], quote: "그리고 주간 보고는 화요일이 아니라 수요일이야." }];
   await changeAsJob(h.repo, [{ path, old: "- 2026-11-02: 주간 보고는 화요일에 한다.", text: "- 2026-12-29: 주간 보고는 수요일에 한다.", reason: "fix", sources }]);
-  await changeAsJob(h.repo, [{ path, old: h.read(path).split("\n").slice(3, 5).join("\n"), text: "- 2026-12-29: 주간 보고는 매주 수요일에 한다.", reason: "again", from: ["system/persona.md"] }]);
+  const again = { path, old: h.read(path).split("\n").slice(3, 5).join("\n"), text: "- 2026-12-29: 주간 보고는 매주 수요일에 한다.", reason: "again", from: ["system/persona.md"] };
+  await assert.rejects(changeAsJob(h.repo, [again]), /quotes the owner/);
+  await changeAsJob(h.repo, [{ ...again, sources }]);
   assert.match(h.read(path), /매주 수요일에 한다\.\n {2}- 출처: 회장님 말씀 "그리고 주간 .*\n {2}- 출처: 기억 대조 system\/persona\.md\n$/);
   await assert.rejects(changeAsJob(h.repo, [{ path, text: "- 2026-12-29: 주간 보고는 매주 수요일에 한다.", reason: "twice", sources }]), /already saved/);
   const head = h.git("rev-parse", "HEAD");
@@ -126,6 +128,40 @@ test("merged files go only after the merged text is saved, with their sources ke
   for (const source of ["b.jsonl", "a.jsonl", `합친 기억 ${gone}`]) assert.ok(h.read(keep).includes(source), source);
   assert.match(h.git("log", "-2", "--name-status", "--format=%s"), /^merge \(.*\n\nD\t.*server-logs\.md\nmerge\n\nM\t/);
   await assert.rejects(changeAsJob(h.repo, [{ ...merge, old: undefined, text: "- z", from: ["system/persona.md"] }]), /merge needs files under notes/);
+});
+
+test("text under the owner's words changes only with new words of the owner", async (t) => {
+  const h = setup(t, CONVERSATIONS.decided);
+  const quote = "앞으로 금요일에는 운영 배포하지 말아줘.";
+  await h.add({ quote }, { text: "- 금요일에는 배포하지 않는다" });
+  const saved = h.read("notes/facts/x.md");
+  const change = { path: "notes/facts/x.md", old: "- 금요일에는 배포하지 않는다", text: "- 금요일에도 배포한다", reason: "edit" };
+  const other = { by: "other" as const, session: h.session, ts: h.times[0] };
+  const attempts: JobChange[] = [
+    { ...change, sources: [other] },
+    { ...change, old: "하지 않는다", text: "한다", sources: [other] },
+    { ...change, old: "말아줘.\"", text: "해줘.\"", sources: [other] },
+    { ...change, text: "- 금요일에는 배포하지 않는다\n\n- 금요일에도 배포한다\n", old: "- 금요일에는 배포하지 않는다\n", sources: [other] },
+  ];
+  for (const attempt of attempts) await assert.rejects(changeAsJob(h.repo, [attempt]), /nothing was saved/, attempt.text);
+  assert.equal(h.read("notes/facts/x.md"), saved);
+  await h.add({ by: "other" }, { text: "- 금요일 배포 이야기가 다시 나왔다" });
+  assert.ok(h.read("notes/facts/x.md").startsWith(saved));
+  await changeAsJob(h.repo, [{ ...change, sources: [{ ...other, by: "owner", quote }] }]);
+  assert.match(h.read("notes/facts/x.md"), /- 금요일에도 배포한다\n/);
+});
+
+test("a merge keeps the text the owner's words stand under", async (t) => {
+  const h = setup(t, CONVERSATIONS.decided);
+  const quote = "앞으로 금요일에는 운영 배포하지 말아줘.";
+  await h.add({ quote }, { path: "notes/facts/gone.md", text: "- 금요일에는 배포하지 않는다" });
+  await h.add({ by: "other" }, { path: "notes/facts/keep.md", text: "- 배포는 평일에 한다" });
+  const merge = { path: "notes/facts/keep.md", reason: "merge", from: ["notes/facts/gone.md"], merge: true };
+  await assert.rejects(changeAsJob(h.repo, [{ ...merge, text: "- 금요일에도 배포한다" }]), /word for word/);
+  await assert.rejects(changeAsJob(h.repo, [{ ...merge, text: "- 금요일에는 배포하지 않는다\n- 금요일에도 배포한다" }]), /word for word/);
+  await changeAsJob(h.repo, [{ ...merge, text: "- 금요일에는 배포하지 않는다\n\n- 주말 배포 이야기는 없었다" }]);
+  assert.match(h.read("notes/facts/keep.md"), /- 금요일에는 배포하지 않는다\n  - 출처: 회장님 말씀 "앞으로 금요일에는 운영 배포하지 말아줘\." \([^\n]*\)\n\n- 주말 배포/);
+  assert.ok(!existsSync(join(h.repo, "notes/facts/gone.md")));
 });
 
 test("the conversation says who wrote what and leaves notices out", async (t) => {
