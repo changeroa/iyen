@@ -36,11 +36,7 @@ case $(uname -s) in
 (deny file-read* (regex #"/\.dori/[^/]*(token|secret)[^/]*$"))'
     for path in ${HIDE[@]+"${HIDE[@]}"}; do PROFILE="$PROFILE
 (deny file-read* (subpath \"$path\"))"; done
-    # The folders a real pi run is kept out of. run-job finds the refusals by the dry-run folder's name.
-    DENY=$(sed -n '/^(deny/,$p' "$(dirname "$0")/../pi-protected.sb") && [ -n "$DENY" ] || { echo 'dry-run sandbox: no pi-protected.sb' >&2; exit 126; }
-    PROFILE="$PROFILE
-$DENY"
-    exec /usr/bin/env -i "${ENV[@]}" /usr/bin/sandbox-exec -D OUT="$OUT" -D HOME="$(cd "${DORI_PROTECTED_HOME:-$HOME}" && pwd -P)" -D TAG="dori-$(basename "$(dirname "$OUT")")" -p "$PROFILE" "$@"
+    exec /usr/bin/env -i "${ENV[@]}" /usr/bin/sandbox-exec -D OUT="$OUT" -p "$PROFILE" "$@"
     ;;
   Linux)
     BWRAP=$(command -v bwrap) || { echo 'dry-run sandbox: no bwrap' >&2; exit 126; }
