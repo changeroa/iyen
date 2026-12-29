@@ -1,0 +1,14 @@
+;; IYEN-317: a pi job is "node" to macOS, which holds no folder permission: touching one of these folders opens a
+;; permission window and the job hangs until its time limit. Denied here, the access fails at once instead.
+(version 1)
+(allow default)
+(deny file-read* file-write*
+  (with message (param "TAG"))  ; the kernel logs it with each refusal, for run-job to find
+  (subpath (string-append (param "HOME") "/Desktop"))
+  (subpath (string-append (param "HOME") "/Documents"))
+  (subpath (string-append (param "HOME") "/Downloads"))
+  (subpath (string-append (param "HOME") "/Pictures"))
+  (subpath (string-append (param "HOME") "/Music"))
+  (subpath (string-append (param "HOME") "/Movies"))
+  (subpath (string-append (param "HOME") "/Library/Containers"))
+  (subpath (string-append (param "HOME") "/Library/Application Support/AddressBook")))

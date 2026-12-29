@@ -1,12 +1,14 @@
 // state/<job>.engine and --dry-run in the actual runner, with fake omo and pi programs.
-import {afterEach, expect, test} from 'bun:test';
+import {afterEach, expect, setDefaultTimeout, test} from 'bun:test';
 import {chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
-import {existsSync, readdirSync, readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
+// On macOS each pi run ends by reading the sandbox's reports from the system log.
+setDefaultTimeout(30000);
 const cron = fileURLToPath(new URL('../', import.meta.url));
 const node = Bun.which('node');
 const sandbox = join(cron, 'lib/dry-run/sandbox');
@@ -70,6 +72,33 @@ else {
   return {root, run, calls, json, engine, gate};
 }
 const ran = f => f.calls().filter(call => !call.probe).map(call => call.name);
+
+test.skipIf(process.platform !== 'darwin')('a pi run cannot open the folders macOS would ask about, an omo run can', async () => {
+  const f = await fixture();
+  const home = join(realpathSync(f.root), 'home');
+  await mkdir(join(home, 'Downloads'), {recursive: true});
+  await mkdir(join(home, 'projects'));
+  await writeFile(join(home, 'Downloads/file'), 'kept');
+  await writeFile(join(home, 'projects/file'), 'open');
+  for (const name of ['omo', 'pi']) await writeFile(join(f.root, name), `#!/bin/sh
+case "$*" in *--no-tools*) echo DORI_MODEL_OK; exit 0;; esac
+[ -z "$REACH" ] || cat ${home}/Downloads/file ${home}/projects/file > ${f.root}/${name}.read 2>/dev/null
+[ -n "$REACH" ] || cat ${home}/projects/file > ${f.root}/${name}.read
+echo NO_REPLY
+`);
+  const env = {DORI_PROTECTED_HOME: home};
+  await f.engine('pi');
+  expect(f.run([], env).code).toBe(0);
+  expect(f.json('state/check.last.json').status).toBe('ok');
+  // The answer says nothing about it, yet the run is recorded as failed.
+  expect(f.run([], {...env, REACH: '1'}).code).toBe(1);
+  expect(readFileSync(join(f.root, 'pi.read'), 'utf8')).toBe('open');
+  expect(f.json('state/check.last.json').detail).toContain('protected_folder_blocked');
+  expect(f.json('state/check.last.json').detail).toContain(`${home}/Downloads`);
+  await f.engine('omo');
+  expect(f.run([], {...env, REACH: '1'}).code).toBe(0);
+  expect(readFileSync(join(f.root, 'omo.read'), 'utf8')).toBe('keptopen');
+});
 
 test('pi starts on a machine whose job PATH has no node', async () => {
   const f = await fixture();
