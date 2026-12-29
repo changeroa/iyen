@@ -23,7 +23,7 @@ Slack·Telegram·Discord·보드·감시  →  통합 수신함  →  dispatcher
 | 배경 명령 | 리드와 따로 돌고, 끝나면 종료 코드와 마지막 출력을 알린다 | `runtime/pi-lead/jobs.ts` | 구현·테스트, 진짜 pi에서 확인. 리드가 죽어도 돌고, 실행기가 사라지면 그 사실을 알림 |
 | 구독 연결 | Claude 구독으로만 부르고, 실패하면 멈추고 이유를 남긴다 | Agent SDK provider, `subscription.ts`, `start.ts` | 구현·테스트. 시작 전에 시험 호출 한 번으로 구독 로그인과 추가 사용량 꺼짐을 확인하고, 모델 한도(1M/128K)를 설정에 적음 |
 | 코드 셀 | 값과 함수가 남는 JavaScript. 파일·네트워크·타이머·여러 명령 동시 실행 | `runtime/pi-lead/cell.ts` | 구현·테스트, 진짜 pi에서 확인 |
-| 예약 작업 실행기 | `run-job`이 OmO 대신 부르는 pi | `runtime/pi-lead/agent.ts` | 구현·테스트, 진짜 pi에서 확인. `DORI_OMO_BIN`으로 켬 |
+| 예약 작업 실행기 | `run-job`이 OmO 대신 부르는 pi | `runtime/pi-lead/agent.ts` | 구현·테스트, 진짜 pi에서 확인. 작업마다 `~/.dori/cron/state/<작업>.engine`에 `pi`를 적어 켬. `run-job <작업> --dry-run`은 보내지 않고 돌려 봄 |
 | 기억 | 시작할 때 읽기, 저장, 떠올리기. 정리는 예약 작업으로 | `runtime/pi-lead/memory.ts`, `cron/jobs/lead-memory-nightly`, 지금의 기억 저장소 | 구현·테스트, 진짜 pi에서 확인. 밤 작업 예약은 전환 때 |
 | 단계별 컴팩션 | 캐시가 따뜻할 때 요약을 만들고, 식은 뒤나 창의 80%에서 교체한다 | [`runtime/pi-lead/compaction`](../../runtime/pi-lead/compaction/README.md) | 구현·테스트. 진짜 pi와 가짜 모델로 확인. 구독 연결에서는 아직 돌리지 않음. `leadCompaction`으로 켬 |
 | 명령 검사 | 도구 실행 전에 검사한다 | `runtime/pi-lead/guardrail.ts` | 구현·테스트. `bash`, `background`, `js`를 검사 |

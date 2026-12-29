@@ -1,0 +1,52 @@
+#!/bin/bash
+# sandbox <writable-dir> <cron-root> <command> [args...]: runs one command of a dry run (run-job --dry-run).
+# The command can write only below <writable-dir>, has no network and no Unix sockets, gets a fixed environment and
+# cannot read the credential files listed here. Its children inherit all of it. Without a sandbox program it refuses.
+# macOS is where jobs run. The Linux branch is for tests; there a socket file outside /run and /tmp stays reachable.
+set -u
+OUT=$(cd "$1" && pwd -P) || exit 126
+ROOT=$(cd "$2" && pwd -P) || exit 126
+shift 2
+mkdir -p "$OUT/tmp" || exit 126
+SECRETS=(.ssh .aws .gnupg .netrc .claude .claude.json .codex .omo .pi .kube .docker .config/secrets .config/op-claw .config/op
+  .config/gh .config/gcloud .config/iyen .config/rclone .dori/pi-lead .dori/slack-user.token .dori/discord.token Library/Keychains
+  Library/Cookies "Library/Application Support/Google" "Library/Application Support/BraveSoftware")
+# macOS compares the path without symlinks, and a listed path may itself be a link to somewhere else.
+HIDE=()
+for path in "${SECRETS[@]}"; do
+  if [ -e "$HOME/$path" ]; then real=$(realpath "$HOME/$path") || exit 126; HIDE+=("$real"); fi
+done
+ENV=(HOME="$HOME" PATH="$PATH" TMPDIR="$OUT/tmp" TZ="${TZ:-Asia/Seoul}" LANG="${LANG:-en_US.UTF-8}" DORI_CRON_ROOT="$ROOT"
+  DORI_LEAD_MODE=shadow DORI_SHADOW_LOG="$OUT/refused-sends.jsonl")
+for name in IYEN_PRIVATE_DIR GATE_STATE GATE_PENDING; do [ -z "${!name-}" ] || ENV+=("$name=${!name}"); done
+
+case $(uname -s) in
+  Darwin)
+    [ -x /usr/bin/sandbox-exec ] || { echo 'dry-run sandbox: no sandbox-exec' >&2; exit 126; }
+    # Everything not named is denied: network, Unix sockets, Keychain, Apple events, launchd.
+    PROFILE='(version 1)
+(deny default)
+(allow process-exec) (allow process-fork) (allow process-info*)
+(allow signal (target same-sandbox))
+(allow sysctl-read) (allow ipc-posix-sem)
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
+(allow file-read*) (allow file-map-executable)
+(allow file-write* (subpath (param "OUT")))
+(allow file-write-data (literal "/dev/null") (literal "/dev/zero"))
+(deny file-read* (regex #"/\.dori/[^/]*(token|secret)[^/]*$"))'
+    for path in ${HIDE[@]+"${HIDE[@]}"}; do PROFILE="$PROFILE
+(deny file-read* (subpath \"$path\"))"; done
+    exec /usr/bin/env -i "${ENV[@]}" /usr/bin/sandbox-exec -D OUT="$OUT" -p "$PROFILE" "$@"
+    ;;
+  Linux)
+    BWRAP=$(command -v bwrap) || { echo 'dry-run sandbox: no bwrap' >&2; exit 126; }
+    ARGS=(--unshare-all --die-with-parent --new-session --ro-bind / / --dev /dev --proc /proc --tmpfs /run --tmpfs /tmp)
+    LIB=$(cd "$(dirname "$0")/../../.." && pwd -P)
+    for path in "$ROOT" "$LIB" "$(pwd -P)"; do ARGS+=(--ro-bind "$path" "$path"); done
+    for path in ${HIDE[@]+"${HIDE[@]}"}; do
+      if [ -d "$path" ]; then ARGS+=(--tmpfs "$path"); else ARGS+=(--ro-bind /dev/null "$path"); fi
+    done
+    exec /usr/bin/env -i "${ENV[@]}" "$BWRAP" "${ARGS[@]}" --bind "$OUT" "$OUT" --chdir "$(pwd -P)" "$@"
+    ;;
+  *) echo "dry-run sandbox: no sandbox on $(uname -s)" >&2; exit 126 ;;
+esac

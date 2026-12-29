@@ -1,8 +1,11 @@
 #!/bin/bash
 # Dori scheduled-job runner.
-# Usage: run-job <job> [--force | --replay <YYYY-MM-DDTHH:MM>]
+# Usage: run-job <job> [--force | --replay <YYYY-MM-DDTHH:MM> | --dry-run]
 #   --replay runs a missed round once (cron/lib/replay-missed.mjs); REPLAY_MISSED=1 in job.env opts in.
 #   --force skips the job's gate (manual verification runs).
+#   --dry-run runs the gate and the agent on pi in a sandbox (cron/lib/dry-run) and sends and records nothing; the result
+#     is in $ROOT/dry-runs/<job>-<time>/summary.json. DRY_RUN_REFUSE='why' in job.env: the job is no use without its writes.
+# Engine: state/<job>.engine holds "pi" or "omo" (no file = omo). It chooses for scheduled, --force and --replay runs.
 # Job definition: ~/.dori/cron/jobs/<job>/job.env (+ prompt.md | gate | message.txt).
 #   Discovery and job-file rendering go through cron/lib/jobs.mjs (join points cron.discover and
 #   prompt.render, docs/ASPECTS.md): the personal aspect adds $IYEN_PRIVATE_DIR/jobs and role IDs.
@@ -17,22 +20,42 @@ REPLAY=
 [ "$FORCE" != --replay ] || REPLAY=${3:?round required}
 ROOT=${DORI_CRON_ROOT:-/Users/iyen/.dori/cron}
 OMO=${DORI_OMO_BIN:-/Users/iyen/.local/bin/omo}
-JOBS_JS=$(cd "$(dirname "$0")/../lib" && pwd)/jobs.mjs
+LIB=$(cd "$(dirname "$0")/../lib" && pwd)
+JOBS_JS=$LIB/jobs.mjs
+PI_AGENT=${DORI_PI_AGENT_BIN:-${LIB%/cron/lib}/runtime/pi-lead/agent.ts}
 JD=$("$ROOT/bin/node" "$JOBS_JS" find "$ROOT/jobs" "$JOB") || { echo "unknown job: $JOB" >&2; exit 64; }
 render() { "$ROOT/bin/node" "$JOBS_JS" render "$1"; }
 
 export HOME=/Users/iyen TZ=Asia/Seoul LANG=en_US.UTF-8
 export PATH=/Users/iyen/.local/bin:/Users/iyen/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-KIND=agent TARGET= TIMEOUT=600 MODEL= WORKDIR=$ROOT/work ALLOW_EMPTY=0 THREAD= LOCK_GROUP= LOCK_WAIT=0 CONFIRM_SLACK=0 POLICY_REVIEW_PO= REPLAY_MISSED=0 REPLAY_SLOTS= REPLAY_QUEUE=
+KIND=agent TARGET= TIMEOUT=600 MODEL= WORKDIR=$ROOT/work ALLOW_EMPTY=0 THREAD= LOCK_GROUP= LOCK_WAIT=0 CONFIRM_SLACK=0 POLICY_REVIEW_PO= REPLAY_MISSED=0 REPLAY_SLOTS= REPLAY_QUEUE= DRY_RUN_REFUSE=
 CMD=() AGENT_ARGS=()
 # eval, not . <(...): macOS bash 3.2 sources nothing from a process substitution.
 ENV_TEXT=$(render "$JD/job.env") || { echo "render failed: $JD/job.env" >&2; exit 65; }
 eval "$ENV_TEXT"
 OWNER_DM=@owner-dm  # role name; deliver.mjs (slack.send join point) turns it into the channel ID
 
-STATE=$ROOT/state; LOGD=$ROOT/logs/$JOB; LOCKS=$ROOT/locks
-mkdir -p "$STATE" "$LOGD" "$LOCKS"
+STATE=$ROOT/state; LOGD=$ROOT/logs/$JOB; LOCKS=$ROOT/locks SESSIONS=$ROOT/sessions
 TS=$(date +%Y%m%dT%H%M%S)
+DRY=
+if [ "$FORCE" = --dry-run ]; then
+  refuse() { echo "dry run refused: $JOB: $1" >&2; exit 78; }
+  [ "$KIND" = agent ] || refuse "KIND=$KIND has no model run"
+  [ -z "$DRY_RUN_REFUSE" ] || refuse "$DRY_RUN_REFUSE"
+  # Extensions and other tools would run inside pi, where nothing holds them back.
+  case "${AGENT_ARGS[*]-}" in ''|'--thinking '[a-z]*) [ ${#AGENT_ARGS[@]} -le 2 ] ;; *) false ;; esac || refuse "AGENT_ARGS cannot be sandboxed: ${AGENT_ARGS[*]}"
+  umask 077
+  mkdir -p "$ROOT/dry-runs"
+  find "$ROOT/dry-runs" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} + 2>/dev/null
+  DRY=$(mktemp -d "$ROOT/dry-runs/$JOB-$TS-XXXXXX") || exit 1
+  mkdir "$DRY/work" "$DRY/gate"
+  # From here on every path below is the copy; the real lock is not taken, so a scheduled run is never skipped.
+  if [ -d "$STATE" ]; then cp -RL "$STATE" "$DRY/state" || refuse "state copy failed"; fi
+  STATE=$DRY/state LOGD=$DRY/logs LOCKS=$DRY/locks SESSIONS=$DRY/sessions REPLAY_MISSED=0
+  [ -d "$WORKDIR" ] || WORKDIR=$DRY/work
+  "$ROOT/bin/node" "$LIB/dry-run/check.mjs" "$DRY" "$ROOT" || refuse "sandbox check failed, no gate or model was started"
+fi
+mkdir -p "$STATE" "$LOGD" "$LOCKS"
 RUN=$LOGD/$TS
 log() { printf '%s [%s] %s\n' "$(date '+%F %T')" "$JOB" "$*" >>"$LOGD/run.log"; }
 
@@ -61,10 +84,17 @@ printf '%s:%s\n' "$$" "$(started $$)" >"$LOCK/pid" || exit 1
 export GATE_STATE=$STATE/$JOB.gate.json GATE_PENDING=$STATE/$JOB.gate.json.pending
 rm -f "$GATE_PENDING"
 trap 'rm -f "$GATE_PENDING"; rm -rf "$LOCK"' EXIT
+GATE=none SID= SESSION_FILE= SANDBOX=()
+if [ -n "$DRY" ]; then
+  GATE_PENDING=$DRY/gate/pending.json
+  SANDBOX=("$LIB/dry-run/sandbox" "$DRY/gate" "$ROOT")
+  trap 'rm -rf "$LOCK"' EXIT
+fi
 if [ -n "$REPLAY" ] && [ "$(missed status "$REPLAY")" != missed ]; then exit 0; fi
 
 with_timeout() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
 slack_send() { # $1=channel $2=file  -> prints ts list
+  [ -z "$DRY" ] || return 1
   DORI_SLACK_TOKEN=$(cat /Users/iyen/.dori/slack-user.token) \
     /Users/iyen/.dori/cron/bin/node "$ROOT/lib/deliver.mjs" "$1" "$2" ${THREAD:+"$THREAD"}
 }
@@ -72,8 +102,18 @@ record() { # status detail ts reason
   "$ROOT/bin/node" -e 'const [f,job,status,detail,ts,log,reason]=process.argv.slice(1);require("fs").writeFileSync(f,JSON.stringify({job,at:new Date().toISOString(),status,detail,ts:ts?ts.split(" "):[],log,...(reason?{reason}:{})},null,1)+"\n")' \
     "$STATE/$JOB.last.json" "$JOB" "$1" "$2" "${3:-}" "$RUN.log" "${4:-}"
 }
+# A dry run ends here, before any delivery, alert or state change.
+dry_end() { # status detail
+  "$ROOT/bin/node" -e 'const [dir,job,status,detail,gate,target,thread,out,session,sessionFile,log]=process.argv.slice(1),fs=require("fs");const body=fs.existsSync(out)?fs.readFileSync(out,"utf8").trim():"";fs.writeFileSync(dir+"/summary.json",JSON.stringify({job,engine:"pi",at:new Date().toISOString(),status,detail,gate,target,thread,wouldSend:status==="ok"&&!!target&&!!body&&body!=="NO_REPLY",output:out,session,sessionFile,log,sent:false},null,1)+"\n")' \
+    "$DRY" "$JOB" "$1" "$2" "$GATE" "$TARGET" "$THREAD" "$RUN.out" "$SID" "$SESSION_FILE" "$RUN.log" || exit 1
+  log "dry run $1: $2"
+  printf '%s\n' "$DRY/summary.json"
+  [ "$1" = ok ] || exit 1
+  exit 0
+}
 fail() {
   local why=$1
+  [ -z "$DRY" ] || dry_end fail "$why"
   log "FAIL: $why (log $RUN.log)"
   record fail "$why" "${SENT:-}" "${2:-}"
   [ -z "$REPLAY" ] || missed status "$REPLAY" failed || log "missed round status not saved"
@@ -101,7 +141,22 @@ if [ "$REPLAY_MISSED" = 1 ]; then
   for dead in $(missed close-dead); do (REPLAY=; fail "JOB_FAILED: replay_interrupted $dead"); done
 fi
 
-select_model() { "$ROOT/bin/node" "$ROOT/lib/model-selection.mjs" select "$STATE" "$MODEL" 2>"$RUN.model-error"; }
+ENGINE=omo MODELS=$STATE
+if [ "$KIND" = agent ]; then
+  [ ! -e "$STATE/$JOB.engine" ] || ENGINE=$(tr -d '[:space:]' <"$STATE/$JOB.engine")
+  [ -z "$DRY" ] || ENGINE=pi
+  case $ENGINE in
+    omo) ;;
+    pi)
+      # One Claude subscription and no second candidate: a limit ends the round. Its checks stay apart from omo's.
+      OMO=$PI_AGENT MODELS=$STATE/pi
+      export DORI_OMO_BIN=$PI_AGENT
+      [ -n "$MODEL" ] || MODEL=$("$ROOT/bin/node" -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).find(m=>m.startsWith("anthropic-subscription/")))' "$ROOT/lib/model-candidates.json")
+      ;;
+    *) fail "JOB_FAILED: engine_invalid in $STATE/$JOB.engine (pi or omo)" ;;
+  esac
+fi
+select_model() { "$ROOT/bin/node" "$ROOT/lib/model-selection.mjs" select "$MODELS" "$MODEL" 2>"$RUN.model-error"; }
 # A replay checks the connection before the gate: a gate that fails offline must not spend the round.
 SELECTED=
 if [ -n "$REPLAY" ] && [ "$KIND" = agent ]; then
@@ -129,19 +184,22 @@ confirmed_post() {
 prune_logs() {
   ls -1t "$LOGD" | grep -v '^run.log$' | tail -n +181 | while read -r f; do rm -f "$LOGD/$f"; done
 }
-if [ "$CONFIRM_SLACK" = 1 ]; then
+if [ "$CONFIRM_SLACK" = 1 ] && [ -z "$DRY" ]; then
   [ -n "$TARGET" ] && [ -z "$THREAD" ] || fail "JOB_FAILED: policy Slack target configuration invalid"
   if [ -e "$OUTBOX" ]; then confirmed_post; prune_logs; exit 0; fi
   [ "$FORCE" != --force ] && [ -x "$JD/gate" ] || fail "JOB_FAILED: policy publication requires its gate"
 fi
 if [ -x "$JD/gate" ] && [ "$FORCE" != "--force" ]; then
-  CONTEXT=$(cd "$JD" && with_timeout 180 "$JD/gate" 2>>"$RUN.log"); rc=$?
+  CONTEXT=$(cd "$JD" && with_timeout 180 ${SANDBOX[@]+"${SANDBOX[@]}"} "$JD/gate" 2>>"$RUN.log"); rc=$?
+  case $rc in 0) GATE=fire ;; 10) GATE=skip ;; *) GATE="exit $rc" ;; esac
+  # A dry run goes on after a skip, without gate output like --force, so there is an answer to compare.
+  if [ $rc -eq 10 ] && [ -n "$DRY" ]; then CONTEXT= rc=0; fi
   if [ $rc -eq 10 ]; then
     if [ -f "$GATE_PENDING" ]; then mv "$GATE_PENDING" "$GATE_STATE" || fail "gate state commit failed"; fi
     log "gate: skip"; [ -z "$REPLAY" ] || missed status "$REPLAY" done; record skip "gate said nothing to do"; rm -f "$RUN.log"; exit 0
   fi
   [ $rc -eq 0 ] || fail "gate exit $rc"
-  log "gate: fire"
+  log "gate: $GATE"
 fi
 
 # --- run
@@ -188,18 +246,27 @@ $CONTEXT"
     [ "$FORCE" != --force ] || export DORI_INCLUDE_MISSED=1
     mkdir -p "$WORKDIR"
     # Session logs are kept so agent-trace ships cron runs under their omo session id; 14 days is enough.
-    SESSIONS=$ROOT/sessions; mkdir -p "$SESSIONS"
+    mkdir -p "$SESSIONS"
     find "$SESSIONS" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} + 2>/dev/null
-    (cd "$WORKDIR" && with_timeout "$TIMEOUT" "$OMO" -p --session-dir "$SESSIONS" \
+    SESSION_ARGS=()
+    if [ "$ENGINE" = pi ]; then
+      SID=$("$ROOT/bin/node" -e 'console.log(crypto.randomUUID())') || fail "JOB_FAILED: session_id_failed"
+      SESSION_ARGS=(--session-id "$SID")
+      log "engine=pi session=$SID"
+      echo "engine=pi session=$SID in $SESSIONS" >>"$RUN.log"
+    fi
+    [ -z "$DRY" ] || export DORI_DRY_RUN_DIR=$DRY DORI_DRY_RUN_SANDBOX=$LIB/dry-run/sandbox DORI_CRON_ROOT=$ROOT GUARDRAIL_STATE=$DRY/guardrail
+    (cd "$WORKDIR" && with_timeout "$TIMEOUT" "$OMO" -p --session-dir "$SESSIONS" ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} \
         --model "$MODEL" --no-model-fallback --no-recommended-models ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} --append-system-prompt "$ROOT/lib/job-system.md" "$PROMPT" \
         </dev/null >"$OUT" 2>"$RUN.model-error"); rc=$?
     cat "$RUN.model-error" >>"$RUN.log"
+    [ -z "$SID" ] || SESSION_FILE=$(find "$SESSIONS" -name "*$SID*.jsonl" | head -n 1)
     # Confirmed publication uses stdout as the report, not as a log entry.
     if [ "$CONFIRM_SLACK" != 1 ]; then
       { echo "--- agent output ---"; cat "$OUT"; } >>"$RUN.log"
     fi
     if [ $rc -ne 0 ]; then
-      WHY=$("$ROOT/bin/node" "$ROOT/lib/model-selection.mjs" failure "$STATE" "$MODEL" "$rc" "$RUN.model-error")
+      WHY=$("$ROOT/bin/node" "$ROOT/lib/model-selection.mjs" failure "$MODELS" "$MODEL" "$rc" "$RUN.model-error")
       fail "${WHY:-agent failed; output/log retained; no automatic replay}"
     fi
     ;;
@@ -207,6 +274,10 @@ $CONTEXT"
 esac
 
 if head -n 1 "$OUT" | grep -q '^JOB_FAILED'; then fail "$(head -n 1 "$OUT" | cut -c1-300)"; fi
+if [ -n "$DRY" ]; then
+  [ -n "$(tr -d '[:space:]' <"$OUT")" ] || [ "$ALLOW_EMPTY" = 1 ] || fail "agent returned empty output"
+  dry_end ok "$(head -n 1 "$OUT" | grep '^JOB_PARTIAL' | cut -c1-300)"
+fi
 if [ "$JOB" = policy-review-daily ]; then
   "$ROOT/bin/node" "$ROOT/lib/policy-review-report.mjs" "$POLICY_REVIEW_INPUT" "$POLICY_REVIEW_DRAFT" \
     "$POLICY_REPORT" "$OUT" "$GATE_STATE" "$GATE_PENDING" "$POLICY_REVIEW_PO" 2>>"$RUN.log" || fail "JOB_FAILED: policy report finalization failed"
