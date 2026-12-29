@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 
 const cron = fileURLToPath(new URL('../', import.meta.url));
 
-test.each(['delayed', 'rejected', 'missing token'])('run-job confirms exactly one Slack post after %s', async scenario => {
+test.each([['delayed', 'omo'], ['rejected', 'omo'], ['missing token', 'omo'], ['rejected', 'pi'], ['missing token', 'pi']])('run-job confirms exactly one Slack post after %s on %s', async (scenario, engine) => {
   const root = await mkdtemp(join(tmpdir(), 'policy-review-runner-'));
   const job = 'policy';
   const dir = join(root, 'jobs', job);
@@ -30,8 +30,10 @@ test.each(['delayed', 'rejected', 'missing token'])('run-job confirms exactly on
     await writeFile(join(dir, 'job.env'), `KIND=${kind}\nTARGET=C0TEST\nCONFIRM_SLACK=1\nMODEL=${model}\n`);
     await writeFile(join(dir, 'message.txt'), `${report}\n`);
     await writeFile(join(dir, 'prompt.md'), 'Generate the policy report.');
-    await writeFile(join(state, 'model-selection.json'), JSON.stringify({verified: {[model]: Date.now()}, blocks: {}}));
-    await writeFile(join(root, 'omo'), `#!/bin/bash\nprintf '%s\\n' ${JSON.stringify(report)}\n`, {mode: 0o755});
+    await mkdir(join(state, 'pi'));
+    await writeFile(join(state, `${job}.engine`), engine);
+    await writeFile(join(state, engine === 'pi' ? 'pi/model-selection.json' : 'model-selection.json'), JSON.stringify({verified: {[model]: Date.now()}, blocks: {}}));
+    await writeFile(join(root, engine), `#!/bin/bash\nprintf '%s\\n' ${JSON.stringify(report)}\n`, {mode: 0o755});
     await writeFile(join(dir, 'gate'), `#!/bin/bash
 [ -f "$GATE_STATE" ] && exit 10
 printf '%s\\n' '{"posted":{"item":"2026-12-19T10:00:00Z"}}' > "$GATE_PENDING"
@@ -74,7 +76,7 @@ globalThis.fetch=async (url, opts)=>{
   }
 };`);
     const run = async (mode = 'found') => {
-      const env = {...process.env, TEST_MODE: mode, DORI_CRON_ROOT: root, DORI_OMO_BIN: join(root, 'omo'), DORI_SLACK_CONFIG: join(root, 'config.json'),
+      const env = {...process.env, TEST_MODE: mode, DORI_CRON_ROOT: root, DORI_OMO_BIN: join(root, 'omo'), DORI_PI_AGENT_BIN: join(root, 'pi'), DORI_SLACK_CONFIG: join(root, 'config.json'),
         IYEN_PRIVATE_DIR: join(root, 'absent'), BUN_OPTIONS: `--preload ${join(root, 'slack.mjs')}`};
       const child = Bun.spawn(['/bin/bash', join(cron, 'bin/run-job'), job], {env, stderr: 'inherit'});
       return {code: await child.exited, last: JSON.parse(await readFile(status, 'utf8'))};

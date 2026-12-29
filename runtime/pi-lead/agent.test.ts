@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { probeArgs } from "../../cron/lib/model-selection.mjs";
-import failLoudly, { jobArgs } from "./agent.ts";
+import failLoudly, { jobArgs, jobEnv } from "./agent.ts";
 
 const AGENT = fileURLToPath(new URL("./agent.ts", import.meta.url));
 
@@ -59,6 +59,16 @@ test("run-job's availability probe loses only what pi does not know", () => {
     [],
   );
   assert.equal(args.at(-1), "Reply exactly DORI_MODEL_OK");
+});
+
+test("no other login, provider or unknown tool gets in through a job's arguments or environment", () => {
+  const job = (...extra: string[]) => jobArgs(["-p", "--model", MODEL, ...extra, "write about --provider and --tools x"]);
+  assert.equal(job("--thinking", "high", "--tools", "read,bash").at(-1), "write about --provider and --tools x");
+  for (const extra of [["--api-key", "k"], ["--provider", "openai"], ["--provider=openai"], ["--models", "gpt*"], ["--agent-dir", "/x"], ["--model", MODEL]])
+    assert.throws(() => job(...extra), /a pi job cannot set/);
+  assert.throws(() => job("--tools", "read,browser"), /pi has no tool browser/);
+  const env = { HOME: "/h", ANTHROPIC_API_KEY: "a", CLAUDE_CODE_OAUTH_TOKEN: "b", OPENAI_API_KEY: "c", GEMINI_API_KEY: "d", AWS_PROFILE: "e", ANTHROPIC_BASE_URL: "f" };
+  assert.deepEqual(jobEnv(env), { HOME: "/h" });
 });
 
 test("a failed request ends the job with its reason", (t) => {
