@@ -204,8 +204,19 @@ if [ -x "$JD/gate" ] && [ "$FORCE" != "--force" ]; then
   log "gate: $GATE"
 fi
 
+# What the sandbox refused during this run, one "operation path" per line. Stats are left out where a disk tool makes
+# them in passing (measuring sizes stats the photo library and app containers) and nothing is read or missed. A stat of
+# a file inside Desktop, Documents or Downloads stays: a job looking for its input there would take it as absent.
+refused() { # $1=tag $2=start time $3=home
+  local seen
+  seen=$(/usr/bin/log show --start "$2" --style compact --predicate "sender == \"Sandbox\" AND eventMessage CONTAINS \"$1\"") || { echo "unknown: sandbox log unreadable"; return; }
+  printf '%s\n' "$seen" | sed -n 's/.*deny([0-9]*) \(file-.*\)/\1/p' |
+    grep -vxE "file-read-metadata $3/(Desktop|Documents|Downloads|(Pictures|Music|Movies|Library/Containers|Library/Application Support/AddressBook)(/.*)?)" | sort -u
+}
+
 # --- run
 OUT=$RUN.out
+BLOCKED=
 case $KIND in
   command)
     (cd "$WORKDIR" && with_timeout "$TIMEOUT" "${CMD[@]}" </dev/null >"$OUT" 2>>"$RUN.log"); rc=$?
@@ -257,11 +268,22 @@ $CONTEXT"
       log "engine=pi session=$SID"
       echo "engine=pi session=$SID in $SESSIONS" >>"$RUN.log"
     fi
+    # A dry run has its own sandbox around pi's commands, and sandboxes do not nest.
+    BOX=() BOX_TAG= BOX_HOME=${DORI_PROTECTED_HOME:-$HOME}
+    if [ "$ENGINE" = pi ] && [ -z "$DRY" ] && [ -x /usr/bin/sandbox-exec ]; then
+      BOX_TAG=dori-pi-$SID BOX_SINCE=$(date '+%F %T')
+      BOX=(/usr/bin/sandbox-exec -D "HOME=$BOX_HOME" -D "TAG=$BOX_TAG" -f "$LIB/pi-protected.sb")
+    fi
     [ -z "$DRY" ] || export DORI_DRY_RUN_DIR=$DRY DORI_DRY_RUN_SANDBOX=$LIB/dry-run/sandbox DORI_CRON_ROOT=$ROOT GUARDRAIL_STATE=$DRY/guardrail
-    (cd "$WORKDIR" && with_timeout "$TIMEOUT" "$OMO" -p --session-dir "$SESSIONS" ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} \
+    (cd "$WORKDIR" && with_timeout "$TIMEOUT" ${BOX[@]+"${BOX[@]}"} "$OMO" -p --session-dir "$SESSIONS" ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} \
         --model "$MODEL" --no-model-fallback --no-recommended-models ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} --append-system-prompt "$ROOT/lib/job-system.md" "$PROMPT" \
         </dev/null >"$OUT" 2>"$RUN.model-error"); rc=$?
     cat "$RUN.model-error" >>"$RUN.log"
+    if [ -n "$BOX_TAG" ] && [ $rc -eq 0 ]; then
+      sleep 2  # the kernel's reports reach the log a moment later
+      BLOCKED=$(refused "$BOX_TAG" "$BOX_SINCE" "$BOX_HOME")
+      [ -z "$BLOCKED" ] || { echo "--- refused by the sandbox ---"; printf '%s\n' "$BLOCKED"; } >>"$RUN.log"
+    fi
     [ -z "$SID" ] || SESSION_FILE=$(find "$SESSIONS" -name "*$SID*.jsonl" | head -n 1)
     # Confirmed publication uses stdout as the report, not as a log entry.
     if [ "$CONFIRM_SLACK" != 1 ]; then
@@ -289,6 +311,8 @@ PARTIAL=
 if head -n 1 "$OUT" | grep -q '^JOB_PARTIAL'; then
   PARTIAL=$(head -n 1 "$OUT" | cut -c1-300); tail -n +2 "$OUT" >"$OUT.body"; mv "$OUT.body" "$OUT"
 fi
+# A refused access fails the run even if the agent's answer does not mention it: it may have read an empty folder.
+[ -z "$BLOCKED" ] || BLOCKED="JOB_PARTIAL: protected_folder_blocked $(printf '%s' "$BLOCKED" | head -n 3 | tr '\n' ';' | cut -c1-200)"
 BODY=$(sed -e 's/[[:space:]]*$//' "$OUT")
 if [ -z "$BODY" ] && [ "$KIND" = agent ] && [ "$ALLOW_EMPTY" != 1 ]; then fail "agent returned empty output"; fi
 
@@ -297,6 +321,7 @@ if [ -n "$TARGET" ] && [ -n "$BODY" ] && [ "$BODY" != NO_REPLY ]; then
     [ -z "$PARTIAL" ] || fail "JOB_FAILED: partial policy report not published"
     confirmed_post "$OUT" "$GATE_PENDING"
     prune_logs
+    [ -z "$BLOCKED" ] || fail "$BLOCKED"
     exit 0
   fi
   SENT=$(slack_send "$TARGET" "$OUT" 2>>"$RUN.log") || fail "slack delivery to $TARGET failed"
@@ -308,6 +333,7 @@ if [ "$CONFIRM_SLACK" = 1 ] && [ -f "$GATE_PENDING" ]; then
     "$GATE_STATE" "$GATE_PENDING" || fail "JOB_FAILED: policy no-reply checkpoint invalid"
 fi
 if [ -f "$GATE_PENDING" ]; then mv "$GATE_PENDING" "$GATE_STATE" || fail "gate state commit failed"; fi
+PARTIAL=${PARTIAL:-$BLOCKED}
 if [ -n "$PARTIAL" ]; then
   log "partial delivery ts=$SENT"
   # A delivered body covers today's missed round, although the run is still reported as failed.
