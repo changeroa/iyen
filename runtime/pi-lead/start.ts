@@ -73,6 +73,8 @@ export function leadArgs(): string[] {
     ...piArgs(),
     // --no-extensions also turns off the built-in MCP support that connects what tools.ts registers.
     ...["-e", "builtin:mcp"],
+    // Loads the tools of a deferred server when the model asks for them.
+    ...["-e", "builtin:tool-search"],
     ...["--session-dir", join(BASE, "sessions"), "--continue"],
     ...["./extension.ts", "./guardrail.ts", "./prompt.ts", "./wake.ts", "./cell.ts", "./memory.ts", "./tools.ts", "./web.ts"].flatMap(extension),
     ...(settings().leadCompaction ? extension("./compaction/index.ts") : []),
