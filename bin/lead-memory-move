@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+// Moves the lead's memory repository, or takes it back. Stop the pi lead and both lead-memory jobs first.
+//   lead-memory-move [--to <dir>]   copies the repository with its .git to ~/.dori/memory/lead, compares both, and only when
+//                                   they are the same points leadMemory in config.json at the copy. The old one stays.
+//   lead-memory-move --back         brings the commits made since then to the old repository, then points leadMemory at it.
+// The change to config.json is the last step, so whatever fails before it leaves the lead with the repository it had.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { inboxDir, readJson, root, settings } from "../runtime/inbox.mjs";
+import { lives, readLease } from "../runtime/pi-lead/lease.ts";
+import { atomic, locked } from "../runtime/slack-common.mjs";
+
+const CONFIG = process.env.DORI_CONFIG ?? join(root, "config.json");
+const RECORD = join(root, "state/lead-memory-move.json");
+const JOB_LOCK = join(process.env.DORI_CRON_ROOT ?? join(root, "cron"), "locks/lead-memory.lock");
+
+const git = (repo, ...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 1 << 28 }).trim();
+
+function files(repo, dir = "") {
+  return readdirSync(join(repo, dir), { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (path === ".git") return [];
+    if (entry.isDirectory()) return files(repo, path);
+    const content = entry.isSymbolicLink() ? readlinkSync(join(repo, path)) : readFileSync(join(repo, path));
+    return [`${createHash("sha256").update(content).digest("hex")}  ${path}`];
+  }).sort();
+}
+function snapshot(repo) {
+  const changes = git(repo, "status", "--porcelain");
+  if (changes) throw new Error(`${repo} has changes that are not committed:\n${changes}`);
+  git(repo, "fsck", "--no-dangling");
+  return { head: git(repo, "rev-parse", "HEAD"), commits: Number(git(repo, "rev-list", "--count", "HEAD")), files: files(repo) };
+}
+const refs = (repo) => git(repo, "for-each-ref", "--format=%(refname) %(objectname)");
+function same(a, b) {
+  for (const key of ["head", "commits", "files"])
+    if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) throw new Error(`the two repositories differ in ${key}; config.json was not changed`);
+}
+const report = (name, { head, commits, files }) =>
+  console.log(`${name}: HEAD ${head}, ${commits} commits, ${files.length} files, sha256 of the list ${createHash("sha256").update(files.join("\n")).digest("hex")}, clean`);
+
+async function noLead() {
+  const lease = await readLease(inboxDir());
+  if (await lives(lease)) throw new Error(`the lead is running (pid ${lease.pid}); stop it first`);
+}
+/** Holds the lock run-job takes for both memory jobs, so none starts meanwhile. */
+async function withoutWriters(repos, work) {
+  await noLead();
+  mkdirSync(dirname(JOB_LOCK), { recursive: true });
+  try {
+    mkdirSync(JOB_LOCK);
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    throw new Error(`a memory job is running (${JOB_LOCK}); wait for it, or remove the lock if its pid is gone`);
+  }
+  try {
+    writeFileSync(join(JOB_LOCK, "pid"), `${process.pid}\n`);
+    await repos.reduceRight((inner, repo) => () => locked(join(repo, ".git/lead-memory"), inner), work)();
+  } finally {
+    rmSync(JOB_LOCK, { recursive: true, force: true });
+  }
+}
+async function pointAt(repo) {
+  await noLead();
+  await atomic(CONFIG, { ...settings(), leadMemory: repo });
+  console.log(`leadMemory: ${repo}`);
+}
+
+async function move(to) {
+  const from = settings().leadMemory;
+  if (!from) throw new Error(`leadMemory is not set in ${CONFIG}`);
+  if (!existsSync(join(from, ".git")) || !lstatSync(join(from, ".git")).isDirectory()) throw new Error(`${from} is not a repository with its own .git`);
+  if (existsSync(to)) throw new Error(`${to} already exists`);
+  await withoutWriters([from], async () => {
+    const before = snapshot(from);
+    report("before", before);
+    const copy = `${to}.moving`;
+    rmSync(copy, { recursive: true, force: true });
+    mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+    cpSync(from, copy, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+    rmSync(join(copy, ".git/lead-memory.d"), { recursive: true, force: true });
+    const after = snapshot(copy);
+    report("after", after);
+    same(before, after);
+    same(before, snapshot(from));
+    if (refs(from) !== refs(copy)) throw new Error("the two repositories differ in refs; config.json was not changed");
+    await noLead();
+    renameSync(copy, to);
+    await atomic(RECORD, { from, to, head: before.head, commits: before.commits, at: new Date().toISOString() });
+    await pointAt(to);
+  });
+}
+
+async function back() {
+  const record = readJson(RECORD);
+  if (!record) throw new Error(`no move is recorded in ${RECORD}`);
+  const { from, to } = record;
+  if (settings().leadMemory !== to) throw new Error(`leadMemory is not ${to}`);
+  await withoutWriters([to, from], async () => {
+    const moved = snapshot(to);
+    report("new", moved);
+    snapshot(from);
+    git(from, "fetch", "-q", to, "HEAD");
+    git(from, "merge", "-q", "--ff-only", "FETCH_HEAD");
+    const old = snapshot(from);
+    report("old", old);
+    same(moved, old);
+    await pointAt(from);
+  });
+  const kept = `${to}.back-${new Date().toISOString().replace(/\D/g, "").slice(0, 14)}`;
+  renameSync(to, kept);
+  renameSync(RECORD, `${RECORD}.back`);
+  console.log(`the other copy stays in ${kept}`);
+}
+
+const [option, value, ...rest] = process.argv.slice(2);
+try {
+  if (option === "--back" && value === undefined) await back();
+  else if ((option === undefined || (option === "--to" && value)) && !rest.length) await move(resolve(value ?? join(root, "memory/lead")));
+  else throw new Error("usage: lead-memory-move [--to <dir>] | --back");
+} catch (error) {
+  console.error(`lead-memory-move: ${error.message}`);
+  process.exitCode = 1;
+}

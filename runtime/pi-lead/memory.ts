@@ -7,6 +7,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { inboxDir, itemPath, list, readJson, settings } from "../inbox.mjs";
 import { assertLeadMay } from "../lead-mode.mjs";
 import { locked } from "../slack-common.mjs";
+import { linesAt, says } from "./conversation.ts";
 
 export type Note = { path: string; description: string; text: string };
 export type Change = { path: string; text?: string; old?: string; reason: string };
@@ -46,34 +47,163 @@ export function memorySection(repo: string): string {
   ].join("\n\n");
 }
 
+const git = (repo: string, ...args: string[]) => run("git", ["-C", repo, ...args]);
+const read = (file: string): string | null => (existsSync(file) ? readFileSync(file, "utf8") : null);
+async function put(file: string, content: string | null | undefined): Promise<void> {
+  if (content == null) return rm(file, { force: true });
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, content);
+}
+const alone = <T>(repo: string, work: () => Promise<T>): Promise<T> => locked(join(repo, ".git/lead-memory"), work);
+
 /** Writes, edits (`old` becomes `text`) or, without `text`, deletes one file and commits exactly that file. */
-export async function changeMemory(repo: string, { path, text, old, reason }: Change): Promise<string> {
+export async function changeMemory(repo: string, change: Change): Promise<string> {
   assertLeadMay("memory");
+  return alone(repo, () => commitChange(repo, change));
+}
+
+async function commitChange(repo: string, { path, text, old, reason }: Change): Promise<string> {
   if (!/^(?!.*\.\.)[^/.][^\0]*\.md$/.test(path)) throw new Error("path must be a .md file inside the memory");
   const file = join(repo, path);
-  return locked(join(repo, ".git/lead-memory"), async () => {
-    const before = existsSync(file) ? readFileSync(file, "utf8") : null;
-    if (before !== null && field(before, "read_only") === "true") throw new Error("this memory is read-only");
-    if (before === null && (old !== undefined || text === undefined)) throw new Error("no such memory");
-    if (old !== undefined && before?.split(old).length !== 2) throw new Error("old must occur exactly once");
-    const after = old === undefined || text === undefined ? text : before?.replace(old, () => text);
-    if (after !== undefined && !field(after, "description")) throw new Error("a description in the front matter is required");
-    const put = async (content: string | null | undefined) => {
-      if (content == null) return rm(file, { force: true });
-      await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, content);
+  const before = read(file);
+  if (before !== null && field(before, "read_only") === "true") throw new Error("this memory is read-only");
+  if (before === null && (old !== undefined || text === undefined)) throw new Error("no such memory");
+  if (old !== undefined && before?.split(old).length !== 2) throw new Error("old must occur exactly once");
+  const after = old === undefined || text === undefined ? text : before?.replace(old, () => text);
+  if (after !== undefined && !field(after, "description")) throw new Error("a description in the front matter is required");
+  await put(file, after);
+  try {
+    await git(repo, "add", "--", path);
+    await git(repo, "commit", "-q", "-m", reason, "--", path);
+  } catch (error) {
+    await put(file, before);
+    await git(repo, "reset", "-q", "--", path);
+    throw error;
+  }
+  return (await git(repo, "rev-parse", "--short", "HEAD")).stdout.trim();
+}
+
+/** Where a scheduled job got something: one entry of a lead session, and for the owner's own words the exact sentence. */
+export type Source = { by: "owner" | "other"; session: string; ts: string; item?: string; quote?: string };
+/** `text` is added to the file, or takes the place of `old`. `from` names the memory files it is based on; `merge` deletes those once it is saved. */
+export type JobChange = {
+  path: string;
+  description?: string;
+  old?: string;
+  text: string;
+  reason: string;
+  sources?: Source[];
+  from?: string[];
+  merge?: boolean;
+};
+
+const SECRETS = [
+  /\b(?:xox[a-z]|xapp|gh[opsur]|github_pat|glpat|npm|sk|rk|pk|lin_api|AIza|hf|ntn|secret)[-_][\w-]{10,}/,
+  /\bAIza[\w-]{20,}|\bA[KS]IA[0-9A-Z]{16}\b|\beyJ[\w-]{8,}\.[\w-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY/,
+  /\bBearer\s+[\w.~+/=-]{12,}/i,
+  /[?&](?:token|key|secret|sig|signature|password|code|auth)=[^&\s]{6,}/i,
+  /(?:password|passwd|secret|token|api[_ -]?key|비밀번호|암호|토큰|비밀값|인증키)["'`]?\s*(?:[:=]|은|는|이|가)?\s*["'`]?(?=[\x21-\x7e]*\d)[\x21-\x7e]{6,}/i,
+  /\b(?=\w*[a-z])(?=\w*[A-Z])(?=\w*\d)\w{32,}\b/,
+  /\b(?![0-9a-f]{40}\b)[0-9a-f]{32,}\b/i,
+];
+const FINANCIAL = [
+  /\b\d{4}([ -]?)\d{4}\1\d{4}\1\d{4}\b|\b3[47]\d{2}[ -]?\d{6}[ -]?\d{5}\b/,
+  /\b\d{6}-[1-8]\d{6}\b/,
+  /(?:계좌|통장|카드|은행|뱅크|account|card|iban)[^\n]{0,30}?\d(?:[ -]?\d){8,}/i,
+];
+/** Something shaped like a secret, or like a card, account or resident number. */
+export function sensitive(text: string): boolean {
+  const undated = text.normalize("NFC").replace(/\b20\d\d-\d\d-\d\d\b/g, "");
+  const accounts = undated.match(/\b\d{2,6}(?:-\d{2,8}){2,3}\b/g) ?? [];
+  return [...SECRETS, ...FINANCIAL].some((shape) => shape.test(undated)) || accounts.some((found) => found.replace(/\D/g, "").length >= 10);
+}
+
+const SOURCE = /^\s*(?:[-*]\s*)?출처\s*[:\uFF1A].*$/gm;
+const sourceLines = (text: string): string[] => text.match(SOURCE) ?? [];
+const WRITERS = {
+  owner: "회장님 메시지를 보고 정리함(말씀 그대로가 아님)",
+  other: "다른 사람의 글(회장님 말씀 아님)",
+  lead: "이연의 글(회장님 말씀 아님)",
+};
+
+/** The line a source becomes. Who said it comes from the session and the inbox, never from the job. */
+async function sourceLine({ by, session, ts, item, quote }: Source): Promise<string> {
+  const lines = (await linesAt(session, ts)).filter((line) => !item || line.item === item);
+  if (!lines.length) throw new Error(`no message at ${session} ${ts} ${item ?? ""}`);
+  const at = (line: { item?: string }) => `(세션 ${session}, ${ts}${line.item ? `, ${line.item}` : ""})`;
+  if (by !== "owner") {
+    if (new Set(lines.map(({ speaker }) => speaker)).size > 1) throw new Error("this entry holds several messages: name the item");
+    return `  - 출처: ${WRITERS[lines[0].speaker]} ${at(lines[0])}`;
+  }
+  if (!quote || quote.length > 500) throw new Error("the owner's words need a quote of at most 500 characters");
+  const said = lines.find((line) => line.speaker === "owner" && says(line.text, quote));
+  if (!said) throw new Error("the owner did not write this there. Quote whole sentences exactly, not words the owner passes on, or use by: other");
+  return `  - 출처: 회장님 말씀 "${quote.replace(/\s+/g, " ").trim()}" ${at(said)}`;
+}
+
+async function jobChange(repo: string, change: JobChange): Promise<Change> {
+  const { path, description, old, reason, sources = [], from = [], merge } = change;
+  const text = change.text?.trimEnd();
+  if (!text?.trim() || !reason?.trim()) throw new Error("text and reason are required");
+  if (!/^(notes|people)\/[^/]/.test(path)) throw new Error("a job may only change notes/ and people/");
+  if ([path, text, reason, description ?? "", ...sources.map(({ quote }) => quote ?? "")].some(sensitive))
+    throw new Error("this looks like a secret or a financial number and is not saved");
+  if (!sources.length && !from.length) throw new Error("sources (or, for text made from memory files, from) are required");
+  const missing = from.find((name) => name === path || !readNotes(repo, 0).some((note) => note.path === name));
+  if (missing) throw new Error(`no such other memory: ${missing}`);
+  if (merge && !(from.length && from.every((name) => name.startsWith("notes/")))) throw new Error("merge needs files under notes/ in from");
+  const kept = sourceLines(old ?? "");
+  if (sourceLines(text).some((line) => !kept.includes(line))) throw new Error("do not write 출처 lines; give sources");
+  if (old === undefined && readNotes(repo).some((note) => note.text.includes(text) && !(merge && from.includes(note.path)))) throw new Error("this is already saved");
+  const merged = merge ? from.flatMap((name) => sourceLines(readFileSync(join(repo, name), "utf8"))) : [];
+  const lines = [
+    ...[...kept, ...merged].filter((line) => !text.includes(line)),
+    ...(await Promise.all(sources.map(sourceLine))),
+    ...(from.length ? [`  - 출처: ${merge ? "합친 기억" : "기억 대조"} ${from.join(", ")}`] : []),
+  ];
+  const entry = [text, ...new Set(lines)].join("\n");
+  if (old !== undefined) return { path, old, text: old.endsWith("\n") ? `${entry}\n` : entry, reason };
+  const before = read(join(repo, path));
+  if (before !== null) return { path, text: `${before.trimEnd()}\n${entry}\n`, reason };
+  if (!description?.trim()) throw new Error("a new file needs a description");
+  return { path, text: `---\ndescription: ${description.replace(/\s+/g, " ").trim()}\n---\n${entry}\n`, reason };
+}
+
+/**
+ * What a scheduled job may do: add or correct entries whose source is checked here, and merge files. Each change is one
+ * commit, a merged file is deleted in a commit after the one that saves the merged text, and one refusal undoes them all.
+ */
+export async function changeAsJob(repo: string, changes: JobChange[]): Promise<string[]> {
+  assertLeadMay("memory");
+  return alone(repo, async () => {
+    const head = async () => (await git(repo, "rev-parse", "HEAD")).stdout.trim();
+    const start = await head();
+    const before = new Map<string, string | null>();
+    const commits: string[] = [];
+    let last = start;
+    const commit = async (change: Change) => {
+      if (!before.has(change.path)) before.set(change.path, read(join(repo, change.path)));
+      commits.push(await commitChange(repo, change));
+      last = await head();
     };
-    const git = (...args: string[]) => run("git", ["-C", repo, ...args]);
-    await put(after);
-    try {
-      await git("add", "--", path);
-      await git("commit", "-q", "-m", reason, "--", path);
-    } catch (error) {
-      await put(before);
-      await git("reset", "-q", "--", path);
-      throw error;
-    }
-    return (await git("rev-parse", "--short", "HEAD")).stdout.trim();
+    for (const [index, change] of changes.entries())
+      try {
+        const saved = await jobChange(repo, change);
+        await commit(saved);
+        if (!change.merge) continue;
+        const stored = (await git(repo, "show", `HEAD:${change.path}`)).stdout;
+        if (stored !== read(join(repo, change.path))) throw new Error("the merged text was not saved");
+        for (const path of change.from ?? []) await commit({ path, reason: `${change.reason} (${change.path}에 합침)` });
+      } catch (error) {
+        const undone = last === (await head());
+        if (undone && last !== start) {
+          await git(repo, "reset", "-q", "--soft", start);
+          for (const [path, content] of before) await put(join(repo, path), content);
+          await git(repo, "reset", "-q", "--", ...before.keys());
+        }
+        throw new Error(`change ${index + 1} refused, ${undone ? "nothing was saved" : `saved before it: ${commits.join(" ")}`}: ${(error as Error).message}`);
+      }
+    return commits;
   });
 }
 
@@ -185,5 +315,5 @@ export default function memory(pi: Pick<ExtensionAPI, "on" | "registerTool">): v
   });
 }
 
-// Scheduled tidying changes memory the same way the lead does:  node runtime/pi-lead/memory.ts < change.json
-if (import.meta.main) console.log(await changeMemory(memoryRepo(), JSON.parse(readFileSync(0, "utf8"))));
+// The same checked changes by hand, one or a list:  node runtime/pi-lead/memory.ts < changes.json
+if (import.meta.main) console.log((await changeAsJob(memoryRepo(), [JSON.parse(readFileSync(0, "utf8"))].flat())).join("\n"));

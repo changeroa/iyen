@@ -100,7 +100,7 @@ test("the command used by scheduled tidying commits a change from its input", as
   const { repo, git, read } = await setup(t);
   const config = join(repo, ".git/config.json");
   await writeFile(config, JSON.stringify({ leadMemory: repo }));
-  const input = JSON.stringify({ path: "notes/new.md", text: note("new", "fact"), reason: "tidy" });
+  const input = JSON.stringify({ path: "notes/new.md", description: "new", text: "- fact", reason: "tidy", from: ["notes/deploy.md"] });
   const command = fileURLToPath(new URL("./memory.ts", import.meta.url));
   execFileSync(process.execPath, [command], { input, env: { ...process.env, DORI_CONFIG: config }, stdio: "pipe" });
   assert.match(await read("notes/new.md"), /fact/);

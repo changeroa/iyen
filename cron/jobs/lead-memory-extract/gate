@@ -1,0 +1,3 @@
+#!/bin/bash
+# Fires once the lead's conversation has been quiet for 10 minutes and holds something new (check.mjs).
+exec "${DORI_CRON_ROOT:-/Users/iyen/.dori/cron}/bin/node" "$(cd "$(dirname "$0")" && pwd -P)/check.mjs"
