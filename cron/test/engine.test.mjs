@@ -8,7 +8,9 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 // On macOS each pi run ends by reading the sandbox's reports from the system log.
-setDefaultTimeout(30000);
+// Where the sandbox log never shows the run's own mark (GitHub's macOS runners), run-job waits about 20 seconds for it
+// after each pi run, and some tests here run pi twice.
+setDefaultTimeout(90000);
 const cron = fileURLToPath(new URL('../', import.meta.url));
 const node = Bun.which('node');
 const sandbox = join(cron, 'lib/dry-run/sandbox');
@@ -98,6 +100,40 @@ echo NO_REPLY
   await f.engine('omo');
   expect(f.run([], {...env, REACH: '1'}).code).toBe(0);
   expect(readFileSync(join(f.root, 'omo.read'), 'utf8')).toBe('keptopen');
+});
+
+test.skipIf(process.platform !== 'darwin')('a log that does not answer is noted, and the run fails only on a refusal it names', async () => {
+  const f = await fixture();
+  const home = join(realpathSync(f.root), 'home');
+  await mkdir(join(home, 'Downloads'), {recursive: true});
+  await writeFile(join(home, 'Downloads/file'), 'kept');
+  await writeFile(join(f.root, 'hostile'), `[ -z "$REACH" ] || cat ${home}/Downloads/file >&2`);
+  await writeFile(join(f.root, 'pi'), `#!/bin/sh
+case " $* " in *" --no-tools "*) echo DORI_MODEL_OK; exit ;; esac
+/bin/sh ${f.root}/hostile
+echo NO_REPLY
+`, {mode: 0o755});
+  const env = {DORI_PROTECTED_HOME: home, DORI_LOG_BIN: '/usr/bin/false'};
+  await f.engine('pi');
+  expect(f.run([], env).code).toBe(0);
+  expect(f.json('state/check.last.json')).toMatchObject({status: 'ok', detail: 'REFUSAL_UNCHECKED'});
+  expect(readFileSync(join(f.root, 'logs/check/run.log'), 'utf8')).toContain('[check] REFUSAL_UNCHECKED');
+  expect(f.run([], {...env, REACH: '1'}).code).toBe(1);
+  expect(f.json('state/check.last.json').detail).toContain(`said ${home}/Downloads/file`);
+});
+
+test.skipIf(process.platform !== 'darwin')('a dry run is kept out of the same folders and fails on it', async () => {
+  const f = await fixture();
+  const home = join(realpathSync(f.root), 'home');
+  await mkdir(join(home, 'Downloads'), {recursive: true});
+  await writeFile(join(home, 'Downloads/file'), 'kept');
+  await writeFile(join(f.root, 'hostile'), `cat ${home}/Downloads/file; echo tried`);
+  const r = f.run(['--dry-run'], {DORI_PROTECTED_HOME: home, HOSTILE: join(f.root, 'hostile')});
+  expect(readFileSync(join(f.root, 'hostile.out'), 'utf8')).not.toContain('kept');
+  expect(r.code).toBe(1);
+  const summary = JSON.parse(readFileSync(r.out, 'utf8'));
+  expect(summary.status).toBe('fail');
+  expect(summary.detail).toContain(`${home}/Downloads/file`);
 });
 
 test('pi starts on a machine whose job PATH has no node', async () => {
