@@ -63,7 +63,7 @@ async function runLaunch(rest: string[]) {
   let policy: unknown;
   try {
     // policy-runtime/spawn-policy.json from the trusted agent-team checkout, generated from the machine limit table in
-    // policies/iyeon-operations.md (agent-team CI keeps them equal). The numbers are never copied here.
+    // policies/iyen-operations.md (agent-team CI keeps them equal). The numbers are never copied here.
     const path = process.env["IYEN_SPAWN_POLICY"];
     if (!path) throw new Error("No policy path");
     policy = JSON.parse(await readFile(path, "utf8"));

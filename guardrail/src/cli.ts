@@ -26,7 +26,7 @@ const { values: v } = parseArgs({
 
 if (cmd === "gate") {
   const argv = rest.slice(dash + 1);
-  const verdicts = gate({ subject: principal(v.subject ?? process.env.GUARDRAIL_SUBJECT ?? "iyeon"), argv, repo: v.repo, cwd: process.cwd(), channel: v.channel ?? process.env.GUARDRAIL_CHANNEL });
+  const verdicts = gate({ subject: principal(v.subject ?? process.env.GUARDRAIL_SUBJECT ?? "iyen"), argv, repo: v.repo, cwd: process.cwd(), channel: v.channel ?? process.env.GUARDRAIL_CHANNEL });
   const msg = explain(verdicts);
   if (msg) console.error(msg);
   if (process.env.GUARDRAIL_DRY_RUN) console.log(JSON.stringify(verdicts.map((x) => ({ action: x.action, resource: x.resource.id, ...x.result }))));

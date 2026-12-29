@@ -47,7 +47,7 @@ export interface Rule {
   message?: string;
 }
 
-// Written only by Iyeon through `guardrail approve`, after the permalink author is checked against Slack.
+// Written only by Iyen through `guardrail approve`, after the permalink author is checked against Slack.
 export interface Approval {
   id: string;
   action: string;

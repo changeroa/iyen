@@ -1,5 +1,5 @@
 import {enqueue,list,slackSource} from './inbox.mjs';
-// IYEN-91: register a new bot and verify it reaches Iyeon through the running adapter.
+// IYEN-91: register a new bot and verify it reaches Iyen through the running adapter.
 // Register (the only way to add a bot): ~/.dori/bin/slack bot-add <botUserId> --by <who> [--window <seconds, default 120>]
 //  --by is the audit record: who approved (the person who runs the bot) plus the link to that confirmation.
 //  backs up the config, appends the id to trustedBotUserIds, restarts the adapter if it has not loaded the id,

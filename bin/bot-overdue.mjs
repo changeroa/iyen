@@ -35,7 +35,7 @@ for(const l of tq.stdout.split("\n").filter(Boolean)){
  const turns=turnsByKey.get(t.key)??[];turns.push(t);turnsByKey.set(t.key,turns);
 }
 const roleOf=Object.fromEntries(Object.entries(users).map(([k,v])=>[v,k]));
-const IYEN=idOf('iyeon','slack'),OWNER=idOf('owner','slack');
+const IYEN=idOf('iyen','slack'),OWNER=idOf('owner','slack');
 // 결과를 알린 답(IYEN-64): 링크·파일이 있거나, 사과 머리말을 뺀 본문에 과거형 보고가 있으면 결과. 약속(할게요)·진행 중만이면 길이와 상관없이 접수.
 // 링크는 요청과 같은 키(IYEN-번호·PR 번호·커밋 SHA)가 답에 있을 때만, 과거형은 접수·사과 표현을 뺀 뒤에만 결과로 본다(PO 2026-12-21).
 const refKeys=t=>new Set((withoutSessionLine(t).match(/IYEN-\d+|#\d+|pull\/\d+|\b[0-9a-f]{7,40}\b/gi)||[]).map(s=>s.toLowerCase().replace('pull/','#')));

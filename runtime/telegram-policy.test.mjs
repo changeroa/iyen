@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {route,pairingUser,groupRecord,attachments,isAudio,EVENT_RE} from './telegram-policy.mjs';
-const cfg={enabled:true,ownerUserIds:['111'],pairingCode:'abc123XYZ',selfUserId:'900',botUsername:'iyeon_iyen_bot'};
+const cfg={enabled:true,ownerUserIds:['111'],pairingCode:'abc123XYZ',selfUserId:'900',botUsername:'iyen_ai_bot'};
 const msg=(o={})=>({update_id:1,message:{message_id:7,date:1796051400,chat:{id:111,type:'private'},from:{id:111,first_name:'재표',is_bot:false},text:'안녕',...o}});
 test('owner private message becomes owner event',()=>{
  const e=route(msg(),cfg);
@@ -17,7 +17,7 @@ test('non-owner, bot, uncalled group message and disabled runtime are dropped',(
 });
 test('group message that calls the bot becomes an event for any member',()=>{
  const room={chat:{id:-100,type:'supergroup',title:'vyv'},from:{id:222,first_name:'입주자',is_bot:false}};
- const e=route(msg({...room,text:'@iyeon_iyen_bot 안녕'}),cfg);
+ const e=route(msg({...room,text:'@iyen_ai_bot 안녕'}),cfg);
  assert.deepEqual([e.id,e.owner,e.group],['telegram--100-7',false,'vyv']);
  assert.equal(route(msg({...room,text:'답장',reply_to_message:{message_id:3,from:{id:900}}}),cfg).owner,false);
  assert.equal(route(msg({...room,text:'그냥 대화'}),cfg),null);
@@ -31,7 +31,7 @@ test('every human group message is logged, private and bot messages are not',()=
 test('pairing accepts only exact code in private /start',()=>{
  const stranger={from:{id:999,is_bot:false},chat:{id:999,type:'private'}};
  assert.equal(pairingUser(msg({...stranger,text:'/start abc123XYZ'}),cfg),'999');
- assert.equal(pairingUser(msg({...stranger,text:'/start@iyeon_iyen_bot abc123XYZ'}),cfg),'999');
+ assert.equal(pairingUser(msg({...stranger,text:'/start@iyen_ai_bot abc123XYZ'}),cfg),'999');
  assert.equal(pairingUser(msg({...stranger,text:'/start abc123XYy'}),cfg),null);
  assert.equal(pairingUser(msg({...stranger,text:'/start'}),cfg),null);
  assert.equal(pairingUser(msg({...stranger,text:'abc123XYZ'}),cfg),null);

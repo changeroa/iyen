@@ -54,7 +54,7 @@ for (const [tool, input] of [
   const verdict = (await h.call(tool, input)) as { block: boolean; reason: string };
   assert.equal(verdict.block, true);
   assert.match(verdict.reason, /do not delete/);
-  assert.match(await h.log(), /"rule":"no-delete","subject":"iyeon"/);
+  assert.match(await h.log(), /"rule":"no-delete","subject":"iyen"/);
 });
 
 for (const stage of ["warn", "record"])

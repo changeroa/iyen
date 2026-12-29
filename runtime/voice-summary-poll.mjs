@@ -1,7 +1,7 @@
-// Polls Iyeon voice call summaries and prints one line per new summary for the Dori lead.
+// Polls Iyen voice call summaries and prints one line per new summary for the Dori lead.
 // The lead posts each summary to Slack and then acks it; this script never acks.
 import {readFile,writeFile} from 'node:fs/promises';
-const {id,secret}=JSON.parse(await readFile('/Users/iyen/.dori/secrets/iyeon-voice-summaries.json','utf8'));
+const {id,secret}=JSON.parse(await readFile('/Users/iyen/.dori/secrets/iyen-voice-summaries.json','utf8'));
 const seen=new Set();
 for(;;){
  try{

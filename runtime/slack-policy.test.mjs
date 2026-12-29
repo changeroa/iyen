@@ -48,7 +48,7 @@ test('channel-scoped owner and guest work apply only in their channel',()=>{
  assert.equal(isOwner(c,'CTO','C1'),true);assert.equal(isOwner(c,'CTO','D1'),false);assert.equal(isOwner(c,'OWNER','D1'),true);
 });
 
-test('trusted role bots reach Iyeon only by mentioning her, without owner privileges',()=>{const c={...cfg,trustedBotUserIds:['RB']};const b={...event,user:'RB',bot_id:'B1'};const r=route(b,c);assert.ok(r);assert.equal(r.owner,false);assert.equal(route({...b,text:'hi'},c),null);assert.equal(route({...b,user:'OTHER'},c),null);assert.equal(route(b,cfg),null);});
+test('trusted role bots reach Iyen only by mentioning her, without owner privileges',()=>{const c={...cfg,trustedBotUserIds:['RB']};const b={...event,user:'RB',bot_id:'B1'};const r=route(b,c);assert.ok(r);assert.equal(r.owner,false);assert.equal(route({...b,text:'hi'},c),null);assert.equal(route({...b,user:'OTHER'},c),null);assert.equal(route(b,cfg),null);});
 
 test('untrusted bot notice: allowed-channel calls only, one id per bot per KST day, never for trusted bots',()=>{
  const c={...cfg,nameCallChannels:['C1'],trustedBotUserIds:['RB']};const b={...event,user:'NB',bot_id:'B9'};const day=new Date('2026-12-16T14:00:00Z');
