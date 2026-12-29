@@ -8,7 +8,9 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 // On macOS each pi run ends by reading the sandbox's reports from the system log.
-setDefaultTimeout(30000);
+// Where the sandbox log never shows the run's own mark (GitHub's macOS runners), run-job waits about 20 seconds for it
+// after each pi run, and some tests here run pi twice.
+setDefaultTimeout(90000);
 const cron = fileURLToPath(new URL('../', import.meta.url));
 const node = Bun.which('node');
 const sandbox = join(cron, 'lib/dry-run/sandbox');
