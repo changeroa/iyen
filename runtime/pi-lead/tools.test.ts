@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -19,15 +19,17 @@ async function load(t: TestContext, mcp?: object) {
   await mkdir(join(home, ".omo/agent"), { recursive: true });
   if (mcp) await writeFile(join(home, ".omo/agent/mcp.json"), JSON.stringify(mcp));
   const servers: Record<string, object> = {};
-  let discover: () => object = () => ({});
+  const handlers: Record<string, () => object> = {};
+  const connected: { name: string }[] = [];
   tools({
-    on: (_name: string, handler: typeof discover) => (discover = handler),
+    on: (name: string, handler: () => object) => (handlers[name] = handler),
     registerMcpServer: (name: string, config: object) => (servers[name] = config),
-  } as never);
-  return { home, servers, discover: () => discover() };
+    getAllTools: () => connected,
+  } as never, 300);
+  return { home, servers, connected, handlers, discover: () => handlers.resources_discover() };
 }
 
-test("only Skillar is registered, read-only, with its tools declared to the model", async (t) => {
+test("Skillar is registered, read-only, with its tools declared to the model", async (t) => {
   const { servers } = await load(t, {
     mcpServers: {
       skillar: { type: "http", url: "https://example.com/mcp", auth: "oauth", oauth: { scopes: ["skills:read"] } },
@@ -43,4 +45,30 @@ test("a lead without an MCP file still finds the shared and the memory skills", 
   const { home, servers, discover } = await load(t);
   assert.deepEqual(servers, {});
   assert.deepEqual(discover(), { skillPaths: [join(home, ".agents/skills"), join(home, "memory/skills")] });
+});
+
+test("stylegallery and excalidraw are loaded on demand, with stylegallery pinned", async (t) => {
+  const { servers } = await load(t, {
+    mcpServers: {
+      stylegallery: { command: "npx", args: ["-y", "--package", "stylegallery", "stylegallery-mcp"] },
+      excalidraw: { command: "/bin/bash", args: ["excalidraw"] },
+    },
+  });
+  assert.deepEqual(Object.keys(servers), ["stylegallery", "excalidraw"]);
+  const { stylegallery, excalidraw } = servers as Record<string, { args: string[]; exposure: string }>;
+  assert.deepEqual(stylegallery.args, ["-y", "--package", "stylegallery@0.1.20", "stylegallery-mcp"]);
+  assert.equal(stylegallery.exposure, "deferred");
+  assert.equal(excalidraw.exposure, "deferred");
+});
+
+test("the record says which server connected and which did not", async (t) => {
+  const { home, connected, handlers } = await load(t, { mcpServers: { stylegallery: { command: "a" }, excalidraw: { command: "b" } } });
+  connected.push({ name: "mcp__stylegallery__list" });
+  handlers.session_start();
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  const lines = (await readFile(join(home, ".dori/state/pi-mcp.log"), "utf8")).trim().split("\n");
+  assert.deepEqual(lines.map((line) => line.replace(/^\S+ /, "")), [
+    "stylegallery connected, 1 tools",
+    "excalidraw failed, no tools after 0.3s",
+  ]);
 });
