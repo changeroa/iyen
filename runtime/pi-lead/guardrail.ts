@@ -17,7 +17,7 @@ function shellIn(toolName: string, input: Record<string, unknown>): string | und
 export function checkCommand(shell: string, cwd: string, env: NodeJS.ProcessEnv = process.env): Verdict {
   try {
     const verdicts = gate({
-      subject: principal(env.GUARDRAIL_SUBJECT || "iyeon"),
+      subject: principal(env.GUARDRAIL_SUBJECT || "iyen"),
       shell,
       cwd,
       channel: env.GUARDRAIL_CHANNEL,

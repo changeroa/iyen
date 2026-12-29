@@ -94,7 +94,7 @@
     "bot-dev": {
       "slack": "U0TEST00036"
     },
-    "iyeon": {
+    "iyen": {
       "slack": "U0TEST00037",
       "discord": "1000000000000000038",
       "telegram": "1000000039"
@@ -144,7 +144,7 @@
     "schedule-b-channel": {
       "discord": "1000000000000000056"
     },
-    "iyeon-mention": {
+    "iyen-mention": {
       "discord": "1000000000000000057"
     },
     "dat-general-channel": {
@@ -153,7 +153,7 @@
     "dat-owner": {
       "slack": "U0TEST00059"
     },
-    "dat-iyeon": {
+    "dat-iyen": {
       "slack": "U0TEST00060"
     },
     "dat-workspace": {

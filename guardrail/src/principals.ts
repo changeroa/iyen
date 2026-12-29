@@ -9,13 +9,15 @@ export const PRINCIPALS: Principal[] = [
   { id: "seungwoo", kind: "human", level: "trusted", slack: ["@seungwoo"], channels: { [DAEHWABANG]: "owner-equivalent" } },
   { id: "seongsu", kind: "human", level: "trusted", slack: ["@seongsu"] },
   { id: "guest", kind: "human", level: "guest", channels: { [DAEHWABANG]: "guest-worker" } },
-  { id: "iyeon", kind: "lead", level: "agent" },
+  { id: "iyen", kind: "lead", level: "agent" },
   ...["po", "pm", "plan", "design", "dev"].map((role): Principal => ({ id: `role:${role}`, kind: "role-bot", level: "agent", role })),
 ];
 
 // Inbound Slack IDs reach these functions as role names through guardrail.principal / guardrail.channel.
 export const principal: (id: string) => Principal = joinPoint("guardrail.principal", (id: string) => principalOf(id));
 function principalOf(id: string): Principal {
+  // A machine that has not changed yet still says the former id (IYEN-307); removed once every machine has changed.
+  if (id === "iyeon") id = "iyen";
   const p = PRINCIPALS.find((x) => x.id === id);
   if (p) return p;
   if (id.startsWith("slack:")) return PRINCIPALS.find((x) => x.slack?.includes(id.slice(6))) ?? { ...principal("guest"), id };
