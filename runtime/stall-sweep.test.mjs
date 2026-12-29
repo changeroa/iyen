@@ -91,9 +91,10 @@ function setup(t,h={}){
   const query=new URL(url).searchParams,root=query.get('ts');
   const all=h.threads?h.threads[root]:h.messages;
   if(!all)return Response.json({ok:false,error:'thread_not_found'});
-  const page=Number(query.get('cursor')??0),size=h.page??200;
-  const next=page+size<all.length?String(page+size):'';
-  return Response.json({ok:true,messages:all.slice(page,page+size),response_metadata:{next_cursor:next}});
+  // As Slack does past one page: the newest replies come first and every page starts with the root again.
+  const page=Number(query.get('cursor')??0),size=(h.page??200)-1,[first,...replies]=all,end=replies.length-page*size;
+  const next=end>size?String(page+1):'';
+  return Response.json({ok:true,messages:[first,...replies.slice(Math.max(0,end-size),end)],response_metadata:{next_cursor:next}});
  };
  h.at=async(minute,{description='',labels=[]}={})=>{
   const now=min(minute);Date.now=()=>now;
@@ -183,9 +184,25 @@ test('lost, broken or old state: every stop is reported at most once more, never
  }
 });
 
+const DAYS4=-4*24*60;
+const NEXT=`<@${PO}> 검토 부탁드립니다.`;
+// Root and two old posts fill the older page; `recent` and one more fill the newer one.
+const long=(older,recent)=>[post(DAYS4-30,HUMAN,'해줘'),post(DAYS4-20,BOT,NEXT),older,post(-20,HUMAN,'계속해 주세요'),recent];
+
 test('the newest post counts in a thread longer than one Slack page',async t=>{
- const h=setup(t,{page:1,messages:[STOPPED,post(-1,BOT,`<@${PO}> 검토 부탁드립니다.`)]});
+ const h=setup(t,{page:3,messages:long(post(DAYS4,BOT,NEXT),post(-7,BOT,NEXT))});
  assert.equal(await h.at(0),null);
+});
+
+test('a newest bot post without a next owner is reported although an older page ends with a handoff',async t=>{
+ const h=setup(t,{page:3,messages:long(post(DAYS4,BOT,NEXT),post(-7,BOT,'정리했습니다.'))});
+ assert.match(await h.at(0),/without a next owner$/);
+});
+
+test('three or more pages are judged by time and the repeated root counts once',async t=>{
+ const h=setup(t,{page:2,messages:long(post(DAYS4,BOT,NEXT),post(-7,BOT,NEXT))});
+ assert.equal(await h.at(0),null);
+ assert.match(await h.at(30),/no message for 37 min while In Progress$/);
 });
 
 test('oracle-1 is asked for all three records in one command that succeeds without the files',()=>{
@@ -212,7 +229,7 @@ test('the quiet clock covers To Do, Ready and In Progress, not 검수 or Backlog
 });
 
 test('a quiet Ready ticket is alerted once, after its running turn ends',async t=>{
- const h=setup(t,{issueState:'Ready',messages:[post(-31,BOT,HANDOFF)],active:turnIn(ROOT,{startedAt:NOW})});
+ const h=setup(t,{issueState:'Ready',messages:[post(-31,BOT,NEXT)],active:turnIn(ROOT,{startedAt:NOW})});
  assert.equal(await h.at(0),null);
  h.active=null;h.turns=[{key:KEY,endedAt:min(1)}];
  assert.match(await h.at(30),/no message for 61 min while Ready$/);
@@ -220,17 +237,17 @@ test('a quiet Ready ticket is alerted once, after its running turn ends',async t
 });
 
 test('the 결정 대기 label keeps a quiet Ready ticket out',async t=>{
- const h=setup(t,{issueState:'Ready',messages:[post(-31,BOT,HANDOFF)]});
+ const h=setup(t,{issueState:'Ready',messages:[post(-31,BOT,NEXT)]});
  assert.equal(await h.at(0,{labels:[{id:WAIT_LABEL_ID}]}),null);
 });
 
 test('an unexpired stall-hold-until keeps a quiet Ready ticket out',async t=>{
- const h=setup(t,{issueState:'Ready',messages:[post(-31,BOT,HANDOFF)]});
+ const h=setup(t,{issueState:'Ready',messages:[post(-31,BOT,NEXT)]});
  assert.equal(await h.at(0,{description:'stall-hold-until: '+new Date(min(120)).toISOString()}),null);
 });
 
 test('a bot 할 일: 없음 hold keeps a quiet Ready ticket out',async t=>{
- const h=setup(t,{issueState:'Ready',messages:[post(-40,PO,'보류합니다. 할 일: 없음'),post(-31,BOT,HANDOFF)]});
+ const h=setup(t,{issueState:'Ready',messages:[post(-40,PO,'보류합니다. 할 일: 없음'),post(-31,BOT,NEXT)]});
  assert.equal(await h.at(0),null);
 });
 
@@ -305,4 +322,11 @@ test('검수: IYEN-172, PO asked 기획 at 12:16, no answer, hold still set',asy
  const hold={description:'stall-hold-until: 2026-12-25T18:00:00+09:00'};
  assert.equal(await h.at(minute('12:45'),hold),null);
  assert.match(await h.at(minute('12:46'),hold),/접수 안 됨: 기획 30분째/);
+});
+
+test('검수: an answer on a newer page than the mention counts, and an old answer does not cover a new mention',async t=>{
+ const h=review(t,{page:3,messages:[post(-200,HUMAN,'검수'),ASK,post(10,PO,'확인 중'),post(20,PO,'확인 중'),post(25,PLAN,'확인했습니다.')]});
+ assert.equal(await h.at(60),null);
+ h.messages=[post(-200,HUMAN,'검수'),post(-190,PLAN,'확인했습니다.'),post(-180,PO,'확인 중'),post(-10,PO,'확인 중'),ASK];
+ assert.match(await h.at(30),/접수 안 됨: 기획 30분째 답 없음$/);
 });
