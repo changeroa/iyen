@@ -86,7 +86,8 @@ async function threadMessages(token,thread){
   const r=await api(token,'conversations.replies',{channel:thread.channel,ts:thread.ts,limit:'200',cursor});
   messages.push(...r.messages??[]);cursor=r.response_metadata?.next_cursor;
  }while(cursor);
- return messages;
+ // Slack hands out the newest page first and repeats the root on every page.
+ return [...new Map(messages.map(m=>[m.ts,m])).values()].sort((x,y)=>Number(x.ts)-Number(y.ts));
 }
 
 // Ticket id (검수: ticket id and thread) -> time of its last alert. A lost or broken file means every current stop is reported once more, in one event.
