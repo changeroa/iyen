@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { conversation, says } from "./conversation.ts";
+import { batchEnd, conversation, says } from "./conversation.ts";
 import { CONVERSATIONS, CTO, FAKE_ACCOUNT, FAKE_TOKEN, OVERLAPPING, OWNER, type Turn, writeHome } from "./fixtures/memory.ts";
 import { changeAsJob, type JobChange, type Source, sensitive } from "./memory.ts";
 import memoryJob from "./memory-job.ts";
@@ -240,4 +240,75 @@ test("the repository moves with its history and comes back with what was written
   h.git("-C", target, "commit", "-q", "--allow-empty", "-m", "and to the new one");
   assert.equal(run("--back").status, 1);
   assert.equal(config().leadMemory, target);
+});
+
+const tools = (env: Record<string, string>) => {
+  const found: Record<string, (params: object) => Promise<string>> = {};
+  memoryJob(
+    { registerTool: (tool: any) => (found[tool.name] = async (params) => (await tool.execute("id", params)).content[0].text) },
+    env as never,
+  );
+  return found;
+};
+
+/** Every page of an answer. */
+async function readAll(tool: (params: object) => Promise<string>, params: object): Promise<string[]> {
+  const found = [await tool(params)];
+  const last = Number(/\((\d+)\/(\d+)쪽\)$/.exec(found[0])?.[2] ?? 1);
+  for (let page = 2; page <= last; page++) found.push(await tool({ ...params, page }));
+  return found;
+}
+
+test("a long conversation, a long memory and a wide search come in pages small enough to reach the model", async (t) => {
+  const long = Array.from({ length: 3000 }, (_, i) => `긴 글 ${i}번째 줄입니다. 😀 내용이 이어집니다.`).join("\n");
+  const h = setup(t, [said(`${long}\n대화의 마지막 말.`), said("x".repeat(120_000) + "끝")]);
+  writeFileSync(join(h.repo, "notes/big.md"), `---\ndescription: big\n---\n${long}\n파일의 마지막 줄`);
+  const { conversation: talk, memory_read: memoryRead } = tools(h.env);
+  for (const [tool, params, end] of [
+    [talk, {}, "끝"],
+    [memoryRead, { path: "notes/big.md" }, "파일의 마지막 줄"],
+    [memoryRead, { search: "내용이" }, "2999번째"],
+  ] as const) {
+    const found = await readAll(tool, params);
+    assert.ok(found.length > 1);
+    for (const page of found) assert.ok(page.length < 30_000, `${page.length}`);
+    assert.ok(found.join("").includes(end), end);
+    await assert.rejects(tool({ ...params, page: found.length + 1 }), /there are pages 1 to/);
+  }
+});
+
+test("a file is not merged away before every page of it was read", async (t) => {
+  const h = setup(t, CONVERSATIONS.decided, {});
+  const body = (name: string) => `---\ndescription: ${name}\n---\n${Array.from({ length: 2000 }, (_, i) => `- ${name} 사실 ${i}: 내용이 이어집니다`).join("\n")}\n`;
+  writeFileSync(join(h.repo, "notes/a.md"), body("a"));
+  writeFileSync(join(h.repo, "notes/b.md"), "---\ndescription: b\n---\n- b 사실\n");
+  h.git("add", "-A");
+  h.git("commit", "-qm", "two");
+  const { memory_read: memoryRead, memory_change: change } = tools({ ...h.env, LEAD_MEMORY_MERGE: "1" });
+  const merge = { changes: [{ path: "notes/b.md", text: "- a의 요약", reason: "merge", from: ["notes/a.md"], merge: true }] };
+  await assert.rejects(change(merge), /read every page of notes\/a.md/);
+  await memoryRead({ path: "notes/a.md" });
+  await memoryRead({ path: "notes/b.md" });
+  await assert.rejects(change(merge), /read every page of notes\/a.md/);
+  assert.equal(h.read("notes/a.md"), body("a"));
+  await readAll(memoryRead, { path: "notes/a.md" });
+  await change(merge);
+  assert.ok(!existsSync(join(h.repo, "notes/a.md")));
+});
+
+test("a message something was already saved from is marked when the range is read again", async (t) => {
+  const h = setup(t, CONVERSATIONS.decided);
+  const { conversation: talk } = tools(h.env);
+  assert.doesNotMatch(await talk({}), /saved=/);
+  await h.add({ quote: "앞으로 금요일에는 운영 배포하지 말아줘." });
+  assert.match(await talk({}), /session=\S+ ts=\S+ item=\S+ saved=notes\/facts\/x\.md\n/);
+});
+
+test("a long backlog is taken in several runs, and lines of one time stay together", () => {
+  const line = (ts: string, size: number) => ({ session: "s", ts, speaker: "owner" as const, who: "w", text: "x".repeat(size) });
+  const lines = [line("1", 500), line("2", 500), line("2", 500), line("3", 500)];
+  assert.equal(batchEnd(lines, 100), "1");
+  assert.equal(batchEnd(lines, 1500), "1");
+  assert.equal(batchEnd(lines, 2200), "2");
+  assert.equal(batchEnd(lines, 100_000), "3");
 });
