@@ -60,7 +60,7 @@
    ```
 
 4. `~/.dori/config.json`에 `leadPi`(1번에서 설치한 `pi`의 전체 경로)와 `leadMemory`를 넣습니다. `leadTransport`는 아직 넣지 않습니다.
-   - 값은 **지금 도는 리드 세션이 실제로 쓰는 기억 저장소**입니다. OmO는 작업 폴더마다 기억을 따로 두므로 이름이 비슷한 저장소가 많습니다. 리드의 작업 폴더는 `/Users/iyen`이고, 12-24에 확인한 저장소는 `~/.omo/memory/agents/iyen-1f479b5d/repo`입니다.
+   - 값은 **지금 도는 리드 세션이 실제로 쓰는 기억 저장소**입니다. OmO는 작업 폴더마다 기억을 따로 두므로 이름이 비슷한 저장소가 많습니다. 리드의 작업 폴더는 `/Users/iyen`이고, 12-24에 확인한 저장소는 `~/.omo/memory/agents/iyen-1f479b5d/repo`입니다. 전환 뒤에는 `~/.dori/memory/lead`로 옮깁니다(아래 [기억 정리 예약과 저장소 이동](#기억-정리-예약과-저장소-이동)).
    - 전환 직전에 다시 확인합니다. 리드 세션 파일(`~/.omo/agent/sessions/--Users-iyen--/`의 최신 파일)에 그 저장소 이름이 나오고, `git -C <저장소> log -1`이 방금 전이며, `notes/dori-lead.md`가 있어야 합니다. 하나라도 다르면 진행하지 않습니다.
 5. pi에서 MCP 서버(skillar, excalidraw, stylegallery)에 연결되는지 확인합니다. skillar는 로그인이 따로 필요합니다. 진짜 pi로는 아직 연결해 보지 않았습니다.
 6. Herdr 상태 표시를 쓰려면 `herdr integration install pi`를 실행합니다.
@@ -78,7 +78,37 @@ OmO와 pi를 동시에 리드로 켜지 않습니다. 순서를 지키면 그 �
    - `pi lead not started: 이유`가 나오면 되돌립니다. 구독 로그인이나 추가 사용량 설정이 원인이면 고치기 전에 다시 시도하지 않습니다.
 5. dispatcher를 다시 켭니다: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.iyen.dori.lead-dispatcher.plist`. pi 리드에게 2번 목록을 주고 알림과 배경 명령을 다시 걸게 합니다.
 6. `com.iyen.dori.bot-overdue`를 등록합니다([plist](../../runtime/launchd/com.iyen.dori.bot-overdue.plist)). OmO 세션에서 돌던 같은 감시가 끝났는지 먼저 봅니다. 둘 다 돌면 알림이 두 번 옵니다.
-7. 밤 기억 정리 `lead-memory-nightly`를 예약합니다. OmO의 자동 기억 정리가 같은 저장소를 고치지 않는지 확인합니다.
+7. 기억 정리 두 개(`lead-memory-extract`, `lead-memory-nightly`)를 예약하고 저장소를 옮깁니다. 순서는 아래 [기억 정리 예약과 저장소 이동](#기억-정리-예약과-저장소-이동)에 있습니다. OmO의 자동 기억 정리가 같은 저장소를 고치지 않는지 확인합니다.
+
+## 기억 정리 예약과 저장소 이동
+
+`lead-memory-extract`는 5분마다 보고, 대화가 10분 넘게 조용하고 새 대화가 있을 때만 모델을 부릅니다. `lead-memory-nightly`는 매일 04:30에 겹치는 기억을 합칩니다. 둘은 잠금을 함께 써서 동시에 돌지 않습니다. 두 작업은 pi에서만 돕니다.
+
+저장소 이동은 리드를 멈춰야 하므로 **리드 창이 아닌 터미널에서** 합니다. 리드 창에서 하면 리드와 함께 명령도 끝납니다. 아래 명령은 `~/.dori`에 새 코드가 반영된 뒤에 씁니다.
+
+1. 저장소를 옮깁니다. 리드가 살아 있거나 기억 작업이 돌고 있거나 커밋 안 된 변경이 있으면 아무것도 바꾸지 않고 멈춥니다. HEAD, 커밋 수, 파일 목록과 sha256이 앞뒤로 같을 때만 `config.json`의 `leadMemory`를 바꿉니다. 옛 저장소는 지우지 않습니다.
+
+   ```sh
+   N=/opt/homebrew/opt/node@24/bin/node
+   bash ~/work/iyen-migrate/cutover-lead.sh stop
+   $N ~/.dori/bin/lead-memory-move
+   ```
+
+2. 리드를 다시 켭니다: `bash ~/work/iyen-migrate/cutover-lead.sh start-pi`. 리드는 시작할 때 읽은 경로를 계속 쓰므로 꼭 다시 켜야 합니다.
+3. 두 작업을 pi로 돌리도록 적고 예약합니다. `.engine` 파일이 없으면 OmO로 돌아 실패합니다.
+
+   ```sh
+   for n in lead-memory-extract lead-memory-nightly; do
+     echo pi > ~/.dori/cron/state/$n.engine
+     agent=~/Library/LaunchAgents/com.iyen.dori.cron.$n.plist
+     sed "s|__HOME__|$HOME|g" ~/.dori/runtime/launchd/com.iyen.dori.cron.$n.plist > "$agent"
+     plutil -lint "$agent" && launchctl bootstrap "gui/$(id -u)" "$agent"
+   done
+   ```
+
+4. 확인: 대화가 조용해지고 30분 안에 `~/.dori/cron/logs/lead-memory-extract/run.log`에 `ok`가 남고, 저장할 것이 있었으면 `git -C ~/.dori/memory/lead log`에 새 커밋이 있습니다. 첫 실행은 지난 24시간의 대화를 읽습니다.
+
+되돌릴 때는 두 예약을 `launchctl bootout "gui/$(id -u)/com.iyen.dori.cron.<이름>"`으로 끄고, 리드를 멈춘 뒤 `$N ~/.dori/bin/lead-memory-move --back`을 실행하고 리드를 다시 켭니다. 옮긴 뒤에 쌓인 커밋을 옛 저장소로 가져온 다음 경로를 되돌립니다. 그사이 옛 저장소에 따로 커밋이 생겼으면 아무것도 바꾸지 않고 멈춥니다.
 
 ## 전환 직후 확인
 
@@ -101,7 +131,7 @@ OmO와 pi를 동시에 리드로 켜지 않습니다. 순서를 지키면 그 �
 1. dispatcher를 멈춥니다(전환 3번 명령).
 2. pi 리드를 끝냅니다. 뒤에서 돌던 명령은 계속 돌고, 결과는 수신함으로 옵니다. 필요 없는 것은 끝내기 전에 취소합니다.
 3. `config.json`에서 `leadTransport`를 지웁니다. 나머지는 그대로 둡니다.
-4. 새로 켠 것을 끕니다: `launchctl bootout gui/$(id -u)/com.iyen.dori.bot-overdue`, 그리고 전환 7번에서 예약한 `lead-memory-nightly`. 밤 정리를 남겨 두면 OmO의 기억 정리와 같은 저장소를 함께 고칩니다.
+4. 새로 켠 것을 끕니다: `launchctl bootout gui/$(id -u)/com.iyen.dori.bot-overdue`, 그리고 전환 7번에서 예약한 `lead-memory-extract`와 `lead-memory-nightly`. 남겨 두면 OmO의 기억 정리와 같은 저장소를 함께 고칩니다. 저장소를 옮겼다면 OmO 리드를 켜기 전에 `lead-memory-move --back`으로 옮긴 뒤의 커밋까지 옛 경로로 가져옵니다.
 5. OmO 리드를 전과 같은 창에서 켜고, dispatcher를 다시 켭니다(전환 5번 명령).
 6. OmO 리드가 `bot-overdue` 감시와 적어 둔 알림을 다시 겁니다. pi에서 걸어 둔 알림은 dispatcher가 pi 방식일 때만 울리므로 옮겨 적습니다.
 7. `inbox list`에 남은 항목이 모두 다시 전달되는지 봅니다. 10분이 지나도 `blocked`인 항목은 `inbox resend --event ID`로 다시 보냅니다.
