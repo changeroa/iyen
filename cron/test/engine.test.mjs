@@ -71,6 +71,20 @@ else {
 }
 const ran = f => f.calls().filter(call => !call.probe).map(call => call.name);
 
+test('pi starts on a machine whose job PATH has no node', async () => {
+  const f = await fixture();
+  // agent.ts starts with "env node". This node says that it was the one found, and this pi fails without it.
+  await rm(join(f.root, 'bin/node'));
+  await writeFile(join(f.root, 'bin/node'), `#!/bin/sh\nFOUND_IN_ROOT=1 exec ${node} "$@"\n`, {mode: 0o755});
+  await writeFile(join(f.root, 'pi'), `#!/usr/bin/env node
+if (!process.env.FOUND_IN_ROOT) process.exit(127);
+console.log(process.argv.includes('--no-tools') ? 'DORI_MODEL_OK' : 'NO_REPLY');
+`);
+  await f.engine('pi');
+  expect(f.run(['--force']).code).toBe(0);
+  expect(f.json('state/check.last.json').status).toBe('ok');
+});
+
 test('the switch file moves one job to pi and back, and the state stays readable', async () => {
   const f = await fixture();
   expect(f.run().code).toBe(0);
