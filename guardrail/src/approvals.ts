@@ -4,8 +4,6 @@ import { matchResource } from "./select.ts";
 
 const PERMALINK = /^https:\/\/iyen\.slack\.com\/archives\/([CDG][A-Z0-9]+)\/p(\d{10})(\d{6})(?:\?thread_ts=(\d+\.\d+)(?:&cid=[A-Z0-9]+)?)?$/;
 export const ISSUER = "iyen";
-// Records written before the rename stay valid until they expire (IYEN-307); removed once every machine has changed.
-const FORMER_ISSUER = "iyeon";
 const DEFAULT_APPROVERS: Level[] = ["owner", "owner-equivalent"];
 
 export function parsePermalink(url: string): { channel: string; ts: string; thread?: string } | null {
@@ -17,7 +15,7 @@ export function approvalProblem(a: Approval, now: string, approvers: Level[] = D
   if (!a.permalink) return "missing permalink";
   const link = parsePermalink(a.permalink);
   if (!link) return "permalink is not an iyen.slack.com message link";
-  if (a.issued_by !== ISSUER && a.issued_by !== FORMER_ISSUER) return `issued by ${a.issued_by}, only ${ISSUER} issues approvals`;
+  if (a.issued_by !== ISSUER) return `issued by ${a.issued_by}, only ${ISSUER} issues approvals`;
   // The approver counts at their level in the channel the approval message was posted in.
   const who = inChannel(principal(a.approver), link.channel);
   if (!approvers.includes(who.level)) return `${a.approver} cannot approve (${who.level} in ${link.channel})`;
