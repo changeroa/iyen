@@ -151,6 +151,8 @@ if [ "$KIND" = agent ]; then
       # One Claude subscription and no second candidate: a limit ends the round. Its checks stay apart from omo's.
       OMO=$PI_AGENT MODELS=$STATE/pi
       export DORI_OMO_BIN=$PI_AGENT
+      # agent.ts starts with "env node", and the PATH above has none.
+      export PATH=$ROOT/bin:$PATH
       [ -n "$MODEL" ] || MODEL=$("$ROOT/bin/node" -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).find(m=>m.startsWith("anthropic-subscription/")))' "$ROOT/lib/model-candidates.json")
       ;;
     *) fail "JOB_FAILED: engine_invalid in $STATE/$JOB.engine (pi or omo)" ;;
