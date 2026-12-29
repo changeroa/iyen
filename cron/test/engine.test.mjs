@@ -250,12 +250,13 @@ test('a dry run refuses when the sandbox does not hold', async () => {
 
 sandboxTest('the sandbox hides credential files and the caller\'s environment', async () => {
   const home = await temp();
-  await mkdir(join(home, '.ssh'), {recursive: true});
+  const elsewhere = await temp();
+  await symlink(elsewhere, join(home, '.ssh'));
   await mkdir(join(home, '.dori'));
   await mkdir(join(home, 'work'));
   await writeFile(join(home, '.ssh/id'), 'SECRET-A');
   await writeFile(join(home, '.dori/slack-user.token'), 'SECRET-B');
-  const r = spawnSync(sandbox, [join(home, 'work'), home, '/bin/sh', '-c', `cat ${home}/.ssh/id ${home}/.dori/slack-user.token; env`],
+  const r = spawnSync(sandbox, [join(home, 'work'), home, '/bin/sh', '-c', `cat ${home}/.ssh/id ${elsewhere}/id ${home}/.dori/slack-user.token; env`],
     {cwd: join(home, 'work'), encoding: 'utf8', env: {PATH: process.env.PATH, HOME: home, SLACK_TOKEN: 'SECRET-C'}});
   expect(r.stdout + r.stderr).not.toContain('SECRET');
   expect(r.stdout).toContain('DORI_LEAD_MODE=shadow');

@@ -11,6 +11,11 @@ mkdir -p "$OUT/tmp" || exit 126
 SECRETS=(.ssh .aws .gnupg .netrc .claude .claude.json .codex .omo .pi .kube .docker .config/secrets .config/op-claw .config/op
   .config/gh .config/gcloud .config/iyen .config/rclone .dori/pi-lead .dori/slack-user.token .dori/discord.token Library/Keychains
   Library/Cookies "Library/Application Support/Google" "Library/Application Support/BraveSoftware")
+# macOS compares the path without symlinks, and a listed path may itself be a link to somewhere else.
+HIDE=()
+for path in "${SECRETS[@]}"; do
+  if [ -e "$HOME/$path" ]; then real=$(realpath "$HOME/$path") || exit 126; HIDE+=("$real"); fi
+done
 ENV=(HOME="$HOME" PATH="$PATH" TMPDIR="$OUT/tmp" TZ="${TZ:-Asia/Seoul}" LANG="${LANG:-en_US.UTF-8}" DORI_CRON_ROOT="$ROOT"
   DORI_LEAD_MODE=shadow DORI_SHADOW_LOG="$OUT/refused-sends.jsonl")
 for name in IYEN_PRIVATE_DIR GATE_STATE GATE_PENDING; do [ -z "${!name-}" ] || ENV+=("$name=${!name}"); done
@@ -29,8 +34,8 @@ case $(uname -s) in
 (allow file-write* (subpath (param "OUT")))
 (allow file-write-data (literal "/dev/null") (literal "/dev/zero"))
 (deny file-read* (regex #"/\.dori/[^/]*(token|secret)[^/]*$"))'
-    for path in "${SECRETS[@]}"; do PROFILE="$PROFILE
-(deny file-read* (subpath \"$HOME/$path\"))"; done
+    for path in ${HIDE[@]+"${HIDE[@]}"}; do PROFILE="$PROFILE
+(deny file-read* (subpath \"$path\"))"; done
     exec /usr/bin/env -i "${ENV[@]}" /usr/bin/sandbox-exec -D OUT="$OUT" -p "$PROFILE" "$@"
     ;;
   Linux)
@@ -38,8 +43,8 @@ case $(uname -s) in
     ARGS=(--unshare-all --die-with-parent --new-session --ro-bind / / --dev /dev --proc /proc --tmpfs /run --tmpfs /tmp)
     LIB=$(cd "$(dirname "$0")/../../.." && pwd -P)
     for path in "$ROOT" "$LIB" "$(pwd -P)"; do ARGS+=(--ro-bind "$path" "$path"); done
-    for path in "${SECRETS[@]}"; do
-      if [ -d "$HOME/$path" ]; then ARGS+=(--tmpfs "$HOME/$path"); elif [ -e "$HOME/$path" ]; then ARGS+=(--ro-bind /dev/null "$HOME/$path"); fi
+    for path in ${HIDE[@]+"${HIDE[@]}"}; do
+      if [ -d "$path" ]; then ARGS+=(--tmpfs "$path"); else ARGS+=(--ro-bind /dev/null "$path"); fi
     done
     exec /usr/bin/env -i "${ENV[@]}" "$BWRAP" "${ARGS[@]}" --bind "$OUT" "$OUT" --chdir "$(pwd -P)" "$@"
     ;;
