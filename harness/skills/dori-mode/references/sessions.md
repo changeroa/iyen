@@ -12,6 +12,8 @@ iyen launch fix-login --task default --machine <machine> --agent pi --title "Fix
   --thread "telegram:<chat>/<topic>" --cwd <folder on that machine>
 ```
 
+Leave `--machine` out to let it choose between jomarchy and oracle-1: the one that passes every check, and when both do, the one with more free sessions. `--jomarchy-only` keeps the lane off oracle-1; `iyen launch --help` lists the work that needs it. When neither passes, it starts nothing and ends with `NO_MACHINE` and both reasons. If `--cwd` is not a folder on the chosen machine, it starts nothing either. A quoted `'~/...'` is the chosen machine's home.
+
 Without a spawn policy, use `dori launch`:
 
 ```sh
