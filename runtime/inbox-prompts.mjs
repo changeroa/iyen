@@ -20,7 +20,14 @@ export function discordPrompt(e,path){
 }
 const platforms={telegram:telegramPrompt,kakao:kakaoPrompt,discord:discordPrompt};
 const owe=id=>' If this item owes someone a report or an answer and the input it depends on (a saved draft, a result file, a thread) is missing or unreadable, do NOT finish it. Send one short line to the thread where it is owed, saying what you could not find and that the report is still owed, then run ~/.dori/bin/inbox owe --event '+id+' --missing "WHAT". The item stays open, does not hold the queue, and comes back later. Once the report was given, close it with finish --event '+id+' --settled "WHERE", naming a message you sent or read yourself; never close it on an inference.';
-export const instructions=(item,path)=>handling(item,path)+(item.qa===true?'':owe(item.eventId));
+// The owner's own words are where new work starts, and the rule to look for a skill first is forgotten there (IYEN-338).
+export const skillLine=' 새로운 종류의 일이면 시작하기 전에 `search_skills`로 찾고, 맞는 것이 있으면 본문까지 읽어요. 인사, 짧은 답, 하던 일 이어 하기면 건너뛰어요.';
+// `owner` alone is not enough: monitors and channel guests with owner rights carry it too.
+const fromOwner=e=>e.qa!==true&&e.owner===true&&(
+ ['slack','slack-dat'].includes(e.source)?e.principal===true:
+ e.source==='dui'?e.message!==undefined:
+ ['telegram','discord','kakao'].includes(e.source));
+export const instructions=(item,path)=>handling(item,path)+(item.qa===true?'':owe(item.eventId))+(fromOwner(item)?skillLine:'');
 function handling(item,path){
  const {eventId:id,source}=item,e={...item,id};
  const prefix='~/.dori/bin/inbox';

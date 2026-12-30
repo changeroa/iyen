@@ -34,5 +34,5 @@ export function route(event,cfg,watched=[]){
  const root=event.thread_ts??event.ts;
  const watching=watched.some(t=>t.channel===event.channel&&t.rootTs===root);
  if(!dm&&cfg.requireMention&&!mention&&!nameCall&&!watching&&!ambient)return null;
- return {channel:event.channel,ts:event.ts,threadTs:root,user:event.user,text:event.text??'',owner,guestWork:!owner&&!event.bot_id&&(cfg.guestWorkChannels??[]).includes(event.channel),mention,dm,ambient,files:(event.files??[]).map(f=>({id:f.id,name:f.name,mimetype:f.mimetype,size:f.size}))};
+ return {channel:event.channel,ts:event.ts,threadTs:root,user:event.user,text:event.text??'',owner,guestWork:!owner&&!event.bot_id&&(cfg.guestWorkChannels??[]).includes(event.channel),mention,dm,ambient,...(cfg.ownerUserIds.includes(event.user)?{principal:true}:{}),files:(event.files??[]).map(f=>({id:f.id,name:f.name,mimetype:f.mimetype,size:f.size}))};
 }
