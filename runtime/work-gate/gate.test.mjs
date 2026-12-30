@@ -39,15 +39,19 @@ const say = o => { console.log(JSON.stringify(o)); process.exit(o.error ? 1 : 0)
 const script = fs.existsSync(at('answers')) ? JSON.parse(fs.readFileSync(at('answers'), 'utf8')) : {};
 if (script[verb]) say(script[verb]);
 if (verb === 'gate') say({ok: true, blockers: []});
-if (verb === 'lease') { try { fs.mkdirSync(file('lease')); say({token: 7, until: 'later'}); } catch { say({error: 'BUSY', message: 'run:other until later'}); } }
+if (verb === 'lease') { try { fs.mkdirSync(file('lease')); say({token: 7, until: 'later'}); } catch { say({error: 'BUSY', detail: 'run:other until later'}); } }
 if (verb === 'check') say({ok: true, blockers: []});
 if (verb === 'free') { fs.rmdirSync(file('lease')); say({ok: true}); }
 const effect = verb === 'record' ? at('effect-' + encodeURIComponent(rest[0])) : file('effect');
 if (verb === 'record') {
   if (subject !== 'effect.intended') say({queued: true, key: 'k', result: 'applied'});
-  try { fs.writeFileSync(effect, '{"result":null}', {flag: 'wx'}); say({queued: true, key: 'k', result: 'applied'}); } catch { say({queued: true, key: 'k', result: 'duplicate'}); }
+  const key = opt('--key');
+  let first; try { first = JSON.parse(fs.readFileSync(effect, 'utf8')); } catch { /* not written yet */ }
+  if (!first) { fs.writeFileSync(effect, JSON.stringify({result: null, key})); say({queued: true, key, result: 'applied'}); }
+  if (first.key === key) say({queued: true, key, result: 'applied'});
+  say({queued: true, key, result: 'conflict:already_intended', error: 'REFUSED'});
 }
-if (verb === 'show') { if (!fs.existsSync(effect)) say({error: 'NOT_FOUND'}); say(JSON.parse(fs.readFileSync(effect, 'utf8'))); }
+if (verb === 'show') { if (!fs.existsSync(effect)) say({error: 'NOT_FOUND', detail: subject}); const {key, ...row} = JSON.parse(fs.readFileSync(effect, 'utf8')); say(row); }
 if (verb === 'settle') { fs.writeFileSync(effect, JSON.stringify({result: rest[0].slice(2), ref: rest[1] ?? null})); say({}); }
 say({error: 'REFUSED'});`;
 
@@ -94,7 +98,7 @@ test('on: a merge the database agrees with goes out once, in the order the desig
   assert.match(result.out, new RegExp(`MERGED ${OID}`));
   assert.equal(w.merges().length, 1);
   assert.deepEqual(w.calls().map(line => line.split(' ').slice(0, 2).join(' ')),
-    [`gate ${PR}`, 'lease merge:example/app', 'record effect.intended', 'check merge:example/app', `settle ${EFFECT}`, 'record change.merged', 'free merge:example/app']);
+    [`gate ${PR}`, 'lease merge:example/app', `show ${EFFECT}`, 'record effect.intended', 'check merge:example/app', `settle ${EFFECT}`, 'record change.merged', 'free merge:example/app']);
   assert.match(w.calls().find(line => line.startsWith('record effect.intended')), / --key effect\.intended:\S+:\d+\.\d+$/);
   assert.ok(w.calls().includes(`gate ${PR} ${SHA}`));
   assert.ok(w.calls().includes(`check merge:example/app 7 --pr ${PR} --sha ${SHA}`));

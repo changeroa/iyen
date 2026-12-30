@@ -8,7 +8,7 @@ export function workCommand(bin, timeout) {
     let answer;
     try { answer = JSON.parse(run.stdout); } catch { /* handled below */ }
     if (answer && typeof answer === 'object') {
-      if (answer.error) return {...answer, error: String(answer.error), text: String(answer.text ?? answer.message ?? answer.why ?? answer.reason ?? answer.until ?? '')};
+      if (answer.error) return {...answer, error: String(answer.error), text: String(answer.text ?? answer.detail ?? answer.message ?? answer.why ?? answer.reason ?? answer.until ?? '')};
       if (run.status === 0) return answer;
     }
     const said = /^([A-Z][A-Z_]+)(?::\s*(.*))?$/m.exec(`${run.stderr}\n${run.stdout}`);

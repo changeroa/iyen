@@ -140,17 +140,21 @@ function ask(job, {work, journal, id, shadow}) {
   // already deployed (a rollback) is a new effect and gets the next number.
   for (let nth = 1; nth <= 20; nth++) {
     const effect = nth === 1 ? job.effect : `${job.effect}:${nth}`;
-    // A key of this run's own: the work record repeats its first answer to a repeated key, so a retry would look new.
-    const wrote = work('record', 'effect.intended', effect, '--body', JSON.stringify({kind: job.kind, target: job.kind === 'merge' ? job.change : job.resource}), '--key', `effect.intended:${effect}:${process.pid}.${Date.now()}`);
-    const result = String(wrote.result ?? '');
     got.effect = effect;
-    if (!wrote.error) journal.set(id, {effect, intended: 1});
-    if (result === 'applied') break;
-    if (!/^(duplicate|conflict:already_intended)/.test(result) && wrote.error !== 'KEY_CLASH') {
-      if (wrote.error ? failed(wrote) : no('OFFLINE', `effect.intended 을(를) DB가 받지 않음 ${result}`)) return done();
-      break;
+    // Look first and write only what is not there: a second intention stays in the database as a conflict somebody has to resolve.
+    let known = work('show', effect);
+    if (known.error === 'NOT_FOUND') {
+      // A key of this run's own: the work record repeats its first answer to a repeated key, so another run would look new.
+      const wrote = work('record', 'effect.intended', effect, '--body', JSON.stringify({kind: job.kind, target: job.kind === 'merge' ? job.change : job.resource}), '--key', `effect.intended:${effect}:${process.pid}.${Date.now()}`);
+      const result = String(wrote.result ?? '');
+      if (!wrote.error) journal.set(id, {effect, intended: 1});
+      if (result === 'applied') break;
+      if (!/^(duplicate|conflict:already_intended)/.test(result) && wrote.error !== 'KEY_CLASH') {
+        if (wrote.error ? failed(wrote) : no('OFFLINE', `effect.intended 을(를) DB가 받지 않음 ${result}`)) return done();
+        break;
+      }
+      known = work('show', effect); // somebody else wrote it in between
     }
-    const known = work('show', effect);
     if (known.error) { if (failed(known)) return done(); break; }
     if (known.result === 'confirmed') {
       if (job.kind === 'deploy' && nth < 20) continue;
@@ -160,7 +164,10 @@ function ask(job, {work, journal, id, shadow}) {
     }
     // Tried before. Here only when this machine knows how that ended, or GitHub still shows an open pull request.
     const mine = journal.before(effect, id);
-    if (mine === 'failed' || (known.result === 'failed' && job.kind === 'merge')) break;
+    if (mine === 'failed' || (known.result === 'failed' && job.kind === 'merge')) {
+      journal.set(id, {effect, intended: 1}); // how this run ends must reach the database too
+      break;
+    }
     journal.set(id, {intended: 0});
     if (no('RESULT_UNKNOWN', `다른 곳에서 시작한 ${effect}`)) return done();
     break;
