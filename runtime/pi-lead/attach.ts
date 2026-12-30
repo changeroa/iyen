@@ -8,7 +8,7 @@ import { active, enqueue, inboxDir, list, readJson, receipt, root, save, setting
 import { leadState } from "../lead-pane.mjs";
 import { lives, readLease } from "./lease.ts";
 import { armed } from "./wake.ts";
-import { DISPATCHER, leadTarget, registerPane, restartServices, startService, stopService, writeConfigs } from "./register.ts";
+import { DISPATCHER, leadTarget, registerPane, restartServices, startService, stopService, warnOtherPi, writeConfigs } from "./register.ts";
 
 export const ALREADY = 10;
 const HEARTBEAT_MS = Number(process.env.IYEN_LEAD_HEARTBEAT_S ?? 30) * 1_000;
@@ -99,6 +99,7 @@ export async function attach(takeOver: boolean): Promise<number> {
     if (stale) await confirm(dir, pane, Date.now());
     console.log(`이 터미널(${pane})은 이미 리드예요.`);
     await showWakes(dir);
+    await warnOtherPi([terminal]);
     return ALREADY;
   }
   if (alive && !takeOver)
@@ -160,6 +161,7 @@ export async function attach(takeOver: boolean): Promise<number> {
   await confirm(dir, pane, since);
   await hc("label", terminal, "role=lead", "--json");
   await showWakes(dir);
+  await warnOtherPi([terminal]);
   return 0;
 }
 

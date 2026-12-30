@@ -1,6 +1,6 @@
 // Which terminal is the lead's: the `leadPane` of the dispatcher and messenger configs, and the services that read it.
 import { execFile } from "node:child_process";
-import { chmod, stat } from "node:fs/promises";
+import { chmod, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { root, settings } from "../inbox.mjs";
@@ -61,4 +61,29 @@ export async function restartServices(labels: readonly string[] = SERVICES): Pro
   for (const label of labels)
     if ((await launchctl("print", `${domain}/${label}`)) && !(await launchctl("kickstart", "-k", `${domain}/${label}`))) failed.push(label);
   return failed;
+}
+
+type Terminal = { address: string; agent?: string; cwd?: string; parent?: string };
+
+/**
+ * pi does not keep its conversation file open and may rewrite its arguments, so which conversation a window writes
+ * cannot be seen. Every local pi window that is neither a lane nor another's helper is named instead; none is stopped.
+ */
+export async function warnOtherPi(own: (string | undefined)[]): Promise<void> {
+  const found = await new Promise<string | null>((resolve) =>
+    execFile("hc", ["ls", "--json"], { timeout: 20_000 }, (error, stdout) => resolve(error ? null : stdout)),
+  );
+  if (found === null) return console.log("다른 pi 창: 확인 못 함 (hc ls 실패)");
+  const state: string = settings().stateDir ?? join(root, "state");
+  const lanes = join(state.replace(/^~(?=\/)/, homedir()), "lanes");
+  const taken = new Set(own);
+  for (const file of await readdir(lanes).catch(() => [])) {
+    if (file.endsWith(".json")) taken.add((await json(join(lanes, file), null).catch(() => null))?.sessionRef?.id);
+  }
+  const others = (JSON.parse(found).terminals as Terminal[]).filter(
+    ({ address, agent, parent }) => agent === "pi" && !parent && !address.includes("/") && !taken.has(address),
+  );
+  if (!others.length) return;
+  console.log("다른 pi 창이 있어요. 리드와 같은 대화 파일을 쓰고 있는지는 확인할 수 없어요. 그렇다면 직접 닫아 주세요 (끄지 않았어요).");
+  for (const { address, cwd } of others) console.log(`  hc:${address} ${cwd ?? ""}`);
 }

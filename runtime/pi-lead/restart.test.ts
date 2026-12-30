@@ -500,3 +500,20 @@ test("attach leaves a living lead alone, and takes over only when told", { skip 
   assert.equal(h.terminal().name, "lead", h.log());
   assert.equal(readJson(join(h.home, ".dori/config.json")).leadPane, "hc:lead", h.log());
 });
+
+test("start names another pi window, leaves lanes and helpers out, and stops none", { skip }, async (t) => {
+  const h = await setup(t);
+  // hc tells the agent from the program's name.
+  h.put("other/pi", "#!/bin/sh\nsleep 60\n");
+  chmodSync(join(h.home, "other/pi"), 0o755);
+  const open = () => JSON.parse(h.hc("run", "--bg", "--no-parent", "--cwd", h.home, "--json", "--", join(h.home, "other/pi")).stdout).address as string;
+  const [stray, lane] = [open(), open()];
+  h.put(".dori/state/lanes/a-lane.json", JSON.stringify({ key: "a-lane", sessionRef: { runtime: "hc", id: lane } }));
+  await until("hc sees the pi windows", () => JSON.parse(h.hc("ls", "--json").stdout).terminals.filter((one: { agent?: string }) => one.agent === "pi").length >= 2);
+  h.ctl("stop");
+  const { stdout } = h.iyen("start");
+  assert.match(stdout, /다른 pi 창/);
+  assert.match(stdout, new RegExp(`hc:${stray} `));
+  assert.doesNotMatch(stdout, new RegExp(`hc:${lane} `));
+  assert.equal(JSON.parse(h.hc("get", stray, "--json").stdout).state, "live");
+});

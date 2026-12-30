@@ -12,7 +12,7 @@ import { ownerAlert } from "../lead-dispatcher.mjs";
 import { atomic, json, locked } from "../slack-common.mjs";
 import { type Lease, lives, readLease, startOf } from "./lease.ts";
 import { leadLink } from "./link.ts";
-import { leadTarget, registerPane, restartServices } from "./register.ts";
+import { leadTarget, registerPane, restartServices, warnOtherPi } from "./register.ts";
 import { enqueueWake } from "./wake-store.ts";
 
 const NAME = "lead";
@@ -102,6 +102,7 @@ async function startLead(ctl: string): Promise<void> {
   if (process.exitCode !== 0) return;
   await register();
   await showInApp();
+  await warnOtherPi([(await terminal())?.address]);
 }
 
 /**
