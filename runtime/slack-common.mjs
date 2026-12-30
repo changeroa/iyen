@@ -1,9 +1,10 @@
+import {iyenHome} from './home.mjs';
 import {readFile,mkdir,writeFile,rename,unlink,rm,stat} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {resolve} from 'node:path';
 import {joinPoint} from './aspects/index.mjs';
-export const configPath='/Users/iyen/.dori/slack-runtime.json';
+export const configPath=iyenHome()+'/slack-runtime.json';
 export function selectedConfigPath(){return process.env.DORI_SLACK_CONFIG?resolve(process.env.DORI_SLACK_CONFIG):configPath;}
 export async function config(){return JSON.parse(await readFile(selectedConfigPath(),'utf8'));}
 export async function secret(cfg,name){const file=cfg.tokenFiles?.[name];if(file){try{const v=(await readFile(file,'utf8')).trim();if(v)return v;}catch(e){if(e.code!=='ENOENT')throw e;}}if(!cfg.secretModule)throw new Error('secret_unavailable');const mod=await import(cfg.secretModule);const r=await mod.a({name});if(!r.ok||!r.value)throw new Error('secret_unavailable');return r.value;}

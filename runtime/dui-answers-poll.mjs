@@ -1,3 +1,4 @@
+import {iyenHome} from './home.mjs';
 import {enqueue,inboxDir as unifiedDir} from './inbox.mjs';
 // DUI answer poller (launchd com.iyen.dori.cron.dui-answers, every 60 s, no LLM): every answer the owner submitted on
 // dui.iyen.dev that is not yet delivered becomes ONE "[DUI 결정] ..." inbox event, then is acked so it is not re-sent.
@@ -12,7 +13,7 @@ import {selectedConfigPath,atomic,config,json} from './slack-common.mjs';
 import {decide} from './linear-decisions.mjs';
 
 const BASE='https://dui.iyen.dev/api/answers';
-const TOKEN='/Users/iyen/.dori/secrets/dui-ingest-service-token.json';
+const TOKEN=iyenHome()+'/secrets/dui-ingest-service-token.json';
 const kst=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 
 export const eventId=a=>`dui-answer-${a.decisionId.replace(/[^\w-]/g,'_')}-${Date.parse(a.answeredAt)}`;

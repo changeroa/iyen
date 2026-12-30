@@ -16,7 +16,7 @@ const RUNTIME = join(homedir(), ".dori/runtime");
 const JOBS = { "com.iyen.dori.cron.dui-now": "dui-now-sync.mjs", "com.iyen.dori.cron.dui-decisions-daily": "dui-decisions-sync.mjs" };
 // The code before #113 does not mask the decision list and cuts names before it masks them. One clean board says nothing
 // about the next one, so only the code that checks every board before sending may be switched on.
-const CODE = [...Object.values(JOBS), "dui-redact.mjs"];
+const CODE = [...Object.values(JOBS), "dui-redact.mjs", "home.mjs"];
 const CHECKOUT = join(import.meta.dir, "../runtime");
 async function current() {
   const [here, live] = await Promise.all([CHECKOUT, RUNTIME].map((dir) => realpath(dir).catch(() => null)));

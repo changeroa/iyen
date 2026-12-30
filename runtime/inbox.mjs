@@ -1,10 +1,11 @@
+import {iyenHome} from './home.mjs';
 import {linkSync,mkdirSync,readFileSync,readdirSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {noteReceived} from './work/hooks.mjs';
 
-export const root=join(homedir(),'.dori');
+export const root=iyenHome();
 export function readJson(path,fallback=null){
  try{return JSON.parse(readFileSync(path,'utf8'));}catch(e){if(e.code==='ENOENT')return fallback;throw e;}
 }

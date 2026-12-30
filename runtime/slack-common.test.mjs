@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {tmpdir,homedir} from 'node:os';
 import {join} from 'node:path';
 import {api,config,configPath,run,selectedConfigPath} from './slack-common.mjs';
 
@@ -22,7 +22,7 @@ async function fixture(fn){
 
 test('default config path stays unchanged and env selects a second config',()=>fixture(async({first,second})=>{
  delete process.env.DORI_SLACK_CONFIG;assert.equal(selectedConfigPath(),configPath);
- assert.equal(configPath,'/Users/iyen/.dori/slack-runtime.json');
+ assert.equal(configPath,join(homedir(),'.dori/slack-runtime.json'));
  process.env.DORI_SLACK_CONFIG=first;assert.equal((await config()).teamId,'FIRST');
  process.env.DORI_SLACK_CONFIG=second;assert.equal((await config()).teamId,'SECOND');
  process.env.DORI_SLACK_CONFIG=second+'.missing';await assert.rejects(config(),{code:'ENOENT'});

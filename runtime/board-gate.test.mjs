@@ -11,7 +11,7 @@ const exec = promisify(execFile);
 const GATE = join(import.meta.dirname, '../bin/board-gate');
 const NOW = 'com.iyen.dori.cron.dui-now', DECISIONS = 'com.iyen.dori.cron.dui-decisions-daily';
 const SCRIPT = {[NOW]: 'dui-now-sync.mjs', [DECISIONS]: 'dui-decisions-sync.mjs'};
-const CODE = [...Object.values(SCRIPT), 'dui-redact.mjs'];
+const CODE = [...Object.values(SCRIPT), 'dui-redact.mjs', 'home.mjs'];
 const NAME = '홍길동전';
 const LAUNCHCTL = `#!/bin/sh
 s="$HOME/launchd"; l="\${2##*/}"

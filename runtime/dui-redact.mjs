@@ -2,11 +2,12 @@
 // shown once secrets, personal information and customer-internal details are taken out). Matches become [가림]. People,
 // customers and internal codenames come from a local list (PO decision 2026-12-23): a person becomes @role, a customer or
 // codename a general word. The list lives only on the machine; its entries never go into the repository, Slack or logs.
+import {iyenHome} from './home.mjs';
 import {readFile} from 'node:fs/promises';
 import {joinPoint} from './aspects/index.mjs';
 
 export const MASK = '[가림]';
-export const TERMS_FILE = '/Users/iyen/.dori/state/dui-now/redact-terms.json';
+export const TERMS_FILE = iyenHome()+'/state/dui-now/redact-terms.json';
 
 const patterns = [
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,

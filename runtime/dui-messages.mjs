@@ -3,6 +3,7 @@
 //   node dui-messages.mjs                                poll once
 //   node dui-messages.mjs reply <messageId> --text TEXT  answer under the original message; repeating it adds nothing
 // DUI_URL, DUI_TOKEN_FILE and DUI_SERVICE_TOKEN_FILE point it at a preview server; set all three so no production credential goes there.
+import {iyenHome} from './home.mjs';
 import {assertLeadMay} from './lead-mode.mjs';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -10,8 +11,8 @@ import {enqueue,inboxDir as unifiedDir,readEvent} from './inbox.mjs';
 import {selectedConfigPath} from './slack-common.mjs';
 
 const BASE=(process.env.DUI_URL??'https://dui.iyen.dev')+'/api/v1/messages';
-const SERVICE=process.env.DUI_SERVICE_TOKEN_FILE??'/Users/iyen/.dori/secrets/dui-ingest-service-token.json';
-const TOKEN=process.env.DUI_TOKEN_FILE??'/Users/iyen/.dori/secrets/dui-iyen.token';
+const SERVICE=process.env.DUI_SERVICE_TOKEN_FILE??iyenHome()+'/secrets/dui-ingest-service-token.json';
+const TOKEN=process.env.DUI_TOKEN_FILE??iyenHome()+'/secrets/dui-iyen.token';
 
 // Message ids may contain ':', which an inbox key may not.
 export const eventId=m=>'msg-'+m.id.replaceAll(':','_');

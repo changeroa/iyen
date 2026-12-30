@@ -1,3 +1,4 @@
+import {iyenHome} from '../home.mjs';
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -44,7 +45,7 @@ export default function tools(pi: Pick<ExtensionAPI, "on" | "registerMcpServer" 
 
   /** pi has no event for a connection, so the tools a server brings are what says it is up. */
   function record(servers: string[]): void {
-    const file = join(homedir(), ".dori/state/pi-mcp.log");
+    const file = join(iyenHome(), "state/pi-mcp.log");
     const end = Date.now() + wait;
     let left = servers;
     const write = (line: string) => {

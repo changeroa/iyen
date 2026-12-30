@@ -4,6 +4,7 @@
 // composes dui_<id>_<secret> and saves it to ~/.dori/secrets/dui-iyen.token (0600). Nothing secret is printed.
 //   node dui-connect.mjs            request (or resume) registration and wait up to 30 minutes for approval
 //   node dui-connect.mjs status     print the request state without waiting
+import {iyenHome} from './home.mjs';
 import {createHash,randomBytes} from 'node:crypto';
 import {mkdir,readFile,rm,writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
@@ -11,10 +12,10 @@ import {dirname,join} from 'node:path';
 
 const HOME=homedir();
 const BASE=process.env.DUI_URL??'https://dui.iyen.dev';
-const SERVICE=join(HOME,'.dori/secrets/dui-ingest-service-token.json');
-const TOKEN=join(HOME,'.dori/secrets/dui-iyen.token');
-const PENDING=join(HOME,'.dori/secrets/dui-iyen.pending.json');
-const INSTALL=join(HOME,'.dori/state/dui-connect/install-id');
+const SERVICE=join(iyenHome(), 'secrets/dui-ingest-service-token.json');
+const TOKEN=join(iyenHome(), 'secrets/dui-iyen.token');
+const PENDING=join(iyenHome(), 'secrets/dui-iyen.pending.json');
+const INSTALL=join(iyenHome(), 'state/dui-connect/install-id');
 const AGENT={name:'이연',role:'리드 · 회장님이 봐야 할 결정·검수·막힘·완료',id:'iyen',client:{name:'omo',version:'dori-lead'}};
 const WAIT_MS=30*60_000, POLL_MS=5_000;
 

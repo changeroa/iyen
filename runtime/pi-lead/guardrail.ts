@@ -1,3 +1,4 @@
+import {iyenHome} from '../home.mjs';
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -21,7 +22,7 @@ export function checkCommand(shell: string, cwd: string, env: NodeJS.ProcessEnv 
       shell,
       cwd,
       channel: env.GUARDRAIL_CHANNEL,
-      state: env.GUARDRAIL_STATE || join(homedir(), ".dori/state/guardrail"),
+      state: env.GUARDRAIL_STATE || join(iyenHome(), "state/guardrail"),
     });
     const message = explain(verdicts);
     if (blocking(verdicts).length) return { block: true, reason: message };

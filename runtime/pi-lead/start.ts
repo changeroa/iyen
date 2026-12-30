@@ -95,8 +95,11 @@ async function start(): Promise<number> {
   await rm(haltPath(inboxDir()), { force: true });
   await forgetLostTranscripts();
   await mkdir(join(BASE, "agent"), { recursive: true, mode: 0o700 });
+  // `iyen compact set N` writes leadCompactAt: the conversation is summarized once it reaches N tokens.
+  const compactAt: unknown = settings().leadCompactAt;
   await atomic(join(BASE, "agent/settings.json"), {
     retry: { enabled: false },
+    ...(typeof compactAt === "number" ? { compaction: { reserveTokens: LIMITS.contextWindow - compactAt } } : {}),
     // Several owner messages enter the turn together instead of one per turn.
     steeringMode: "all",
   });
