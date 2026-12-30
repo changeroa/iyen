@@ -182,7 +182,7 @@ const marked = 'labels { nodes { id } } comments(first: 50, filter: {body: {star
 const page = (name, n, filter, extra = '', after = null) => `${name}: issues(first: ${n}${after ? `, after: ${JSON.stringify(after)}` : ''}, filter: {team: {key: {eq: "${dui.linear.teamKey}"}}, ${filter}}) { pageInfo { hasNextPage endCursor } nodes { ${fields} ${extra} } }`;
 // A failed or partial lookup throws before anything is sent, so DUI keeps the last good board.
 const lists = [['waiting', 50, `labels: {some: {id: {eq: "${WAIT_LABEL_ID}"}}}`, marked],
-  ['moving', 100, 'state: {name: {in: ["In Progress", "In Review"]}}'],
+  ['moving', 100, 'state: {name: {in: ["In Progress", "In Review", "검수"]}}'],
   ['decided', 50, `number: {in: [${curatedIds.map(k => k.split('-')[1]).join(',')}]}`]];
 const data = await readGql(`{ ${lists.map(list => page(...list)).join(' ')} }`);
 for (const [name, n, filter, extra = ''] of lists) data[name] = {nodes: await everyPage(data[name],
@@ -191,6 +191,8 @@ const waiting = await Promise.all(data.waiting.nodes.filter(isWaiting).map(i => 
 const waitingIds = new Set(waiting.map(i => i.identifier));
 const FLOW = ['Todo', 'In Progress', 'In Review', 'Done'];
 const LABEL = {Todo: '할 일', 'In Progress': '진행', 'In Review': '검수', Done: '완료'};
+// 검수 is the current review state and In Review the old one; both show as the 검수 step.
+const flowName = name => ({'To Do': 'Todo', '검수': 'In Review'})[name] ?? name;
 const seen = new Set();
 for (const i of [...waiting, ...data.decided.nodes, ...data.moving.nodes]) {
   const extra = curated[i.identifier];
@@ -199,12 +201,12 @@ for (const i of [...waiting, ...data.decided.nodes, ...data.moving.nodes]) {
   // An open ticket untouched for three days is shown as stalled rather than dropped.
   const stale = Date.now() - Date.parse(i.updatedAt) > MOVING_MS;
   seen.add(i.identifier);
-  const at = FLOW.indexOf(i.state.name === 'To Do' ? 'Todo' : i.state.name);
+  const at = FLOW.indexOf(flowName(i.state.name));
   const steps = FLOW.map((s, n) => ({label: LABEL[s], state: at < 0 ? 'todo' : n < at ? 'done' : n === at ? 'now' : 'todo'}));
   const problem = /문제:\s*\n+([^\n]+)/.exec(i.description ?? '')?.[1];
   const finished = ['completed', 'canceled'].includes(i.state.type);
   if (finished && Date.now() - Date.parse(i.updatedAt) > DONE_KEEP_MS) continue;
-  const state = finished ? 'done' : waits ? 'waiting' : stale ? 'stalled' : i.state.name === 'In Review' ? 'review' : 'progress';
+  const state = finished ? 'done' : waits ? 'waiting' : stale ? 'stalled' : flowName(i.state.name) === 'In Review' ? 'review' : 'progress';
   items.push({kind: 'ticket', id: i.identifier, state, title: clip(`${i.identifier} ${i.title}`), url: i.url, at: i.updatedAt,
     owner: clip(i.delegate?.displayName ?? i.assignee?.displayName ?? i.assignee?.name) ?? '담당 미정',
     explain: {what: extra?.what ?? clip(problem, 400) ?? clip(i.title), why: extra?.why ?? null,

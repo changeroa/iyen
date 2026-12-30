@@ -63,3 +63,13 @@ test('a changed answer is a new event; dry-run writes and acks nothing',async()=
  await deliver({http:server([changed]).http,inboxDir});
  assert.equal((await readdir(inboxDir)).length,2);
 });
+
+// IYEN-240: the asking agent collects its own answer, so it never enters the lead's inbox.
+test('an agentQuestion answer is recorded in Linear and acked without an inbox event',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'ans-'));
+ const answer={id:'a1',decisionId:'IYEN-1:q-00000000-0000-4000-8000-000000000000',label:'1',answeredAt:'2026-12-30T00:00:00Z',agentQuestion:true};
+ const acked=[],recorded=[];
+ const http=async(path,init)=>{if(init?.method==='POST'){acked.push(path);return Response.json({});}return Response.json({answers:[answer]});};
+ await deliver({http,record:async a=>{recorded.push(a);return {};},inboxDir:dir});
+ assert.equal(recorded.length,1);assert.equal(acked.length,1);assert.deepEqual(await readdir(dir),[]);
+});

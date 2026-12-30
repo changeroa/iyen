@@ -3,7 +3,7 @@ import {enqueue} from './inbox.mjs';
 // Dori Telegram inbound adapter: long-polls getUpdates and dispatches DORI_TELEGRAM_EVENT prompts
 // to the lead pane, mirroring kakao-service.mjs. Only paired owner accounts produce events.
 import {config,token,api,atomic,json,run,configPath} from './telegram-common.mjs';
-import {route,pairingUser,groupRecord,isAudio,EVENT_RE} from './telegram-policy.mjs';
+import {route,pairingUser,groupRecord,isAudio,EVENT_RE,editedAsMessage} from './telegram-policy.mjs';
 import {leadState,deliver} from './lead-pane.mjs';
 import {mkdir,readdir,writeFile,appendFile} from 'node:fs/promises';
 import {extname} from 'node:path';
@@ -97,8 +97,9 @@ async function poll(){
  while(!stopped){
   try{
    const offset=(await json(cfg.stateDir+'/offset.json',{offset:0})).offset;
-   const updates=await api(credential,'getUpdates',{offset,timeout:25,allowed_updates:['message']},40000);
-   for(const u of updates){
+   const updates=await api(credential,'getUpdates',{offset,timeout:25,allowed_updates:['message','edited_message']},40000);
+   for(const raw of updates){
+    const u=editedAsMessage(raw);
     if(cfg.dispatch==='external')await receive(u);else await receive(u).catch(e=>console.error('event_failed '+e.message));
     await atomic(cfg.stateDir+'/offset.json',{offset:u.update_id+1});
    }
