@@ -1,0 +1,13 @@
+[Unit]
+Description=작업 상태 DB 전체 백업
+StartLimitIntervalSec=12h
+StartLimitBurst=24
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/work-db/bin/basebackup.sh
+Restart=on-failure
+RestartSec=15min
+TimeoutStartSec=3h
+MemoryMax=512M
+Nice=10

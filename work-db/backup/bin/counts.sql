@@ -1,0 +1,1 @@
+SELECT jsonb_object_agg(tablename, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM work.%I', tablename), false, true, '')))[1]::text::bigint) FROM pg_tables WHERE schemaname = 'work';

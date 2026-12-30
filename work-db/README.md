@@ -1,0 +1,168 @@
+# 작업 상태 DB: 설치, 백업, 되살리기, 되돌리기
+
+PostgreSQL 18을 Langfuse와 따로 띄우고, 백업 기기가 변경 기록과 전체 백업을 **가져가요**. 서버에는 다른 기기의 열쇠를 두지 않아요. 서버 재부팅과 Docker 재시작은 하지 않아요.
+
+| 폴더 | 쓰는 곳 |
+| --- | --- |
+| `server/` | 서버의 `/opt/work-pg`로 통째로 복사 |
+| `backup/` | 백업 기기(사용자 systemd) |
+| `test/` | 시험. 임시 DB만 써요 |
+
+주소, 계정 배정, 비밀번호는 저장소에 없어요. 설치할 때 `.env`, `accounts.conf`, `actors.conf`, `backup.env`에 적어요. `<...>`는 실제 값으로 바꿔요.
+
+## 1. 서버에 띄우기
+
+서버에서 root로 해요. Docker Compose v2와 `openssl`이 있어야 해요.
+
+**1) 설치 전 Langfuse의 시작 시각을 적어 둬요.**
+
+```sh
+started() { docker ps -aq | xargs docker inspect -f '{{.Name}} {{.State.StartedAt}} {{.RestartCount}}' | grep -v '^/work-pg ' | sort; }
+started > /root/langfuse-before.txt; cat /root/langfuse-before.txt
+docker network ls; ls -d /opt/work-pg     # work-pg 네트워크와 폴더가 아직 없어야 해요
+```
+
+**2) `server/`를 `/opt/work-pg`로 복사하고 값을 채워요.**
+
+```sh
+cd /opt/work-pg && chmod 700 .
+cp .env.example .env; cp accounts.conf.example accounts.conf; cp actors.conf.example actors.conf; chmod 600 .env *.conf
+```
+
+- `.env`: 이 서버의 전용망 주소. 비어 있거나 전용망 주소가 아니면 준비가 멈춰요.
+- `accounts.conf`: 세 기기의 전용망 주소. 백업 기기의 주소는 세 줄(기기, 복제, 백업 결과)에 똑같이 들어가요.
+- `actors.conf`: 일을 맡을 수 있는 이름과, 어느 기기가 그 이름으로 적을 수 있는지.
+
+**3) 준비하고 띄워요.**
+
+```sh
+bin/prepare.sh                       # 인증서, pg_hba.conf, 폴더
+docker compose config -q && docker compose up -d
+docker compose ps                    # healthy가 될 때까지
+bin/install-schema.sh                # "표 23개, 함수 40개"
+bin/make-accounts.sh                 # secrets/<계정>.pgpass 다섯 개. 비밀번호는 화면에 안 나와요
+```
+
+**4) 비밀번호와 CA를 옮기고 서버에서 지워요.** 옮길 때도 파일째로 옮기고 화면에 띄우지 않아요.
+
+| 파일 | 갈 곳 |
+| --- | --- |
+| `secrets/<계정>.pgpass` | 비밀번호 보관함, 그리고 그 계정을 쓰는 기기에만(0600) |
+| `ca/ca.key` | 비밀번호 보관함에만 |
+| `ca/ca.crt` | 세 기기 모두(비밀 아님) |
+
+```sh
+shred -u secrets/*.pgpass ca/ca.key  # 옮긴 것을 확인한 뒤에. secrets/superuser는 남겨 둬요(컨테이너가 뜰 때 읽어요. 바깥 접속에는 못 써요)
+```
+
+전용망의 접근 규칙(ACL)에서도 이 포트는 세 기기에만 열어요.
+
+## 2. 설치 확인
+
+**서버에서**
+
+```sh
+started > /root/langfuse-after.txt; diff /root/langfuse-before.txt /root/langfuse-after.txt && echo '그대로'
+docker port work-pg                  # 5432/tcp -> <전용망 주소>:<포트> 한 줄만
+ss -ltnH 'sport = :<포트>'            # 전용망 주소만. 0.0.0.0이나 [::]가 보이면 바로 docker compose down
+docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{json .NetworkSettings.Networks}}' work-pg   # 4294967296 2000000000, 네트워크는 work-pg 하나
+docker compose exec -T -u postgres db psql -U postgres -d work -Atc "SELECT count(*) FROM pg_tables WHERE schemaname='work'" -c 'SHOW data_checksums' -c 'SHOW shared_buffers' -c 'SHOW max_slot_wal_keep_size'   # 23, on, 1GB, 8GB
+```
+
+**전용망 밖의 기기에서** (휴대전화 테더링 같은 곳. 전용망 앱은 꺼요)
+
+```sh
+nc -vz -w 5 <서버 공인 IPv4> <포트>     # 실패해야 해요. 공인 IPv6이 있으면 그것도
+```
+
+**세 기기에서 하나씩**
+
+```sh
+PGPASSFILE=<받은 pgpass> psql "host=<전용망 주소> port=<포트> dbname=work user=<계정> sslmode=verify-full sslrootcert=<ca.crt>" -c 'SELECT inet_client_addr(), version FROM pg_stat_ssl WHERE pid = pg_backend_pid()'
+```
+
+`TLSv1.3`과 그 기기의 전용망 주소가 나와야 해요. `sslmode=disable`로 바꾸면 거절돼야 하고, 전용망 안의 네 번째 기기에서도 거절돼야 해요.
+
+> **세 기기까지 모두 거절되면** `docker compose logs db | grep 'rejects connection'`의 주소를 봐요. 기기 주소가 아니라 `172.x` 같은 Docker 게이트웨이면, 전용망 프로그램이 넘어온 접속의 주소를 바꿔 쓰는 것이에요. Tailscale은 `tailscale set --snat-subnet-routes=false`로 꺼요. 단, 이 서버가 다른 기기들의 서브넷 라우터라면 그 길이 끊기니 먼저 확인해요. **게이트웨이 주소를 `accounts.conf`에 넣지 않아요.** 넣으면 누가 붙어도 허락돼요.
+
+서버가 뜻밖에 재부팅되면 전용망 주소가 늦게 생겨 컨테이너가 못 뜰 수 있어요. `docker compose ps`를 보고, 꺼져 있으면 `docker compose up -d`를 다시 해요.
+
+## 3. 백업 기기
+
+x86_64 리눅스이고 `loginctl show-user "$USER" -p Linger`가 `yes`여야 해요(아니면 로그아웃할 때 멈춰요).
+
+```sh
+cd work-db/backup
+bin/get-pg18.sh                      # PostgreSQL 18.7 프로그램을 ~/.local/share/work-db/pg18에. 관리자 권한은 필요 없어요
+./install.sh
+```
+
+`~/.config/work-db/`에 `ca.crt`를 두고, `work_backup.pgpass`와 `work_backup_log.pgpass`를 이어 붙여 `pgpass`(0600)로 둬요. `backup.env`에 서버 주소와 포트를 채워요. 그다음 켜요.
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now work-db-receivewal.service work-db-basebackup.timer work-db-restore-drill.timer
+journalctl --user -u work-db-receivewal -n 20
+ls ~/.local/share/work-db/backup/current/base/          # 몇 분 안에 첫 전체 백업이 생겨요
+systemctl --user start work-db-restore-drill.service    # 연습을 한 번 바로 돌려 봐요
+tail -n 1 ~/.local/share/work-db/backup/drill.jsonl     # "ok":true, 걸린 시간, 표별 건수
+systemctl --user list-timers 'work-db-*'
+```
+
+| 무엇 | 언제 | 남는 것 |
+| --- | --- | --- |
+| 변경 기록 이어 받기 | 늘 | `current/wal/` |
+| 전체 백업 | 날마다 04:20(서울) | `current/base/<시각>/`, 14일 |
+| 되살리기 연습 | 일요일 05:30(서울) | `drill.jsonl`과 서버의 `work.schedule` |
+
+- 기기가 꺼져 있던 시각의 작업은 켜지면 돌아요. 결과는 기록만 하고 알림은 보내지 않아요.
+- 서버에 쌓이는 변경 기록은 8GB(`max_slot_wal_keep_size`)에서 멈춰요. 넘으면 서버가 슬롯을 버려요. 백업 기기가 다시 켜지면 새 슬롯, 새 묶음, 새 전체 백업을 스스로 만들어요. **그 사이 시각으로는 되살릴 수 없어요.** 새 전체 백업부터 다시 돼요.
+- 연습은 서버의 쓰기를 아주 잠깐 멈추고 건수를 세면서 되살릴 지점을 찍어요. 그래서 기록이 들어오는 중에도 건수가 정확히 같아야 통과예요.
+
+## 4. 되살리기
+
+임시로 되살려 보기(서버는 건드리지 않아요):
+
+```sh
+cd ~/.local/share/work-db/bin
+./restore.sh --out ~/restore-tmp                                   # 받아 둔 끝까지
+./restore.sh --out ~/restore-tmp --until-time '2026-01-31 09:00 +0900'  # 그 시각까지. 끝난 뒤에 받은 기록이 있어야 해요
+PGHOST=~/restore-tmp/sock psql -U postgres -d work
+./restore.sh --stop ~/restore-tmp && rm -rf ~/restore-tmp
+```
+
+서버를 잃었을 때 진짜로 바꿔 끼우기:
+
+1. 백업 기기에서 `systemctl --user stop work-db-receivewal work-db-basebackup.timer work-db-restore-drill.timer`
+2. `./restore.sh --out ~/restore-new` 다음 `./restore.sh --stop ~/restore-new`
+3. 서버에서 `docker compose down`, 옛 `data/18/docker`를 다른 이름으로 옮겨 두고, `~/restore-new/data`의 내용을 `data/18/docker`로 복사해요. `chown -R 999:999 data && chmod 700 data/18/docker`
+4. `docker compose up -d` 다음 바로 `docker compose exec -T -u postgres db psql -U postgres -d work -c 'SELECT * FROM work.after_restore()'`. 명령이 막혀요.
+5. 각 기기가 돌려받은 번호 뒤를 다시 보내고 `declare_tail`로 마지막 번호를 밝히면 같은 길로 `SELECT work.resume()`. 못 돌아오는 기기는 `resume('{<기기>}')`로 건너뛰어요.
+6. 백업 기기에서 1번의 것을 다시 `start`. 새 묶음이 저절로 시작돼요.
+
+## 5. 되돌리기
+
+```sh
+# 백업 기기
+systemctl --user disable --now work-db-receivewal.service work-db-basebackup.timer work-db-restore-drill.timer
+# 서버
+cd /opt/work-pg && docker compose down
+started | diff /root/langfuse-before.txt - && echo 'Langfuse는 그대로'
+```
+
+`started`는 1-1의 함수예요. 데이터(`/opt/work-pg/data`)는 30일 뒤에 지워요. Langfuse 쪽에는 바꾼 것이 없어 되돌릴 것도 없어요.
+
+## 6. 가끔 하는 일
+
+- **비밀번호가 샜을 때**: `bin/make-accounts.sh --rotate <계정>`. 그 계정만 바뀌어요. 나머지는 1-4처럼 옮기고 지워요.
+- **기기를 더하거나 주소가 바뀔 때**: `accounts.conf`를 고치고 `bin/prepare.sh`, `bin/make-accounts.sh`, `docker compose exec -T -u postgres db psql -U postgres -c 'SELECT pg_reload_conf()'`. 지운 계정은 `pg_hba.conf`에서 빠져 못 들어와요.
+- **서버 인증서**(825일): `ca/ca.key`를 잠깐 가져와 `bin/make-certs.sh --renew`, `pg_reload_conf()`, 다시 `shred -u ca/ca.key`.
+
+## 시험
+
+```sh
+backup/bin/get-pg18.sh /tmp/pg18
+WORK_DB_PG=/tmp/pg18 test/run.sh           # schema(설계 시험 59개)와 deploy(설치·접속·백업·되살리기)
+```
+
+서버와 같은 18.7을 임시 폴더에 띄우고(메모리 128MB 설정) 끝나면 지워요. Docker는 쓰지 않아요.

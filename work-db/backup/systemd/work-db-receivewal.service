@@ -1,0 +1,12 @@
+[Unit]
+Description=작업 상태 DB 변경 기록 이어 받기
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/share/work-db/bin/receivewal.sh
+Restart=always
+RestartSec=15
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target

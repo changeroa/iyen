@@ -1,0 +1,9 @@
+[Unit]
+Description=작업 상태 DB 전체 백업 (날마다 04:20)
+
+[Timer]
+OnCalendar=*-*-* 04:20:00 Asia/Seoul
+Persistent=true
+
+[Install]
+WantedBy=timers.target

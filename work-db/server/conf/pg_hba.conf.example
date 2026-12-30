@@ -1,0 +1,10 @@
+# 견본. 실제 파일은 bin/prepare.sh가 accounts.conf로 만들고, 저장소에는 올리지 않는다.
+# 관리자는 컨테이너 안 유닉스 소켓으로만 들어온다. 나머지는 적힌 계정, 적힌 주소, TLS, 비밀번호가 모두 맞아야 한다.
+local   all          postgres                          peer
+hostssl work         work_node_a      192.0.2.11/32    scram-sha-256
+hostssl work         work_node_b      192.0.2.12/32    scram-sha-256
+hostssl work         work_node_c      192.0.2.13/32    scram-sha-256
+hostssl work         work_backup_log  192.0.2.13/32    scram-sha-256
+hostssl replication  work_backup      192.0.2.13/32    scram-sha-256
+host    all          all              all              reject
+host    replication  all              all              reject

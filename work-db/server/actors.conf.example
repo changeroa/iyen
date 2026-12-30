@@ -1,0 +1,8 @@
+# actors.conf로 복사해서 채운다. 저장소에 올리지 않는다. 일을 맡을 수 있는 이와, 어느 기기가 그 이름으로 적을 수 있나.
+# 종류: owner lead role_bot external program. lead의 이름은 스키마에 iyen으로 정해져 있다. 위로 올릴 이는 먼저 나온 줄이어야 한다.
+# 이름      종류       기기     위로 올릴 이   이 이름으로 적을 수 있는 기기(쉼표)
+owner       owner      -        -              node-a
+iyen        lead       node-a   -              node-a
+role-one    role_bot   node-b   iyen           node-b
+receiver    program    -        iyen           node-a,node-b
+ops         program    -        iyen           node-a,node-c-ops

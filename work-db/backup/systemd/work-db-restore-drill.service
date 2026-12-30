@@ -1,0 +1,10 @@
+[Unit]
+Description=작업 상태 DB 되살리기 연습
+After=work-db-basebackup.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/work-db/bin/drill.sh
+TimeoutStartSec=2h
+MemoryMax=1G
+Nice=10
