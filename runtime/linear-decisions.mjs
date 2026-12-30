@@ -14,7 +14,7 @@ import {run} from './slack-common.mjs';
 export const WAIT_LABEL_ID=readJson(process.env.DUI_CONFIG??root+'/dui.config.json')?.linear.waitLabelId??'30caebed-4361-4abc-83d8-b4153eccbc79';
 const READ_KEY=process.env.LINEAR_READ_KEY_FILE??'/Users/iyen/.dori/secrets/hyeonhwangpan-linear-status.key';
 const SOURCES=['decision-inbox','dm'];
-const MARKED='comments(first:50,filter:{body:{startsWith:"[decision-"}}){pageInfo{hasNextPage} nodes{id url body createdAt}}';
+const MARKED='comments(first:50,filter:{body:{startsWith:"[decision-"}}){pageInfo{hasNextPage endCursor} nodes{id url body createdAt}}';
 const ISSUE=`id identifier title url state{name} assignee{name displayName} labels{nodes{id}} ${MARKED}`;
 
 // A failed or partial lookup throws, so callers never mistake it for "no waits".
@@ -35,6 +35,28 @@ export async function writeGql(query,variables={}){
  return JSON.parse(out.trim().split('\n').at(-1));
 }
 
+// Every node of a list read page by page. A failed read, a cursor that does not move or a list past 5000 throws,
+// so no caller ever judges a part of it.
+export async function everyPage(first,next,reason){
+ const nodes=[...first.nodes];
+ let info=first.pageInfo,after=null;
+ for(let page=1;info.hasNextPage;page++){
+  if(page>=100||!info.endCursor||info.endCursor===after)throw new Error('linear_lookup_incomplete:'+reason);
+  after=info.endCursor;
+  const more=await next(after);
+  nodes.push(...more.nodes);
+  info=more.pageInfo;
+ }
+ return nodes;
+}
+// An issue with all of its decision comments.
+export async function allComments(issue,read=readGql){
+ const nodes=await everyPage(issue.comments,async after=>(await read(
+  `query($id:String!,$after:String){issue(id:$id){comments(first:50,after:$after,filter:{body:{startsWith:"[decision-"}}){pageInfo{hasNextPage endCursor} nodes{id url body createdAt}}}}`,
+  {id:issue.identifier,after})).issue.comments,issue.identifier);
+ return {...issue,comments:{pageInfo:{hasNextPage:false},nodes}};
+}
+
 export const isWaiting=issue=>(issue.labels?.nodes??[]).some(l=>l.id===WAIT_LABEL_ID);
 const field=(body,name)=>new RegExp(`^- ${name}:[ \\t]*(.+)$`,'m').exec(body)?.[1]?.trim()||null;
 
@@ -52,6 +74,7 @@ export const resultBody=({questionId,revision,decidedAt,source,decision})=>
  `[decision-result:v1]\n- question-id: ${questionId}\n- revision: ${revision}\n- decided-at: ${decidedAt}\n- source: ${source}\n- 결정: ${decision}`;
 
 function marked(issue){
+ // Comments not read to the end with allComments.
  if(issue.comments.pageInfo.hasNextPage)throw new Error('linear_lookup_incomplete:'+issue.identifier);
  return issue.comments.nodes;
 }
@@ -64,15 +87,15 @@ export const waitView=i=>({key:i.identifier,title:i.title,url:i.url,state:i.stat
 
 // Every IYEN issue that carries the label, once each.
 export async function waits(read=readGql){
- const d=await read(`{issues(first:100,filter:{team:{key:{eq:"IYEN"}},labels:{some:{id:{eq:"${WAIT_LABEL_ID}"}}}}){pageInfo{hasNextPage} nodes{${ISSUE}}}}`);
- if(d.issues.pageInfo.hasNextPage)throw new Error('linear_lookup_incomplete:waits');
- return d.issues.nodes.filter(isWaiting).map(waitView);
+ const list=async after=>(await read(`{issues(first:100${after?`,after:${JSON.stringify(after)}`:''},filter:{team:{key:{eq:"IYEN"}},labels:{some:{id:{eq:"${WAIT_LABEL_ID}"}}}}){pageInfo{hasNextPage endCursor} nodes{${ISSUE}}}}`)).issues;
+ const issues=await everyPage(await list(),list,'waits');
+ return (await Promise.all(issues.filter(isWaiting).map(i=>allComments(i,read)))).map(waitView);
 }
 
 async function issue(key,read){
  const i=(await read(`query($id:String!){issue(id:$id){${ISSUE}}}`,{id:key})).issue;
  if(!i)throw new Error('linear_issue_not_found:'+key);
- return i;
+ return allComments(i,read);
 }
 
 // Stores a question comment, confirms it through the read path, then adds the label. An issue that already waits is

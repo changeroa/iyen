@@ -13,7 +13,7 @@ import {execFile} from 'node:child_process';
 import {readFile, readdir} from 'node:fs/promises';
 import {promisify} from 'node:util';
 import {config, secret, api} from './slack-common.mjs';
-import {isWaiting, openQuestion, readGql, WAIT_LABEL_ID} from './linear-decisions.mjs';
+import {allComments, everyPage, isWaiting, openQuestion, readGql, WAIT_LABEL_ID} from './linear-decisions.mjs';
 import {nowSnapshot} from './dui-contract/now.mjs';
 import {createHash} from 'node:crypto';
 import {bareLink, holdsTerm, loadTerms, redact, redactDeep} from './dui-redact.mjs';
@@ -178,14 +178,16 @@ for (const file of (await readdir(LANES)).filter(f => f.endsWith('.json'))) {
 
 const curatedIds = Object.keys(curated).filter(k => /^IYEN-\d+$/.test(k));
 const fields = 'identifier title url updatedAt description state { name type } assignee { displayName name } delegate { displayName name }';
-const marked = 'labels { nodes { id } } comments(first: 50, filter: {body: {startsWith: "[decision-"}}) { pageInfo { hasNextPage } nodes { id url body createdAt } }';
-const page = (name, n, filter, extra = '') => `${name}: issues(first: ${n}, filter: {team: {key: {eq: "${dui.linear.teamKey}"}}, ${filter}}) { pageInfo { hasNextPage } nodes { ${fields} ${extra} } }`;
+const marked = 'labels { nodes { id } } comments(first: 50, filter: {body: {startsWith: "[decision-"}}) { pageInfo { hasNextPage endCursor } nodes { id url body createdAt } }';
+const page = (name, n, filter, extra = '', after = null) => `${name}: issues(first: ${n}${after ? `, after: ${JSON.stringify(after)}` : ''}, filter: {team: {key: {eq: "${dui.linear.teamKey}"}}, ${filter}}) { pageInfo { hasNextPage endCursor } nodes { ${fields} ${extra} } }`;
 // A failed or partial lookup throws before anything is sent, so DUI keeps the last good board.
-const data = await readGql(`{ ${page('waiting', 50, `labels: {some: {id: {eq: "${WAIT_LABEL_ID}"}}}`, marked)}
-  ${page('moving', 100, 'state: {name: {in: ["In Progress", "In Review"]}}')}
-  ${page('decided', 50, `number: {in: [${curatedIds.map(k => k.split('-')[1]).join(',')}]}`)} }`);
-for (const k of ['waiting', 'moving', 'decided']) if (data[k].pageInfo.hasNextPage) throw new Error('linear_lookup_incomplete:' + k);
-const waiting = data.waiting.nodes.filter(isWaiting);
+const lists = [['waiting', 50, `labels: {some: {id: {eq: "${WAIT_LABEL_ID}"}}}`, marked],
+  ['moving', 100, 'state: {name: {in: ["In Progress", "In Review"]}}'],
+  ['decided', 50, `number: {in: [${curatedIds.map(k => k.split('-')[1]).join(',')}]}`]];
+const data = await readGql(`{ ${lists.map(list => page(...list)).join(' ')} }`);
+for (const [name, n, filter, extra = ''] of lists) data[name] = {nodes: await everyPage(data[name],
+  async after => (await readGql(`{ ${page(name, n, filter, extra, after)} }`))[name], name)};
+const waiting = await Promise.all(data.waiting.nodes.filter(isWaiting).map(i => allComments(i)));
 const waitingIds = new Set(waiting.map(i => i.identifier));
 const FLOW = ['Todo', 'In Progress', 'In Review', 'Done'];
 const LABEL = {Todo: '할 일', 'In Progress': '진행', 'In Review': '검수', Done: '완료'};
