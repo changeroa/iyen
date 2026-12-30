@@ -1,9 +1,12 @@
 #!/usr/bin/env bun
 import {readFile, readdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {readGql} from '../../../runtime/linear-decisions.mjs';
-import {runGate} from '../../lib/policy-review-gate.mjs';
-import {collectDonePrEvidence, createPolicyPrLookup, formatPolicyPrEvidence, githubEvidenceReader} from '../../lib/policy-review-pr-evidence.mjs';
+
+// The code is not beside the job once the state folder has moved, so it is found through IYEN_CODE (run-job).
+const code = process.env.IYEN_CODE;
+const {readGql} = await import(`${code}/runtime/linear-decisions.mjs`);
+const {runGate} = await import(`${code}/cron/lib/policy-review-gate.mjs`);
+const {collectDonePrEvidence, createPolicyPrLookup, formatPolicyPrEvidence, githubEvidenceReader} = await import(`${code}/cron/lib/policy-review-pr-evidence.mjs`);
 
 // Leave time for the gate to emit partial evidence before run-job's 180s cutoff.
 const deadline = Date.now() + 140_000;
@@ -12,7 +15,7 @@ const events = await runGate({
   statePath: process.env.GATE_STATE,
   pendingPath: process.env.GATE_PENDING,
   readLanes: async () => {
-    const dir = process.env.POLICY_GATE_LANES ?? join(process.env.HOME, '.dori/state/lanes');
+    const dir = process.env.POLICY_GATE_LANES ?? join(process.env.IYEN_DIR, 'state/lanes');
     const files = await readdir(dir).catch(e => { if (e.code === 'ENOENT') return []; throw e; });
     return Promise.all(files.filter(f => f.endsWith('.json')).map(async f => JSON.parse(await readFile(join(dir, f), 'utf8'))));
   },

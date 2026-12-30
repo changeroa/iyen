@@ -18,7 +18,7 @@ for path in "${SECRETS[@]}"; do
 done
 ENV=(HOME="$HOME" PATH="$PATH" TMPDIR="$OUT/tmp" TZ="${TZ:-Asia/Seoul}" LANG="${LANG:-en_US.UTF-8}" DORI_CRON_ROOT="$ROOT"
   DORI_LEAD_MODE=shadow DORI_SHADOW_LOG="$OUT/refused-sends.jsonl")
-for name in IYEN_PRIVATE_DIR GATE_STATE GATE_PENDING; do [ -z "${!name-}" ] || ENV+=("$name=${!name}"); done
+for name in IYEN_PRIVATE_DIR IYEN_DIR IYEN_CODE IYEN_NODE GATE_STATE GATE_PENDING; do [ -z "${!name-}" ] || ENV+=("$name=${!name}"); done
 
 case $(uname -s) in
   Darwin)

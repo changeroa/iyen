@@ -186,3 +186,13 @@ test('less space than the files is enough only when a trial copy took none', asy
   assert.match(await plan('cloning'), /copies are clones[\s\S]*\nready/);
   assert.match(await plan('copying'), /full size[\s\S]*not enough disk space/);
 });
+
+test('installing a LaunchAgent again after the move gives what the move wrote, and before it names ~/.dori', async (t) => {
+  const { home, checkout, env, put, run, read } = await world(t);
+  await put('source.plist', '<string>__HOME__/.dori/runtime/lead-dispatcher.mjs</string><string>__HOME__/.dori/state/d.log</string>');
+  const render = async () => (await exec(process.execPath, [fileURLToPath(new URL('./plist.mjs', import.meta.url)), join(home, 'source.plist')], { env })).stdout;
+  assert.equal(await render(), `<string>${home}/.dori/runtime/lead-dispatcher.mjs</string><string>${home}/.dori/state/d.log</string>`);
+  await run('move');
+  assert.equal(await render(), await read('Library/LaunchAgents/com.iyen.dori.lead-dispatcher.plist'));
+  assert.ok((await render()).includes(`${checkout}/runtime/`));
+});

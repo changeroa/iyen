@@ -6,7 +6,9 @@
 #   --dry-run runs the gate and the agent on pi in a sandbox (cron/lib/dry-run) and sends and records nothing; the result
 #     is in $ROOT/dry-runs/<job>-<time>/summary.json. DRY_RUN_REFUSE='why' in job.env: the job is no use without its writes.
 # Engine: state/<job>.engine holds "pi" or "omo" (no file = omo). It chooses for scheduled, --force and --replay runs.
-# Job definition: ~/.dori/cron/jobs/<job>/job.env (+ prompt.md | gate | message.txt).
+# Job definition: $D/cron/jobs/<job>/job.env (+ prompt.md | gate | message.txt), D = the state folder below.
+#   A definition names no machine folder: job.env and gates use IYEN_DIR (state), IYEN_CODE (this code) and IYEN_NODE,
+#   prompts write {{state}} and {{code}}. So the same file works before and after the move to ~/.iyen.
 #   Discovery and job-file rendering go through cron/lib/jobs.mjs (join points cron.discover and
 #   prompt.render, docs/ASPECTS.md): the personal aspect adds $IYEN_PRIVATE_DIR/jobs and role IDs.
 # Gate contract: exit 0 = fire (stdout appended to the prompt), exit 10 = skip, other = failure.
@@ -26,6 +28,7 @@ JOBS_JS=$LIB/jobs.mjs
 # A moved cron folder holds no code, so the launcher beside this script is used.
 NODE_BIN=$ROOT/bin/node
 [ -e "$NODE_BIN" ] || NODE_BIN=$(cd "$(dirname "$0")" && pwd)/node
+export IYEN_DIR=$D IYEN_CODE=${LIB%/cron/lib} IYEN_NODE=$NODE_BIN
 PI_AGENT=${DORI_PI_AGENT_BIN:-${LIB%/cron/lib}/runtime/pi-lead/agent.ts}
 JD=$("$NODE_BIN" "$JOBS_JS" find "$ROOT/jobs" "$JOB") || { echo "unknown job: $JOB" >&2; exit 64; }
 render() { "$NODE_BIN" "$JOBS_JS" render "$1"; }
