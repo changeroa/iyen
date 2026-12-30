@@ -100,7 +100,7 @@ sudo cat /var/lib/leadwatch/last-seen     # 3번에서 보낸 시각
 
 ### 5. 리드 기기: 보내기 시작
 
-이 폴더가 `~/.dori/runtime/lead-watch/`에 반영된 뒤에 합니다. `~/.dori/lead-watch.json`을 만듭니다. `port`는 22가 아닐 때만 씁니다.
+이 폴더가 `~/.dori/runtime/lead-watch/`에, `bin/work-job`이 `~/.dori/bin/`에 반영된 뒤에 합니다. `~/.dori/lead-watch.json`을 만듭니다. `port`는 22가 아닐 때만 씁니다.
 
 ```json
 {"target": "leadwatch@<서버 주소>", "port": 22, "identityFile": "<홈 폴더 전체 경로>/.dori/lead-watch.key"}

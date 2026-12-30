@@ -96,7 +96,7 @@ test('the schedule runs each job through run-job, within 30 minutes of a convers
     const text = readFileSync(join(repo, `runtime/launchd/com.iyen.dori.cron.${name}.plist`), 'utf8');
     expect(text).toContain(`<key>Label</key><string>com.iyen.dori.cron.${name}</string>`);
     const [, args] = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text);
-    expect([...args.matchAll(/<string>(.*?)<\/string>/g)].map(match => match[1])).toEqual(['/bin/bash', '__HOME__/.dori/cron/bin/run-job', name]);
+    expect([...args.matchAll(/<string>(.*?)<\/string>/g)].map(match => match[1])).toEqual(['/bin/bash', '__HOME__/.dori/bin/work-job', name, '--', '/bin/bash', '__HOME__/.dori/cron/bin/run-job', name]);
     return text;
   };
   const interval = Number(/<key>StartInterval<\/key><integer>(\d+)</.exec(plist('lead-memory-extract'))[1]);

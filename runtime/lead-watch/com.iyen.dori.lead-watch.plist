@@ -5,6 +5,10 @@
   <key>Label</key><string>com.iyen.dori.lead-watch</string>
   <key>ProgramArguments</key>
   <array>
+    <string>/bin/bash</string>
+    <string>__HOME__/.dori/bin/work-job</string>
+    <string>lead-watch</string>
+    <string>--</string>
     <string>/opt/homebrew/opt/node@24/bin/node</string>
     <string>__HOME__/.dori/runtime/lead-watch/send.mjs</string>
   </array>
