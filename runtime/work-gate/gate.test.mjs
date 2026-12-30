@@ -95,6 +95,7 @@ test('on: a merge the database agrees with goes out once, in the order the desig
   assert.equal(w.merges().length, 1);
   assert.deepEqual(w.calls().map(line => line.split(' ').slice(0, 2).join(' ')),
     [`gate ${PR}`, 'lease merge:example/app', 'record effect.intended', 'check merge:example/app', `settle ${EFFECT}`, 'record change.merged', 'free merge:example/app']);
+  assert.match(w.calls().find(line => line.startsWith('record effect.intended')), / --key effect\.intended:\S+:\d+\.\d+$/);
   assert.ok(w.calls().includes(`gate ${PR} ${SHA}`));
   assert.ok(w.calls().includes(`check merge:example/app 7 --pr ${PR} --sha ${SHA}`));
   assert.ok(w.calls().includes(`record change.merged pr:${PR} --body {"sha":"${OID}"}`));

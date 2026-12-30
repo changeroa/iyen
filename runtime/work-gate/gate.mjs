@@ -140,7 +140,8 @@ function ask(job, {work, journal, id, shadow}) {
   // already deployed (a rollback) is a new effect and gets the next number.
   for (let nth = 1; nth <= 20; nth++) {
     const effect = nth === 1 ? job.effect : `${job.effect}:${nth}`;
-    const wrote = work('record', 'effect.intended', effect, '--body', JSON.stringify({kind: job.kind, target: job.kind === 'merge' ? job.change : job.resource}));
+    // A key of this run's own: the work record repeats its first answer to a repeated key, so a retry would look new.
+    const wrote = work('record', 'effect.intended', effect, '--body', JSON.stringify({kind: job.kind, target: job.kind === 'merge' ? job.change : job.resource}), '--key', `effect.intended:${effect}:${process.pid}.${Date.now()}`);
     const result = String(wrote.result ?? '');
     got.effect = effect;
     if (!wrote.error) journal.set(id, {effect, intended: 1});
