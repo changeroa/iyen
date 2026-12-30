@@ -83,3 +83,22 @@ test('ask stores the question before the label and refuses an issue that already
  await assert.rejects(ask({key:'IYEN-1',body:question('x',0).body,read:l.read,write:l.write}),/already_waiting/);
  await assert.rejects(ask({key:'IYEN-1',body:'[decision-question:v1]\n- 질문: 뭐할까요?',read:l.read,write:l.write}),/question_format_invalid/);
 });
+
+// IYEN-347: more than one page is read to the end, and a page that cannot be read fails the whole lookup.
+const listed=(n,next,cursor)=>({pageInfo:{hasNextPage:next,endCursor:cursor},nodes:[{identifier:`IYEN-${n}`,title:'t',url:'u',state:null,assignee:null,
+  labels:{nodes:[{id:WAIT_LABEL_ID}]},comments:{pageInfo:{hasNextPage:false},nodes:[]}}]});
+test('waits reads every page of the list',async()=>{
+  const read=async q=>({issues:q.includes('after:"c1"')?listed(2,false,null):listed(1,true,'c1')});
+  assert.deepEqual((await waits(read)).map(w=>w.key),['IYEN-1','IYEN-2']);
+});
+test('waits fails when a later page cannot be read',async()=>{
+  const read=async q=>{if(q.includes('after:'))throw new Error('linear_lookup_failed:500');return {issues:listed(1,true,'c1')};};
+  await assert.rejects(waits(read),/linear_lookup_failed/);
+});
+test('every page of decision comments is read before the open question is chosen',async()=>{
+  const comment=(id,at)=>({id,url:id,createdAt:at,body:'[decision-question:v1]\n- 질문: '+id});
+  const first={...listed(1,false,null).nodes[0],comments:{pageInfo:{hasNextPage:true,endCursor:'c1'},nodes:[comment('old','2026-01-01')]}};
+  const read=async q=>q.includes('issues(')?{issues:{pageInfo:{hasNextPage:false},nodes:[first]}}:
+    {issue:{comments:{pageInfo:{hasNextPage:false},nodes:[comment('new','2026-01-02')]}}};
+  assert.equal((await waits(read))[0].question.id,'new');
+});
