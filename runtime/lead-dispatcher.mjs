@@ -165,6 +165,8 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   const since=Date.parse(halt.since),{tracker,alert:due}=track(trackers.get('lead-halt')??{id:'lead-halt',since,alerted:false},'lead-halt','lead_halted',now,HALT_ALERT_MS);
   trackers.set('lead-halt',tracker);
   if(due&&cfg.alertsEnabled!==false)await alert({id:'lead-halt',reason:'lead_halted',minutes:Math.round((now-since)/60000),detail:halt.reason});
+  // A quota pause is checked by the open session, even with an empty inbox.
+  if(halt.probeRequired)return true;
   const last=Math.max(Date.parse(halt.at),asked);
   if(waiting&&now-last>=Math.min(HALT_RETRY_MAX_MS,60000*2**(halt.failures-1))){
    asked=now;

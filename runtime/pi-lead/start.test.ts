@@ -91,7 +91,6 @@ for (const [name, call, reason] of [
   ["extra usage that is allowed", answer("allowed"), /extra usage is not confirmed off \(allowed\)/],
   ["extra usage that is not reported", answer(), /not reported/],
   ["an expired login", answer("rejected", { is_error: true, result: "OAuth token has expired" }), /token has expired/],
-  ["a used-up plan", answer("rejected", { is_error: true, result: "You've hit your limit" }), /hit your limit/],
 ] as const)
   test(`${name} stops the start and records why`, async (t) => {
     const h = await setup(t, SUBSCRIBED, "pi", call);
@@ -131,4 +130,22 @@ test("OmO's own engine, which is also called pi, is not started as the lead", as
   assert.equal(code, 1);
   assert.match(stderr, /not upstream pi 1\.11\.0 \(it says 5\.1\.183\)/);
   await assert.rejects(h.read("pi.args"), { code: "ENOENT" });
+});
+
+test("a weekly limit opens the existing session while the inbox waits for a probe", async (t) => {
+  const reason = "You've hit your weekly limit · resets Jan 2, 2027 at 3am (Asia/Seoul)";
+  const h = await setup(t, SUBSCRIBED, "pi", answer(undefined, { is_error: true, result: reason }));
+  assert.equal((await h.run()).code, 7);
+  assert.match(await h.read("pi.args"), /--continue/);
+  const halt = JSON.parse(await h.read(".dori/state/unified-inbox/lead-halt.json"));
+  assert.equal(halt.probeRequired, true);
+  assert.ok(halt.reason.includes(reason));
+  await h.put(".dori/pi-lead/fresh", "pending");
+  assert.equal((await h.run()).code, 7);
+  assert.doesNotMatch(await h.read("pi.args"), /--continue|ONBOARDING/);
+  assert.equal(await h.read(".dori/pi-lead/fresh"), "pending");
+  await h.put("call.jsonl", answer("rejected"));
+  assert.equal((await h.run()).code, 7);
+  assert.match(await h.read("pi.args"), /ONBOARDING/);
+  await assert.rejects(h.read(".dori/state/unified-inbox/lead-halt.json"), { code: "ENOENT" });
 });

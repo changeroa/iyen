@@ -27,6 +27,7 @@ for (const reason of ["You've hit your limit · resets 6pm (Asia/Seoul)", "Not l
       model: "claude-opus-5-6",
       reason,
       failures: 1,
+      ...(reason.startsWith("You") ? { probeRequired: true } : {}),
       since: "2026-01-01T00:00:00.000Z",
     });
     await end({ ...model, stopReason: "error", errorMessage: reason });
@@ -41,4 +42,11 @@ test("only an answer clears the record; an interrupted turn and other messages d
   await access(path);
   await end({ ...model, stopReason: "stop" });
   await assert.rejects(access(path), { code: "ENOENT" });
+});
+
+test("an unrelated successful reply cannot release a quota pause", async (t) => {
+  const { path, end } = await setup(t);
+  await end({ ...model, stopReason: "error", errorMessage: "You've hit your weekly limit" });
+  await end({ ...model, stopReason: "stop" });
+  assert.equal(JSON.parse(await readFile(path, "utf8")).probeRequired, true);
 });

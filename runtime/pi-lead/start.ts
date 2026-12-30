@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { inboxDir, root, settings } from "../inbox.mjs";
 import { atomic, json } from "../slack-common.mjs";
 import { leadSection } from "./prompt.ts";
-import { haltPath, makeHalt, MODEL, PROVIDER } from "./subscription.ts";
+import { haltPath, makeHalt, quotaReached, MODEL, PROVIDER } from "./subscription.ts";
 
 /** Written by `herdr integration install pi`. It shows the lead's state in Herdr. */
 const HERDR = join(homedir(), ".pi/agent/extensions/herdr-agent-state.ts");
@@ -22,8 +22,8 @@ const LIMITS = { contextWindow: 1_000_000, maxTokens: 128_000 };
  *  hard valve at 20% and structurally disabled every softer trigger above it. */
 /** Another program on this machine is called pi as well: OmO's own engine. Config `leadPi` gives the path of the right one. */
 const PI_VERSION = "1.11.0";
-const TEST_CALL = [
-  ...["-p", "Reply with OK only.", "--model", MODEL, "--tools", "", "--setting-sources", "", "--strict-mcp-config"],
+const testCall = (model: string) => [
+  ...["-p", "Reply with OK only.", "--model", model, "--tools", "", "--setting-sources", "", "--strict-mcp-config"],
   ...["--no-session-persistence", "--output-format", "stream-json", "--verbose"],
 ];
 
@@ -69,9 +69,9 @@ export const piArgs = (): string[] => [
 
 /** With this file the next start opens a new session, which reads the onboarding first. The file is used up by that start. */
 export const freshPath = (): string => join(BASE, "fresh");
-const ONBOARDING = "새 리드 세션이에요. ~/.dori/runtime/ONBOARDING.md를 읽고 순서대로 확인해 주세요. 그 사이 회장님 글이 오면 그 글이 먼저예요.";
+export const ONBOARDING = "새 리드 세션이에요. ~/.dori/runtime/ONBOARDING.md를 읽고 순서대로 확인해 주세요. 그 사이 회장님 글이 오면 그 글이 먼저예요.";
 
-export function leadArgs(fresh = false): string[] {
+export function leadArgs(fresh = false, paused = false): string[] {
   const extension = (name: string) => ["-e", fileURLToPath(new URL(name, import.meta.url))];
   return [
     ...piArgs(),
@@ -84,7 +84,7 @@ export function leadArgs(fresh = false): string[] {
     ...(settings().leadCompaction ? extension("./compaction/index.ts") : []),
     ...(existsSync(HERDR) ? ["-e", HERDR] : []),
     ...["--provider", PROVIDER, "--model", MODEL],
-    ...(fresh ? [ONBOARDING] : []),
+    ...(fresh && !paused ? [ONBOARDING] : []),
   ];
 }
 
@@ -97,9 +97,9 @@ function claude(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
   });
 }
 
-export async function billingProblem(env: NodeJS.ProcessEnv): Promise<string | null> {
+export async function billingProblem(env: NodeJS.ProcessEnv, model = MODEL): Promise<string | null> {
   const status: AuthStatus = JSON.parse(await claude(["auth", "status", "--json"], env));
-  return subscriptionProblem(status) ?? extraUsageProblem(await claude(TEST_CALL, env));
+  return subscriptionProblem(status) ?? extraUsageProblem(await claude(testCall(model), env));
 }
 
 /**
@@ -130,10 +130,12 @@ async function start(): Promise<number> {
   const path = await upstreamPi(env);
   const problem = await billingProblem(env).catch((error: Error) => error.message);
   if (problem) {
-    await atomic(haltPath(inboxDir()), makeHalt(problem, await json(haltPath(inboxDir()), null), Date.now()));
-    throw new Error(problem);
+    const halt = makeHalt(problem, await json(haltPath(inboxDir()), null), Date.now());
+    await atomic(haltPath(inboxDir()), halt);
+    if (!quotaReached(problem)) throw new Error(problem);
+  } else {
+    await rm(haltPath(inboxDir()), { force: true });
   }
-  await rm(haltPath(inboxDir()), { force: true });
   leadSection();
   await forgetLostTranscripts();
   await mkdir(join(BASE, "agent"), { recursive: true, mode: 0o700 });
@@ -144,8 +146,8 @@ async function start(): Promise<number> {
   });
   await atomic(join(BASE, "agent/models.json"), { providers: { [PROVIDER]: { modelOverrides: { [MODEL]: LIMITS } } } });
   const fresh = existsSync(freshPath());
-  rmSync(freshPath(), { force: true });
-  const pi = spawn(path, leadArgs(fresh), { cwd: root, env: { ...env, LEAD_NODE: process.execPath }, stdio: "inherit" });
+  if (!problem) rmSync(freshPath(), { force: true });
+  const pi = spawn(path, leadArgs(fresh, !!problem), { cwd: root, env: { ...env, LEAD_NODE: process.execPath }, stdio: "inherit" });
   return new Promise((resolve, reject) => pi.once("error", reject).once("exit", (code) => resolve(code ?? 1)));
 }
 

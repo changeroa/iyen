@@ -1,9 +1,12 @@
+import { existsSync } from "node:fs";
 import type { Server } from "node:net";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { inboxDir } from "../inbox.mjs";
 import { claimLease } from "./lease.ts";
 import { serveLead } from "./link.ts";
 import { LeadMailbox } from "./mailbox.ts";
+import { quotaPause } from "./quota.ts";
+import { freshPath } from "./start.ts";
 import { haltPath, recordSubscriptionFailures } from "./subscription.ts";
 
 type Entry = ReturnType<ExtensionContext["sessionManager"]["getEntries"]>[number];
@@ -21,8 +24,10 @@ export default function lead(pi: ExtensionAPI): void {
   const dir = inboxDir();
   let server: Server | undefined;
   recordSubscriptionFailures(pi, haltPath(dir));
+  const quota = quotaPause(pi, haltPath(dir));
   pi.on("session_start", async (_event, ctx) => {
     const lease = await claimLease(dir, { pid: process.pid, sessionId: ctx.sessionManager.getSessionId() });
+    await quota.start(ctx, existsSync(freshPath()));
     const idle = () => ctx.isIdle() && !ctx.hasPendingMessages();
     const mailbox = new LeadMailbox({
       epoch: lease.epoch,
@@ -31,11 +36,12 @@ export default function lead(pi: ExtensionAPI): void {
       idle,
     });
     server = await serveLead(dir, {
-      deliver: (delivery) => mailbox.receive(delivery),
+      deliver: (delivery) => quota.paused() ? "refused" : mailbox.receive(delivery),
       state: () => (idle() ? "idle" : "busy"),
     });
   });
   pi.on("session_shutdown", () => {
+    quota.stop();
     server?.close();
   });
 }
