@@ -43,5 +43,11 @@ C
 touch "$out/data/recovery.signal"; rm -f "$out/data/postmaster.pid"
 if ! pg_ctl -D "$out/data" -o "-c config_file='$out/postgresql.conf'" -l "$out/log" -w -t 3600 start >/dev/null; then
   tail -n 15 "$out/log" >&2; rm -rf "$sock"; die '되살리지 못했어요'; fi
-psql -h "$sock" -U postgres -d postgres -XAtqw -c 'SELECT 1' >/dev/null
+# hot_standby=off에서는 pg_ctl이 되살리기가 끝나기 전에 돌아온다. 접속을 받을 때까지(승격) 기다리고, 그 전에 서버가 죽으면 실패다.
+ready() { psql -h "$sock" -U postgres -d postgres -XAtqw -c 'SELECT 1' >/dev/null 2>&1; }
+until ready; do
+  if ! pg_ctl -D "$out/data" status >/dev/null || (( $(date +%s%N) - start > 3600000000000 )); then
+    tail -n 15 "$out/log" >&2; pg_ctl -D "$out/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$sock"; die '되살리지 못했어요'; fi
+  sleep 0.1
+done
 echo "되살림: 백업 ${base##*/}, $(( ($(date +%s%N) - start) / 1000000 ))ms"
