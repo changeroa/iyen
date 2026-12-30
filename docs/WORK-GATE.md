@@ -14,7 +14,7 @@
 
 - `bin/work-gate report`: 막았을 것의 목록. 판정 코드가 바뀌면 묶음이 새로 시작해요. 사흘은 마지막 묶음에서 세요.
 - 설정 파일을 읽을 수 없으면 글에 `"shadow"`나 `"off"`가 보일 때만 실행하고, 아니면 막아요.
-- 설치: 코드를 먼저 옮기고 설정 파일은 마지막에 만들어요. 옮길 것은 `runtime/work-gate/`, `bin/work-gate`, `bin/guarded-gh`, `bin/merge.sh`, `bin/skillar-npm-publish.sh`예요. 의존성은 늘지 않아요. Node 22.13 이상이어야 해요(`node:sqlite`).
+- 설치: 코드를 먼저 옮기고 설정 파일은 마지막에 만들어요. 옮길 것은 `runtime/work-gate/`, `bin/work-gate`, `bin/guarded-gh`, `bin/merge.sh`, `bin/skillar-npm-publish.sh`, `bin/skillar-deploy.sh`예요. 의존성은 늘지 않아요. Node 22.13 이상이어야 해요(`node:sqlite`).
 
 ## 순서
 
@@ -46,7 +46,10 @@ work-gate deploy <대상> <병합된 커밋 40자> [--ttl 30m] [--verify '<명�
 | `dori merge`(`harness/src/gate.ts`) | `guarded-gh`로 `gh pr merge` | 거침. 리뷰 영수증과 CI 확인은 그 앞에서 그대로 |
 | `bin/guarded-gh pr merge …`를 직접 부름 | 위 둘과 같음 | 거침. PR 번호·`--repo`·`--match-head-commit`이 없으면 거절 |
 | `bin/skillar-npm-publish.sh` | `npm publish` | 거침(대상 `npm:skillar`). `local/`이 있는 폴더가 git 저장소가 아니면 커밋을 몰라 거절 |
-| 다른 저장소의 배포 스크립트(`skillar-deploy.sh` 등) | 운영 배포 | **안 거침.** 이 저장소에 없음. 그쪽에서 `work-gate deploy`로 감싸야 함 |
+| `bin/skillar-deploy.sh <대상> <커밋>` | skillar 운영 배포. GitHub Actions `Production deployment`(`deploy.yml`)를 띄우고 run이 끝날 때까지 기다림 | 거침(대상 `skillar:<대상>`). run이 성공해야 "됨"으로 적고, 실패나 확인 불가는 "모름" |
+| `gh workflow run deploy.yml`을 직접 침, GitHub Actions 화면의 Run workflow | skillar 운영 배포 | **한계: 막지 못함.** `guarded-gh`는 `pr merge`만 넘김. 막기를 켜면 배포는 `bin/skillar-deploy.sh`로만 띄우는 것이 규칙이어야 함 |
+| healine 운영 배포 | 서버에서 하는 배포. 저장소의 workflow는 이미지 게시까지(`publish-images.yml`, 매일·release·수동) | **안 거침.** 배포 명령이 이 저장소에 없음. 쓰는 쪽에서 `work-gate deploy`로 감싸야 함 |
+| dui 배포 | 저장소와 배포 명령을 확인하지 못함 | **안 거침(확인 못 함)** |
 | `~/.dori`로 코드 옮기기([LIVE-ROLLOUT](LIVE-ROLLOUT.md), [cutover](migration/cutover.md)) | 손으로 복사, 서비스 재시작 | **안 거침.** 명령 하나가 아니라 사람이 하는 절차. 자리와 보류는 `work lease`·`work check`로 직접 볼 수 있음 |
 | `harness/install.sh` | 그 기기에 dori 설치·갱신 | **안 거침.** 기기 하나의 설치 |
 | `work-db/server/bin/*`, `work-db/backup/install.sh`, `runtime/lane-fence/setup.mjs` | DB 서버와 기기 서비스 설치 | **안 거침.** 손으로 하는 설치. DB가 없을 때도 해야 함 |
