@@ -53,7 +53,7 @@ test('off unless switched on by the file; without `work` on PATH the job still r
 test('a stop signal reaches the command, which may finish in its own way',async()=>{
  const f=setup();
  const run=async cmd=>{
-  const p=spawn(bash,f.args(cmd),{env:f.env});let out='';p.stdout.on('data',d=>{out+=d;if(out.includes('ready'))p.kill('SIGTERM');});
+  const p=spawn(bash,f.args(cmd),{env:f.env});let out='',sent=false;p.stdout.on('data',d=>{out+=d;if(!sent&&out.includes('ready')){sent=true;p.kill('SIGTERM');}});
   const [code,signal]=await new Promise(r=>p.on('close',(...a)=>r(a)));return {out,code,signal};
  };
  assert.deepEqual(await run(['/bin/sh','-c','trap "echo bye; exit 5" TERM; echo ready; while :; do sleep 0.1; done']),{out:'ready\nbye\n',code:5,signal:null});

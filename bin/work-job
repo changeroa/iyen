@@ -17,22 +17,49 @@ report_path=${PATH:-/usr/bin:/bin}:${HOME:-}/.dori/bin:${HOME:-}/.local/bin:${HO
 work=${WORK_BIN:-$(PATH=$report_path; command -v work)}
 [ -n "$work" ] || exec "$@"
 
-# In the background so that a stop signal reaches the command at once; stdin and INT/QUIT are put back as they were.
-(trap - INT QUIT TERM HUP; exec "$@") <&0 &
-pid=$! sig= mark=${HOME:-}/.work/jobs-unrecorded/$name
-exec 2>/dev/null   # this shell's own "Terminated" note must not join the job's output
-for s in TERM INT HUP QUIT; do trap "sig=$s; kill -$s $pid" $s; done
-wait "$pid"; rc=$?
-while [ -n "$sig" ]; do sig=; wait "$pid"; rc=$?; done
+# Perl starts the command and waits for it: bash's `wait` can report 127 or 255 when a stop signal meets the end of the
+# command. A stop signal is passed on at once, or as soon as the command has a pid. A command killed by a signal ends
+# this process the same way, so launchd and systemd see what they saw before. The mark of a lost result goes away when
+# `work job` runs its command, and comes back when it then answers with another code. `work-jobs.mjs check` lists them.
+exec perl -e '
+my ($mark, $path, $work, $name, @command) = @ARGV;
+my @stops = qw(TERM INT HUP QUIT);
+my ($pid, $early);
+for my $s (@stops) { $SIG{$s} = sub { if ($pid) { kill $s, $pid } else { $early = $s } } }
+$pid = fork;
+defined $pid or exec { $command[0] } @command;
+if (!$pid) {
+  $SIG{$_} = "DEFAULT" for @stops;
+  exec { $command[0] } @command;
+  print STDERR "work-job: $command[0]: $!\n";
+  exit($!{ENOENT} ? 127 : 126);
+}
+kill $early, $pid if $early;
+1 while waitpid($pid, 0) == -1 && $!{EINTR};
+my $signal = $? & 127;
+my $rc = $signal ? 128 + $signal : $? >> 8;
 
-# The mark of a lost result goes away when `work job` runs its command, and comes back when it then answers with another
-# code. `work-jobs.mjs check` lists the marks.
-lost() { mkdir -p "${mark%/*}" && date "+%Y-%m-%dT%H:%M:%S%z exit $rc" >"$mark"; }
-lost
-PATH=$report_path perl -e 'alarm shift; exec @ARGV or exit 127' "${WORK_JOB_TIMEOUT:-5}" "$work" job "$name" -- \
-  /bin/sh -c 'rm -f "$1"; exit "$2"' work-job "$mark" "$rc" </dev/null >/dev/null
-[ $? -eq "$rc" ] || lost
-
-# A command killed by a signal ends this process the same way, so launchd and systemd see what they saw before.
-if [ "$rc" -gt 128 ] && s=$(kill -l $((rc - 128))) && [ -n "$s" ]; then trap - "$s"; ulimit -c 0; kill -"$s" $$; fi
-exit "$rc"
+sub lost {
+  my ($dir) = $mark =~ m{^(.*)/};
+  my $parent = $dir =~ s{/[^/]*$}{}r;
+  mkdir $parent; mkdir $dir;
+  my @t = localtime;
+  open(my $out, ">", $mark) or return;
+  printf $out "%04d-%02d-%02dT%02d:%02d:%02d exit %d\n", $t[5] + 1900, $t[4] + 1, @t[3, 2, 1, 0], $rc;
+}
+lost();
+my $report = fork;
+if (defined $report && !$report) {
+  $ENV{PATH} = $path;
+  open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null";
+  alarm($ENV{WORK_JOB_TIMEOUT} || 5);
+  exec { $work } $work, "job", $name, "--", "/bin/sh", "-c", q(rm -f "$1"; exit "$2"), "work-job", $mark, $rc;
+  exit 127;
+}
+if (defined $report) {
+  1 while waitpid($report, 0) == -1 && $!{EINTR};
+  lost() if $? != $rc << 8;
+}
+if ($signal) { $SIG{$_} = "DEFAULT" for @stops; kill $signal, $$; }
+exit $rc;
+' -- "${HOME:-}/.work/jobs-unrecorded/$name" "$report_path" "$work" "$name" "$@"
