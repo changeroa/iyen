@@ -5,9 +5,11 @@
 # A merge then also asks the work database, when ~/.work/gate.json is there (bin/work-gate, docs/WORK-GATE.md).
 # exit 3 = blocked, 70 = the gate could not run, 75 and 76 = see bin/work-gate; otherwise gh's own exit code.
 root="$(dirname "${BASH_SOURCE[0]}")/.."
+# The same choice as runtime/home.mjs.
+if [ -n "${IYEN_HOME:-}" ]; then D=$IYEN_HOME; elif [ -f "$HOME/.iyen/.home" ]; then D=$HOME/.iyen; else D=$HOME/.dori; fi
 node=/opt/homebrew/opt/node@24/bin/node
 [ -x "$node" ] || node=node
-GUARDRAIL_STATE="${GUARDRAIL_STATE:-$HOME/.dori/state/guardrail}" \
+GUARDRAIL_STATE="${GUARDRAIL_STATE:-$D/state/guardrail}" \
   "$node" "$root/guardrail/src/cli.ts" gate --subject "${GUARDRAIL_SUBJECT:-iyen}" -- gh "$@" >&2
 rc=$?
 case $rc in

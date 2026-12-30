@@ -36,7 +36,7 @@ if (cmd === "gate") {
     console.error("approve: --action --resource --approver --permalink --expires are required");
     process.exit(2);
   }
-  const tokenFile = process.env.GUARDRAIL_SLACK_TOKEN_FILE || path.join(process.env.HOME ?? ".", ".dori/slack-user.token");
+  const tokenFile = process.env.GUARDRAIL_SLACK_TOKEN_FILE || path.join(process.env.HOME ?? ".", fs.existsSync(path.join(process.env.HOME ?? ".", ".iyen/.home")) ? ".iyen" : ".dori", "slack-user.token");
   const author = await slackAuthor(v.permalink, fs.readFileSync(tokenFile, "utf8").trim(), fetch);
   const now = new Date().toISOString();
   const rec: Approval = {

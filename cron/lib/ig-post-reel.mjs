@@ -6,6 +6,7 @@
 // Secrets live only in 1Password vault claw item "Fomodang Instagram API"
 // (fields: app_id, app_secret, access_token, ig_user_id, token_expires_at). Never printed.
 // Output: one JSON line on stdout. Exit 0 ok/skip, 1 failure.
+import {iyenHome} from '../../runtime/home.mjs';
 import { execFileSync } from 'node:child_process';
 import { kstDay } from '../../runtime/kst.mjs';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
@@ -13,7 +14,7 @@ import { findPublished, pickReel } from './reel-queue.mjs';
 import { listRounds } from './missed-runs.mjs';
 
 const HOME = process.env.HOME;
-const QUEUE = `${HOME}/.dori/state/fomodang-ig-queue.json`;
+const QUEUE = `${iyenHome()}/state/fomodang-ig-queue.json`;
 const OP_ITEM = 'Fomodang Instagram API';
 // New Meta apps only get unified login: a never-expiring system user token on graph.facebook.com.
 const GRAPH = 'https://graph.facebook.com/v23.0';
@@ -128,7 +129,7 @@ async function post() {
   const q = loadQueue();
   const slotLimit = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false })
     .format(new Date(Date.now() + 15 * 60000));
-  const rounds = listRounds(`${process.env.DORI_CRON_ROOT ?? `${HOME}/.dori/cron`}/state`)
+  const rounds = listRounds(`${process.env.DORI_CRON_ROOT ?? `${iyenHome()}/cron`}/state`)
     .filter((r) => r.job === 'fomodang-ig-reels');
   // run-job marks a round "attempted" just before starting a replay; nothing has to reach this process through the agent.
   const slot = dry || dateArg ? null : rounds.find((r) => r.status === 'attempted' && r.round.startsWith(`${today}T`))?.round;

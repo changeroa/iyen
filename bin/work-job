@@ -13,7 +13,7 @@ if [ -z "$on" ] && [ -e "${HOME:-}/.work/jobs-on" ]; then on=1; fi
 [ "$on" = 1 ] || exec "$@"
 
 # launchd gives jobs a short PATH without `work` or the node it needs. Only the report sees the longer one.
-report_path=${PATH:-/usr/bin:/bin}:${HOME:-}/.dori/bin:${HOME:-}/.local/bin:${HOME:-}/.bun/bin:/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:/usr/local/bin
+report_path=${PATH:-/usr/bin:/bin}:$(cd "$(dirname "$0")" && pwd):${HOME:-}/.local/bin:${HOME:-}/.bun/bin:/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:/usr/local/bin
 work=${WORK_BIN:-$(PATH=$report_path; command -v work)}
 [ -n "$work" ] || exec "$@"
 

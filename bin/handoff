@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
-import { joinPoint } from "/Users/iyen/.dori/runtime/aspects/index.mjs";
+import { iyenHome } from "../runtime/home.mjs";
+import { joinPoint } from "../runtime/aspects/index.mjs";
 const viewerBase = joinPoint("handoff.link", (host: string) => `https://${host}`);
 const CDP = process.env.HANDOFF_CDP ?? "http://127.0.0.1:9333";
 const PUBLIC = process.env.HANDOFF_PUBLIC ?? viewerBase("@mac-mini");
 const LOCAL = process.env.HANDOFF_LOCAL ?? "http://127.0.0.1:9334";
-const NOTES = `${process.env.HOME}/.dori/handoff-chrome/tabs.json`;
+const NOTES = `${iyenHome()}/handoff-chrome/tabs.json`;
 
 type Target = { id: string; type: string; title: string; url: string };
 type Note = { url: string; note?: string; created: string };
