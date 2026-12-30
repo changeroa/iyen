@@ -38,7 +38,7 @@ export async function scanInbox({dir, cfg, spool, write, since, seen}) {
   let added = 0;
   for await (const {item, finish} of inboxItems(dir, seen)) {
     const key = messageKey(item, who(cfg).actor);
-    if (!key || !(time(item) >= since || item.status !== 'handled' || Date.parse(finish?.at) >= since)) continue;
+    if (!key || !(time(item) >= since || (finish ? Date.parse(finish.at) >= since : item.status !== 'handled'))) continue;
     const events = [received(item, cfg), handed(item, cfg)];
     if (finish && !spool.has(`message.closed:${key}:1`)) events.push(closed(item, finish, sentFor(item), cfg));
     const missing = events.filter(e => e && !spool.has(e.key));

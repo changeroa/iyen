@@ -46,7 +46,7 @@ async function record(events, look, shape = () => ({})) {
   if (!answer) throw new Refused('REFUSED', '이 기기 디스크에 적지 못했어요');
   if (answer.refused) throw new Refused('REFUSED', answer.refused);
   const {key} = events.find(e => e.kind !== 'effect.intended') ?? events[0], row = answer.results?.find(r => r.error) ?? answer.results?.[0];
-  const clash = answer.results?.some(r => r.clash) ? {error: 'KEY_CLASH', detail: '같은 키에 다른 내용이 이미 있어요'} : {};
+  const clash = answer.results?.some(r => r.clash) ? {queued: false, error: 'KEY_CLASH', detail: '같은 키에 다른 내용이 이미 있어요'} : {};
   return {queued: true, key, ...(row?.result ? {result: row.result} : {}), ...(row?.error ? {error: row.error} : {}), ...clash, ...shape(answer.look ?? {})};
 }
 async function command(op, request = {}, timeout = 20_000) {
@@ -123,7 +123,8 @@ export const COMMANDS = {
     const dec = pre('dec:', id), revision = v.revision ? whole(v.revision, 'revision') : 1;
     const holds = v['release-hold'] ? await command('holds', {decision: dec}, 1000).catch(() => []) : [];
     return record([fact('decision.answered', dec, {answer: title(v.choice), ref: v.ref, revision}, {nth: revision, actor: 'owner'}),
-      ...holds.map(hold => fact('hold.released', hold, {ref: v.ref}, {nth: 1}))], {name: 'woke', key: dec}, look => look);
+      ...holds.map(hold => fact('hold.released', hold, {ref: v.ref}, {nth: 1}))], {name: 'woke', key: dec}, look => look)
+      .then(answer => answer.error === 'KEY_CLASH' ? {...answer, error: 'STALE_REVISION', detail: `${revision}번째 답이 이미 있어요. 바뀐 답이면 --revision ${revision + 1}`} : answer);
   }],
   hold: [{reason: S, decision: S}, ['자리'], (v, name) => {
     need(v, 'reason');

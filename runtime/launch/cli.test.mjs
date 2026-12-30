@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -424,4 +424,31 @@ test('iyen launch sends the documented agy-worker command for agy', t => {
   assert.equal(result.status, 3, result.stderr);
   const send = c.calls().find(([command]) => command === 'send');
   assert.match(send.at(-1), /^exec \/home\/tester\/\.local\/bin\/agy-worker \/home\/tester\/work\/my-repo '[^']*agy-a\.md in full/);
+});
+
+test('iyen launch records the lane for workd and ends as before without one', t => {
+  const c = core(t, { value: { spaces: [] }, version: 1 });
+  const policy = join(c.dir, 'policy.json');
+  writeFileSync(policy, JSON.stringify({ version: 1, tasks: { coding: { jomarchy: ['pi'] } }, machines: {
+    jomarchy: { minMemoryBytes: 1, minDiskBytes: 2 ** 30, maxLoad1: 4, maxSessions: 4, memoryMetric: 'linux-available',
+      diskChart: 'disk_space./' } } }));
+  const work = join(c.dir, 'work');
+  mkdirSync(work);
+  writeFileSync(join(work, 'config.json'), '{"node":"test-node"}');
+  const launch = (key, env) => {
+    const brief = join(c.dir, `${key}.md`);
+    writeFileSync(brief, 'private brief\n');
+    return spawnSync(cli, ['launch', key, '--task', 'coding', '--machine', 'jomarchy', '--agent', 'pi', '--title', 'IYEN-9 check',
+      '--brief', brief, '--done', 'merged o/r#1', '--cwd', '/tmp'], { encoding: 'utf8', timeout: 12000,
+      env: { ...c.env, IYEN_HC_BIN: join(c.dir, 'hc'), IYEN_LAUNCH_HUB: 'oracle-1', IYEN_SPAWN_POLICY: policy, ...env } });
+  };
+  const off = launch('off-a', {});
+  const on = launch('on-a', { WORK_DIR: work });
+  assert.deepEqual([on.status, on.stderr], [off.status, off.stderr]);
+  assert.deepEqual(Object.keys(JSON.parse(on.stdout)), Object.keys(JSON.parse(off.stdout)));
+  const [file, ...more] = readdirSync(join(work, 'fallback'));
+  assert.deepEqual(more, []);
+  const { lane } = JSON.parse(readFileSync(join(work, 'fallback', file), 'utf8'));
+  assert.deepEqual([lane.key, lane.title, lane.task, lane.sessionRef.id], ['on-a', 'IYEN-9 check', 'coding', 'jomarchy/t2']);
+  assert.ok(!JSON.stringify(lane).includes('brief'));
 });
