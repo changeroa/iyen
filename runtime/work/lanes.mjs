@@ -25,7 +25,7 @@ export function terminalState(lane, hc = 'hc', exec = execFile) {
 }
 
 export function createLanes({cfg, dirs, spool, write, note, db, state = lane => terminalState(lane, cfg.hc)}) {
-  const {actor} = who(cfg), seen = new Map(), settled = new Set();
+  const {actor} = who(cfg), seen = new Map(), settled = new Set(), failed = new Set();
   const claims = () => spool.get('claims') ?? {};
   const setClaim = (run, value) => {
     const all = claims();
@@ -87,20 +87,34 @@ export function createLanes({cfg, dirs, spool, write, note, db, state = lane => 
       } catch { return []; }   // being replaced, or not a lane record
     });
   };
-  /** Looks at every lane once. Returns the runs that are alive. */
+  /** One lane. Returns it as alive, or nothing. */
+  async function look(lane, since) {
+    const run = laneRun(lane, cfg)?.run;
+    if (!run || settled.has(run) || ((lane.closedAt ?? lane.openedAt) < since && (lane.closedAt || !obOf(run)))) return;
+    open(lane, run);
+    if (lane.closedAt) return close(lane, run);
+    if (ended(run)) return;
+    const now = await state(lane);
+    if (now?.live) {
+      const seenAlive = {run, seen_at: new Date().toISOString(), progress_at: new Date(now.moved ?? Date.now()).toISOString()};
+      await claim(run);
+      return seenAlive;
+    }
+    if (now) write([runEnded(run, actor, now.at ?? Date.now(), now.outcome, now.detail)]);
+  }
+  /** Looks at every lane once. Returns the runs that are alive. A record that cannot be handled does not stop the others. */
   return async function pass(since) {
     const alive = [];
     for (const lane of dirs.flatMap(records)) {
-      const run = laneRun(lane, cfg)?.run;
-      if (!run || settled.has(run) || ((lane.closedAt ?? lane.openedAt) < since && (lane.closedAt || !obOf(run)))) continue;
-      open(lane, run);
-      if (lane.closedAt) { await close(lane, run); continue; }
-      if (ended(run)) continue;
-      const now = await state(lane);
-      if (now?.live) {
-        alive.push({run, seen_at: new Date().toISOString(), progress_at: new Date(now.moved ?? Date.now()).toISOString()});
-        await claim(run);
-      } else if (now) write([runEnded(run, actor, now.at ?? Date.now(), now.outcome, now.detail)]);
+      try {
+        const found = await look(lane, since);
+        if (found) alive.push(found);
+        failed.delete(lane.key);
+      } catch (error) {
+        if (failed.has(lane.key)) continue;   // told once, not every minute
+        failed.add(lane.key);
+        note('alerts', {code: 'LANE_FAILED', lane: lane.key, detail: error.message});
+      }
     }
     return alive;
   };

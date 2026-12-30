@@ -1,8 +1,9 @@
 // What the existing programs record, what is left out, and that they do not notice any of it. Needs no database.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
@@ -12,7 +13,7 @@ import {createDispatcher} from '../lead-dispatcher.mjs';
 import {outbound} from '../outbound.mjs';
 import {effect, finished, laneOb, laneOpened, laneRun, messageKey, received} from './events.mjs';
 import {machine} from './fixtures.mjs';
-import {terminalState} from './lanes.mjs';
+import {createLanes, terminalState} from './lanes.mjs';
 
 process.env.IYEN_PRIVATE_DIR = fileURLToPath(new URL('../../private.example', import.meta.url));
 const DEV = 'U0TEST00036', cfg = {node: 'n1', actor: 'iyen'}, at = '2026-12-30T00:00:00.000Z';
@@ -142,4 +143,18 @@ test('hc: at work is progress, at rest is not, an end, a vanished terminal, and 
   assert.equal((await ask({error: {kind: 'not_found'}})).outcome, 'lost');
   for (const nothing of ['', {error: {kind: 'unreachable'}}, {}]) assert.equal(await ask(nothing), undefined);
   assert.equal(laneRun({...lane, sessionRef: {runtime: 'tmux', id: '%1'}}, cfg), null);
+});
+
+test('a lane record that cannot be handled is told once and does not stop the other lanes', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lanes-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const record = (key, openedAt) => writeFileSync(join(dir, key + '.json'), JSON.stringify({key, openedAt, sessionRef: {runtime: 'hc', id: 'box/' + key}}));
+  record('a-broken', 'not a time');
+  record('b-good', at);
+  const written = [], told = [];
+  const spool = {get: () => undefined, set() {}, has: () => false, result: () => undefined, history: () => [], pending: () => 0};
+  const pass = createLanes({cfg, dirs: [dir], spool, write: events => written.push(...events), note: (file, record) => told.push([file, record.code, record.lane]), db: {connected: () => false}, state: async () => ({live: true})});
+  for (let n = 0; n < 2; n++) assert.deepEqual((await pass(at)).map(r => r.run), [laneRun({openedAt: at, sessionRef: {runtime: 'hc', id: 'box/b-good'}}, cfg).run]);
+  assert.ok(written.some(e => e.kind === 'run.started'));
+  assert.deepEqual(told, [['alerts', 'LANE_FAILED', 'a-broken']]);
 });
