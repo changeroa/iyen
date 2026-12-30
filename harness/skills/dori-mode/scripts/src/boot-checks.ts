@@ -79,8 +79,9 @@ export const driftCheck = async (
 };
 
 /**
- * The pi lead always lives in the hc terminal named `lead` (lead restart), so `leadPane` does not say where it is: hc
- * addresses terminals as `tN`. Another lead is `leadPane` as an id, a ref (`hc:t7`) or an hc name (`hc:lead`).
+ * `lead restart` puts the pi lead in the hc terminal named `lead`, and `lead attach` registers any other terminal in
+ * `leadPane`: hc addresses terminals as `tN`. So a lead is `leadPane` as an id, a ref (`hc:t7`) or an hc name
+ * (`hc:lead`), and the pi lead may also be the terminal of that name.
  */
 export const leadStateOf = async (
   config: Pick<DoriConfig, "leadPane" | "leadTransport">,
@@ -97,10 +98,12 @@ export const leadStateOf = async (
     : panes;
   if (!sessions) return "unknown";
   const lead = config.leadPane;
-  const found = sessions.some((s) =>
-    pi
-      ? s.name === DEFAULT_LEAD_NAME
-      : s.ref.id === lead || refText(s.ref) === lead || (s.ref.runtime === "hc" && `hc:${s.name}` === lead),
+  const found = sessions.some(
+    (s) =>
+      (pi && (s.name === DEFAULT_LEAD_NAME || `hc:${s.ref.id}` === lead)) ||
+      s.ref.id === lead ||
+      refText(s.ref) === lead ||
+      (s.ref.runtime === "hc" && `hc:${s.name}` === lead),
   );
   return found ? "live" : "missing";
 };

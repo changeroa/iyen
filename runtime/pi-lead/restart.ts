@@ -3,7 +3,7 @@
 // The dispatcher keeps running: it holds messages while no lead is there, and gives open items to the next lease epoch.
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, open } from "node:fs/promises";
+import { mkdir, open, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureIyenSpace } from "../../harness/skills/dori-mode/scripts/src/iyen-space.ts";
@@ -12,6 +12,7 @@ import { ownerAlert } from "../lead-dispatcher.mjs";
 import { atomic, json, locked } from "../slack-common.mjs";
 import { type Lease, lives, readLease, startOf } from "./lease.ts";
 import { leadLink } from "./link.ts";
+import { leadTarget, registerPane, restartServices } from "./register.ts";
 import { enqueueWake } from "./wake-store.ts";
 
 const NAME = "lead";
@@ -31,9 +32,21 @@ const say = (text: string) => console.log(`${new Date().toISOString()} ${text}`)
 function hc(...args: string[]): Promise<string | null> {
   return new Promise((resolve) => execFile("hc", args, { timeout: 20_000 }, (error, stdout) => resolve(error ? null : stdout)));
 }
-async function terminal(): Promise<{ address: string; state: string; labels?: Record<string, string> } | null> {
-  const found = await hc("get", NAME, "--json");
+async function terminal(name = NAME): Promise<{ address: string; state: string; labels?: Record<string, string> } | null> {
+  const found = await hc("get", name, "--json");
   return found && JSON.parse(found);
+}
+
+/** A lead this command started runs in the terminal named `lead`, whatever `lead attach` registered before. */
+async function register(): Promise<void> {
+  try {
+    if (!(await registerPane(`hc:${NAME}`)).length) return;
+    const failed = await restartServices();
+    if (failed.length) throw new Error(`did not restart: ${failed.join(", ")}`);
+  } catch (error) {
+    say(`the lead runs, but it could not be registered everywhere: ${(error as Error).message}`);
+    process.exitCode = 1;
+  }
 }
 
 /** The Herdr app on the owner's machine shows a terminal only when it is labelled with one of the app's spaces. */
@@ -79,14 +92,39 @@ async function request(ctl: string, reason: string, onlyIfGone = false): Promise
 }
 
 /** Recorded like a restart: until this lead has its lease, `iyen` waits for it instead of stopping it to start its own. */
-async function startPi(ctl: string): Promise<void> {
+async function startLead(ctl: string): Promise<void> {
   await mkdir(DIR, { recursive: true, mode: 0o700 });
   await locked(RUN, async () => {
     await refuseSecond();
-    await recordRun(process.pid, "iyen lead start-pi");
+    await recordRun(process.pid, "iyen lead start");
   });
-  process.exitCode = spawnSync("bash", [ctl, "start-pi"], { stdio: "inherit" }).status ?? 1;
-  if (process.exitCode === 0) await showInApp();
+  process.exitCode = spawnSync("bash", [ctl, "start"], { stdio: "inherit" }).status ?? 1;
+  if (process.exitCode !== 0) return;
+  await register();
+  await showInApp();
+}
+
+/**
+ * Starts the lead in this terminal, for `lead attach`. Recorded until it has its lease, so that `iyen` waits for it
+ * instead of starting another.
+ */
+async function here(command: string[]): Promise<void> {
+  await mkdir(DIR, { recursive: true, mode: 0o700 });
+  await locked(RUN, async () => {
+    await refuseSecond();
+    await recordRun(process.pid, "iyen lead attach");
+  });
+  const [program, ...args] = command;
+  const child = spawn(program, args, { stdio: "inherit" });
+  let ended: number | null = null;
+  const exit = new Promise<number>((resolve) => {
+    const done = (code: number) => resolve((ended = code));
+    child.once("error", () => done(1)).once("exit", (code) => done(code ?? 1));
+  });
+  while (ended === null && !(await leadLives())) await pause(500);
+  await rm(RUN, { force: true });
+  process.exitCode = await exit;
+  if (process.exitCode !== 0) console.error("iyen lead attach: 리드 시작 단계 실패");
 }
 
 /** The work goes on if this is interrupted, and a second `iyen` waits for the same one. */
@@ -98,10 +136,10 @@ async function ensure(ctl: string): Promise<void> {
   if (!(await leadLives())) throw new Error(`the lead did not start; see ${LOG}`);
 }
 
-function control(ctl: string, action: string, limit: number): Promise<void> {
+function control(ctl: string, action: string, limit: number, env: Record<string, string> = {}): Promise<void> {
   say(`${action} …`);
   return new Promise((resolve) => {
-    const child = spawn("bash", [ctl, action], { detached: true, stdio: ["ignore", "inherit", "inherit"] });
+    const child = spawn("bash", [ctl, action], { env: { ...process.env, ...env }, detached: true, stdio: ["ignore", "inherit", "inherit"] });
     const timer = setTimeout(() => process.kill(-(child.pid as number), "SIGKILL"), limit);
     const finish = (ended: string) => {
       clearTimeout(timer);
@@ -123,16 +161,18 @@ async function turnEnd(inbox: string): Promise<void> {
 
 /** Returns what is in the way of a new lead. The script may give up after the lead has ended; then it is asked once more. */
 async function stop(ctl: string, inbox: string): Promise<string | null> {
+  // An attached lead runs in a terminal of another name, and the script stops the one it is told.
+  const target = (await terminal(leadTarget()))?.state === "live" ? leadTarget() : NAME;
   for (let i = 0; i < 2; i++) {
-    await control(ctl, "stop", STOP_MS);
+    await control(ctl, "stop", STOP_MS, { LEAD_NAME: target });
     if (await lives(await readLease(inbox))) return "리드가 멈추지 않아 새로 시작하지 않았어요";
-    if ((await terminal())?.state !== "live") return null;
+    if ((await terminal(target))?.state !== "live") return null;
   }
   return `리드는 끝났지만 hc 창 ${NAME}이 닫히지 않아 새로 시작하지 못했어요`;
 }
 
 async function start(ctl: string, inbox: string, after: number): Promise<Lease | null> {
-  await control(ctl, "start-pi", START_MS);
+  await control(ctl, "start", START_MS);
   const [lease, place, state] = [await readLease(inbox), await terminal(), await leadLink(inbox).state()];
   const up = lease && lease.epoch > after && (await lives(lease)) && state !== "missing" && place?.state === "live" && place.labels?.role === "lead";
   if (up) say(`the lead runs: ${place.address}, pid ${lease.pid}, epoch ${lease.epoch}, session ${lease.sessionId}`);
@@ -177,6 +217,7 @@ async function work(ctl: string, reason: string, onlyIfGone: boolean): Promise<v
     if (!(await stop(ctl, inbox))) lease = await start(ctl, inbox, before?.epoch ?? 0);
   }
   wake(inbox, reason, open, before, lease);
+  if (lease) await register();
   // After the wake, so an app document that hangs cannot hold it back.
   if (lease) await showInApp();
   if (!lease) await alertOwner("리드가 두 번 시도해도 올라오지 않았어요");
@@ -188,7 +229,8 @@ if (import.meta.main) {
     if (action === "work") await work(ctl, reason, mode === "only-if-gone");
     else if (action === "alive") process.exitCode = (await leadLives()) ? 0 : 1;
     else if (action === "ensure") await ensure(ctl);
-    else if (action === "start-pi") await startPi(ctl);
+    else if (action === "start") await startLead(ctl);
+    else if (action === "here") await here(process.argv.slice(3));
     else await request(ctl, reason);
   } catch (error) {
     if (action === "work") await alertOwner((error as Error).message);

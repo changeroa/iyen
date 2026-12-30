@@ -1,9 +1,10 @@
 #!/bin/bash
-# The stop and start-pi of the machine's lead script, which is not in this repository, for a test home.
+# The stop and start of the machine's lead script, which is not in this repository, for a test home.
 set -euo pipefail
+name=${LEAD_NAME:-lead}
 lease=$HOME/.dori/state/unified-inbox/lead-lease.json
 code=$(cd "$(dirname "$0")/../.." && pwd)
-state() { hc get lead --json 2>/dev/null | jq -r '.state // empty' || true; }
+state() { hc get "$name" --json 2>/dev/null | jq -r '.state // empty' || true; }
 holder() {
   local pid
   pid=$(jq -r .pid "$lease" 2>/dev/null || true)
@@ -21,14 +22,14 @@ stop)
   if [ -e "$HOME/stop-fails" ]; then rm "$HOME/stop-fails"; exit 1; fi
   for _ in $(seq 50); do
     [ "$(state)" = live ] || break
-    hc keep lead --off >/dev/null 2>&1 || true
-    hc kill lead >/dev/null 2>&1 || true
+    hc keep "$name" --off >/dev/null 2>&1 || true
+    hc kill "$name" >/dev/null 2>&1 || true
     sleep 0.1
   done
-  hc rm lead >/dev/null 2>&1 || true
+  hc rm "$name" >/dev/null 2>&1 || true
   [ -z "$(state)" ]
   ;;
-start-pi)
+start)
   hc run --bg --keep --no-parent --name lead --label role=lead --cwd "$HOME" -- \
     env HOME="$HOME" PATH="$PATH" node "$code/pi-lead/start.ts" >/dev/null
   for _ in $(seq 300); do

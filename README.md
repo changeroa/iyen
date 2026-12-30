@@ -2,6 +2,16 @@
 
 # Iyen
 
+## Lead commands
+
+Every lead command is `iyen lead <verb>`:
+
+- `iyen lead start` starts the pi lead in the hc terminal `lead`.
+- `iyen lead attach [--take-over]`, run from a shell in a new hc terminal, makes that terminal the lead: it registers it in every messenger config, restarts the services, hands over unfinished inbox items, shows lanes, lane reports, worklog items, reminders and watches, and starts the pi lead there. A living lead is left alone without `--take-over`.
+- `iyen lead stop` stops the lead.
+- `iyen lead restart [--reason TEXT]` restarts it when its turn ends.
+- `iyen lead preflight` checks that the pi lead can start.
+
 ## Supported runtimes
 
 - **OmO**: Oh My OpenAgent runs the messenger lead and general-purpose work lanes in the [Dori harness](harness/README.md).

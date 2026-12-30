@@ -139,7 +139,7 @@ lease=$HOME/.dori/state/unified-inbox/lead-lease.json
 pid=$(node -p 'require(process.argv[1]).pid' "$lease" 2>/dev/null)
 case $1 in
 stop) [ -z "$pid" ] || kill "$pid" 2>/dev/null; echo '[]' > "$TERMS";;
-start-pi)
+start)
   hc run --name lead --label role=lead -- pi
   node "$FAKE_PI" --session-dir "$HOME/sessions" >/dev/null 2>&1 &
   for _ in $(seq 100); do [ -S "$(dirname "$lease")/lead.sock" ] && exit 0; sleep 0.1; done; exit 1;;
@@ -176,7 +176,7 @@ test('iyen with no lead starts the pi lead by the machine\'s script, not agentCo
   assert.equal(lease().epoch, 1);
 });
 
-for (const action of ['restart', 'start-pi']) {
+for (const action of ['restart', 'start']) {
   test(`iyen lead ${action} puts the lead it starts in the app's iyen space`, async t => {
     const c = core(t);
     const config = join(c.dir, 'config.json');
