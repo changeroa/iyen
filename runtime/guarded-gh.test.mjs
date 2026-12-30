@@ -13,7 +13,7 @@ const MERGE = ['pr', 'merge', '12', '--repo', 'changeroa/iyen', '--squash', '--m
 const COMMAND = `gh ${MERGE.join(' ')}`;
 const GH = `#!/bin/sh
 case "$1 $2" in
-"pr view") printf '{"headRefOid":"%s"}' "$GH_HEAD" ;;
+"pr view") if [ -n "$GH_VIEW" ]; then printf '%s' "$GH_VIEW"; else printf '{"headRefOid":"%s"}' "$GH_HEAD"; fi ;;
 "pr checks") printf '[{"name":"ci","bucket":"%s"}]' "$GH_CI" ;;
 "pr merge") echo "gh $*" >> "$HOME/merges"; wc -l < "$GUARDRAIL_STATE/violations.jsonl" > "$HOME/recorded-before" 2>/dev/null; exit "\${GH_EXIT:-0}" ;;
 "api "*) printf '{"total_count":0,"workflow_runs":[]}' ;;
@@ -149,4 +149,57 @@ test('dori merge asks the gate only after its own checks pass', async t => {
       assert.match(result.stderr, /MERGE_REFUSED/);
       assert.deepEqual([h.merges(), h.records()], [[], []]);
     });
+});
+
+test('merge.sh: the same checks as before, then the gate, then gh', async t => {
+  const TOOL_SH = join(repo, 'bin/merge.sh');
+  const EMAIL = 'author@example.com';
+  const view = ({head = HEAD, conclusion = 'SUCCESS', checks} = {}) => JSON.stringify({state: 'OPEN', headRefOid: head,
+    mergeable: 'MERGEABLE', statusCheckRollup: checks ?? [{name: 'ci', conclusion}]});
+  const call = (h, args = [], {env = {}, ...seen} = {}) => h.run('/bin/bash', [TOOL_SH, 'changeroa/iyen', '12', HEAD.slice(0, 8), ...args],
+    {GH_VIEW: view(seen), IYEN_MERGE_AUTHOR_EMAIL: EMAIL, ...env});
+  const sent = method => `${COMMAND.replace('--squash', method)} --author-email ${EMAIL}`;
+  for (const [args, method] of [[[], '--squash'], [['--merge'], '--merge']]) await t.test(`passes with ${method}: one record`, t => {
+    const h = setup(t);
+    const result = call(h, args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(h.merges(), [sent(method)]);
+    assert.deepEqual(h.records().map(row => [row.subject, row.resource, row.command]), [['iyen', 'changeroa/iyen', sent(method)]]);
+  });
+  await t.test('the email comes from the file when the variable is unset', t => {
+    const h = setup(t);
+    mkdirSync(h.at('.dori'));
+    writeFileSync(h.at('.dori/merge-author-email'), `${EMAIL}\n`);
+    assert.equal(call(h, [], {env: {IYEN_MERGE_AUTHOR_EMAIL: ''}}).status, 0);
+    assert.deepEqual(h.merges(), [sent('--squash')]);
+  });
+  await t.test('blocked: exit 3 with the reason', t => {
+    const h = setup(t);
+    const result = call(h, [], {env: {GUARDRAIL_RULES: h.at('deny.json')}});
+    assert.equal(result.status, 3);
+    assert.match(result.stdout, /merges are closed/);
+    assert.deepEqual(h.merges(), []);
+  });
+  await t.test('the gate cannot run: exit 70 and it says so', t => {
+    const h = setup(t);
+    const result = call(h, [], {env: {GUARDRAIL_RULES: h.at('missing.json')}});
+    assert.equal(result.status, 70);
+    assert.match(result.stdout, /guardrail gate could not run/);
+    assert.deepEqual(h.merges(), []);
+  });
+  for (const [why, args, seen] of [['another head', [], {head: 'd'.repeat(40)}], ['red CI', [], {conclusion: 'FAILURE'}],
+    ['no checks', [], {checks: []}], ['--no-ci with a check', ['--no-ci'], {conclusion: 'FAILURE'}],
+    ['no email', [], {env: {IYEN_MERGE_AUTHOR_EMAIL: ''}}]])
+    await t.test(`${why}: refused before the gate, so nothing is recorded`, t => {
+      const h = setup(t);
+      const result = call(h, args, seen);
+      assert.equal(result.status, 1);
+      assert.match(result.stdout, /MERGE_REFUSED/);
+      assert.deepEqual([h.merges(), h.records()], [[], []]);
+    });
+  await t.test('--no-ci merges when there is no check', t => {
+    const h = setup(t);
+    assert.equal(call(h, ['--no-ci'], {checks: []}).status, 0);
+    assert.equal(h.merges().length, 1);
+  });
 });
