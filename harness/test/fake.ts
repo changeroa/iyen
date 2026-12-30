@@ -100,7 +100,7 @@ export class World {
       if (killed) return { code: 143, stdout: "", stderr: "terminated" };
     }
     if (cmd === "gh" && argv[1] === "diff") return { code: 0, stdout: this.prDiff, stderr: "" };
-    if (cmd === "gh") return { stderr: "", ...this.gh(argv) };
+    if (cmd === "gh" || cmd.endsWith("/bin/guarded-gh")) return { stderr: "", ...this.gh(argv) };
     if (cmd === "git") return { stderr: "", ...this.git(argv) };
     if (cmd === "hc") return this.hc.exec(cmd, argv);
     if (cmd !== "herdr") return { stderr: "", ...this.reviewer(argv) };
