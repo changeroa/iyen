@@ -166,11 +166,31 @@ started | diff /root/langfuse-before.txt - && echo 'Langfuse는 그대로'
 - **승인 전에 하면 안 되는 일**은 `hold`로 막아요. `hold.set`의 `resource`에 그 일의 번호(`ob:…`)를 적으면 `claim`이, `deploy:<대상>`이나 `merge:<저장소>`를 적으면 `lease_take`와 `final_check`가 거절해요. 질문을 거두거나 답이 와도 저절로 풀리지 않고, 답을 읽은 이가 `hold.released`로 풀어요. 뒷일을 열기 **전에** 먼저 걸어요.
 - `run.quiet`의 `until`(`quiet_until`)은 늘릴 수만 있고 앞당길 수 없으니, 처음에는 짧게 적고 필요할 때 늘려요.
 
+## 8. 이미 설치한 서버에 규칙 고친 것 넣기
+
+`install-schema.sh`는 이미 올라간 DB에서는 멈춰요. 그 뒤에 고친 것은 `server/sql/upgrade/`의 파일을 번호 순서로 넣어요. 함수와 뷰의 정의만 바꾸므로 멈추거나 다시 띄울 것이 없고, 같은 파일을 다시 돌려도 돼요. 단, 나중 번호를 넣은 뒤에 앞 번호를 다시 넣지는 않아요.
+
+새 `server/sql/`을 `/opt/work-pg/sql/`로 복사한 뒤 서버에서 root로 해요.
+
+```sh
+cd /opt/work-pg
+db() { docker compose exec -T -u postgres db psql -U postgres -d work -X -v ON_ERROR_STOP=1 "$@"; }
+# 1) 지금 정의를 남겨 둬요 (되돌릴 때 써요)
+db -Atq -c "SELECT pg_get_functiondef(p::regproc) || ';' FROM unnest('{work.claim,work.problems}'::text[]) p" \
+  -c "SELECT 'CREATE OR REPLACE VIEW work.v_decisions AS ' || pg_get_viewdef('work.v_decisions'::regclass)" > /root/work-db-before-001.sql
+# 2) 넣어요
+db -q -f - < sql/upgrade/001-wait-rules.sql
+# 3) 확인: t 세 개
+db -At -F ' ' -c "SELECT pg_get_functiondef('work.problems'::regproc) LIKE '%run_handed_open%', pg_get_functiondef('work.claim'::regproc) LIKE '%FROM hold%', pg_get_viewdef('work.v_decisions'::regclass) LIKE '%claimed_done%'"
+db -c 'SELECT rule, count(*) FROM work.problems() GROUP BY 1 ORDER BY 1'     # 새로 울릴 것을 미리 봐요
+# 되돌리기: db -q -1 -f - < /root/work-db-before-001.sql
+```
+
 ## 시험
 
 ```sh
 backup/bin/get-pg18.sh /tmp/pg18
-WORK_DB_PG=/tmp/pg18 test/run.sh           # schema(설계 시험 65개)와 deploy(설치·접속·백업·되살리기)
+WORK_DB_PG=/tmp/pg18 test/run.sh           # schema(설계 시험 65개), upgrade(옛 스키마에 적용), deploy(설치·접속·백업·되살리기)
 ```
 
 서버와 같은 18.7을 임시 폴더에 띄우고(메모리 128MB 설정) 끝나면 지워요. Docker는 쓰지 않아요.
