@@ -79,8 +79,8 @@
 `compare.mjs daily`가 날마다 09:10에 전날까지를 `~/.work/watch-diff/<날짜>.json`에 적고, 옛 감시만 잡은 것이 있으면 이연이의 수신함에 넣습니다. 이연이는 하나씩 판정합니다.
 
 ```sh
-node ~/.dori/runtime/work-watch/compare.mjs judge <날짜> '<키>' real|false --why "까닭"
-node ~/.dori/runtime/work-watch/compare.mjs week      # clean이 7이면 passed: true
+node ~/work/iyen-live/runtime/work-watch/compare.mjs judge <날짜> '<키>' real|false --why "까닭"
+node ~/work/iyen-live/runtime/work-watch/compare.mjs week      # clean이 7이면 passed: true
 ```
 
 진짜 멈춤(`real`)이 있거나 판정하지 않은 날, 대조가 빠진 날, 하루 종일 켜져 있지 않았던 날에서 셈이 끊깁니다. `passed`가 `true`일 때만 옛 감시를 지웁니다. 같은 티켓·스레드의 알림이 앞뒤 2시간 안에 나갔으면 "둘 다 잡음"으로 짝짓습니다. 짝이 맞는지는 파일의 `both`에서 가끔 확인합니다.
