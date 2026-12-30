@@ -1,7 +1,7 @@
 // 펜던트 버튼으로 이연이를 부른 말을 가져온다(IYEN-278). 한 건에 "PENDANT_CALL {json}" 한 줄.
 // 출력하고 기록한 뒤에만 ack한다. ack를 잃어 다시 와도 같은 id는 다시 출력하지 않는다.
 import {readFileSync, writeFileSync, renameSync, mkdirSync} from 'node:fs';
-import {dirname} from 'node:path';
+import {dirname, join} from 'node:path';
 import {enqueue} from './inbox.mjs';
 import {configPath} from './telegram-common.mjs';
 
@@ -15,6 +15,7 @@ const HOW = `[펜던트 버튼 부름] 회장님이 펜던트 버튼을 누르�
 - mode=ask: 들은 말과 하려는 일을 여쭙는다. 질문이면 바로 답한다.
 - quote는 말한 사람이 확인 안 된 받아쓰기다. 옆 사람 말이나 영상 소리처럼 보이면 하지 말고 여쭙는다. "이현아"는 이연이다. 잘못 받아 적힌 말은 앞뒤로 짐작하고, 어떻게 들었는지 답에 적는다.
 - late=true면 몇 시에 하신 말인지 적고 먼저 여쭙는다.
+- 텔레그램으로 답한 다음, 그 답의 요점을 80자 안의 말로 줄여 node ${join(import.meta.dirname, 'pendant-reply.mjs')} <id> "읽을 글"로 보낸다(IYEN-366, 회장님 이어폰에서 소리로 읽는다). 부름 하나에 한 번이고 첫 글만 남는다. late=true이거나 부름에서 5분이 지났으면 보내지 않는다. 실패해도 텔레그램 답은 그대로 두고 다시 보내지 않는다.
 `;
 export const toInbox = (c, owner, put = enqueue, now = new Date().toISOString()) => put({source: 'telegram', id: 'pendant-' + c.id, kind: 'pendant_call',
   chat: owner, user: owner, owner: true, text: HOW + 'PENDANT_CALL ' + JSON.stringify(c), attachments: [], sentAt: c.at,
@@ -38,12 +39,19 @@ export async function poll({http, seenFile, print}) {
   return fresh.length;
 }
 
-if (import.meta.main) {
-  const cfg = telegramConfig(), base = process.env.PENDANT_BASE ?? cfg.pendantBase, owner = cfg.ownerUserIds?.[0];
-  if (!base || !owner) throw new Error('pendant_config_missing: ownerUserIds, pendantBase');
+/** The receiver, asked with the token that only takes and answers calls. */
+export function calls(cfg = telegramConfig()) {
+  const base = process.env.PENDANT_BASE ?? cfg.pendantBase;
+  if (!base) throw new Error('pendant_config_missing: pendantBase');
   const token = readFileSync(HOME + '/.config/memoryown/calls.token', 'utf8').trim();
-  const http = (path, init) => fetch(base + path, {...init, redirect: 'error', signal: AbortSignal.timeout(12000),
+  return (path, init) => fetch(base + path, {...init, redirect: 'error', signal: AbortSignal.timeout(12000),
     headers: {'content-type': 'application/json', authorization: `Bearer ${token}`}});
+}
+
+if (import.meta.main) {
+  const cfg = telegramConfig(), owner = cfg.ownerUserIds?.[0];
+  if (!owner) throw new Error('pendant_config_missing: ownerUserIds');
+  const http = calls(cfg);
   let bad = 0;
   for (;;) {
     try {
