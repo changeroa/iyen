@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Runs one scheduled agent job on pi. cron/bin/run-job calls it in place of omo when state/<job>.engine says pi.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { constants } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { billingProblem, piArgs, subscriptionEnv, upstreamPi } from "./start.ts";
-import { PROVIDER } from "./subscription.ts";
+import { piArgs, subscriptionEnv, upstreamPi } from "./start.ts";
+import { MODEL, PROVIDER } from "./subscription.ts";
 
 const OMO_ONLY = new Set(["--no-model-fallback", "--no-recommended-models", "--no-ask-user"]);
 const CLAUDE = "anthropic-subscription/";
@@ -40,6 +40,45 @@ export default function failLoudly(pi: Pick<ExtensionAPI, "on">): void {
     console.error(message.errorMessage ?? "unknown provider error");
     process.exit(1);
   });
+}
+
+// Unattended cron jobs retain their separate billing check.
+const TEST_CALL = [
+  ...["-p", "Reply with OK only.", "--model", MODEL, "--tools", "", "--setting-sources", "", "--strict-mcp-config"],
+  ...["--no-session-persistence", "--output-format", "stream-json", "--verbose"],
+];
+
+type AuthStatus = { loggedIn?: boolean; authMethod?: string; subscriptionType?: string | null };
+
+export function subscriptionProblem(status: AuthStatus): string | null {
+  if (!status.loggedIn) return "Claude is not logged in";
+  if (status.authMethod !== "claude.ai" || !status.subscriptionType)
+    return `Claude is logged in without a subscription (${status.authMethod})`;
+  return null;
+}
+
+/** Claude Code reports with every call whether it could go on past the plan at extra cost. Only a firm no will do. */
+export function extraUsageProblem(output: string): string | null {
+  const events = output.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const result = events.find(({ type }) => type === "result");
+  if (!result || result.is_error) return `Claude refused a test call: ${result?.result ?? "no result"}`;
+  const limits = events.findLast(({ type }) => type === "rate_limit_event")?.rate_limit_info;
+  if (limits?.overageStatus === "rejected" && !limits.isUsingOverage) return null;
+  return `extra usage is not confirmed off (${limits?.overageStatus ?? "not reported"})`;
+}
+
+function claude(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile("claude", args, { env, timeout: 60_000 }, (error, stdout) =>
+      stdout.trim() ? resolve(stdout) : reject(error ?? new Error("claude printed nothing")),
+    );
+    child.stdin?.on("error", () => {}).end();
+  });
+}
+
+async function billingProblem(env: NodeJS.ProcessEnv): Promise<string | null> {
+  const status: AuthStatus = JSON.parse(await claude(["auth", "status", "--json"], env));
+  return subscriptionProblem(status) ?? extraUsageProblem(await claude(TEST_CALL, env));
 }
 
 async function runJob(args: string[]): Promise<void> {

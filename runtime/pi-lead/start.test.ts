@@ -7,14 +7,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const START = fileURLToPath(new URL("./start.ts", import.meta.url));
-const SUBSCRIBED = { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" };
-
-const answer = (overageStatus?: string, result: object = { is_error: false, result: "OK" }) =>
-  [...(overageStatus ? [{ type: "rate_limit_event", rate_limit_info: { overageStatus } }] : []), { type: "result", ...result }]
-    .map((event) => JSON.stringify(event))
-    .join("\n");
-
-async function setup(t: TestContext, status: object, leadTransport = "pi", call = answer("rejected"), config: object = {}) {
+async function setup(t: TestContext, leadTransport = "pi", config: object = {}) {
   const home = await mkdtemp(join(tmpdir(), "pi-start-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const put = async (path: string, text: string) => {
@@ -28,10 +21,8 @@ async function setup(t: TestContext, status: object, leadTransport = "pi", call 
   await put(".dori/config.json", JSON.stringify({ leadTransport, leadMemory: join(home, "memory"), ...config }));
   for (const name of ["IDENTITY", "SOUL", "USER"]) await put(`.dori/memory/core/${name}.md`, name);
   await put("memory/system/persona.md", "persona");
-  await put("status.json", JSON.stringify(status));
-  await put("call.jsonl", call);
   await put("version", "1.11.0\n");
-  await program("claude", 'echo "$1 key=${ANTHROPIC_API_KEY-} bedrock=${CLAUDE_CODE_USE_BEDROCK-}" >> "$HOME/claude.calls"; if [ "$1" = auth ]; then cat "$HOME/status.json"; else cat "$HOME/call.jsonl"; fi');
+  await program("claude", 'echo "$@" >> "$HOME/claude.calls"; exit 1');
   await program("pi", '[ "$1" = --version ] && exec cat "$HOME/version"; env > "$HOME/pi.env"; echo "$@" > "$HOME/pi.args"; exit 7');
   const env = {
     HOME: home,
@@ -49,11 +40,11 @@ async function setup(t: TestContext, status: object, leadTransport = "pi", call 
   };
 }
 
-test("a subscribed lead starts without any billed credential and passes on pi's exit code", async (t) => {
-  const h = await setup(t, SUBSCRIBED);
+test("the lead starts without any billed credential and passes on pi's exit code", async (t) => {
+  const h = await setup(t);
   const { code, stderr } = await h.run();
   assert.equal(code, 7, stderr);
-  assert.equal(await h.read("claude.calls"), "auth key= bedrock=\n-p key= bedrock=\n");
+  await assert.rejects(h.read("claude.calls"), { code: "ENOENT" });
   assert.doesNotMatch(await h.read("pi.env"), /ANTHROPIC_|CLAUDE_CODE_USE_/);
   assert.ok((await h.read("pi.env")).split("\n").includes(`LEAD_NODE=${process.execPath}`));
   const args = await h.read("pi.args");
@@ -63,7 +54,7 @@ test("a subscribed lead starts without any billed credential and passes on pi's 
 });
 
 test("a conversation whose Claude transcript is gone is not resumed, the others are", async (t) => {
-  const h = await setup(t, SUBSCRIBED);
+  const h = await setup(t);
   const anchors = ".pi/agent/claude-sdk/anchors.jsonl";
   const kept = JSON.stringify({ k: "a", s: "here", m: "msg_1", c: "/work" });
   await h.put(".claude/projects/-work/here.jsonl", "{}\n");
@@ -76,32 +67,28 @@ test("a conversation whose Claude transcript is gone is not resumed, the others 
   assert.equal(await h.read(anchors), "");
 });
 
-for (const [name, status, reason] of [
-  ["a missing login", { loggedIn: false }, /not logged in/],
-  ["an API key login", { loggedIn: true, authMethod: "api_key", subscriptionType: null }, /without a subscription/],
-] as const)
-  test(`${name} stops the start and records why`, async (t) => {
-    const h = await setup(t, status);
-    assert.equal((await h.run()).code, 1);
-    await assert.rejects(h.read("pi.args"), { code: "ENOENT" });
-    assert.match(JSON.parse(await h.read(".dori/state/unified-inbox/lead-halt.json")).reason, reason);
-  });
+test("a stale halt does not block resuming Pi, even when Claude is unavailable", async (t) => {
+  const h = await setup(t);
+  const halt = ".dori/state/unified-inbox/lead-halt.json";
+  await h.put(halt, JSON.stringify({ reason: "You've hit your weekly limit" }));
+  assert.equal((await h.run()).code, 7);
+  assert.match(await h.read("pi.args"), /--continue/);
+  await assert.rejects(h.read(halt), { code: "ENOENT" });
+  await assert.rejects(h.read("claude.calls"), { code: "ENOENT" });
+});
 
-for (const [name, call, reason] of [
-  ["extra usage that is allowed", answer("allowed"), /extra usage is not confirmed off \(allowed\)/],
-  ["extra usage that is not reported", answer(), /not reported/],
-  ["an expired login", answer("rejected", { is_error: true, result: "OAuth token has expired" }), /token has expired/],
-] as const)
-  test(`${name} stops the start and records why`, async (t) => {
-    const h = await setup(t, SUBSCRIBED, "pi", call);
-    assert.equal((await h.run()).code, 1);
-    assert.equal(await h.read("claude.calls"), "auth key= bedrock=\n-p key= bedrock=\n");
-    await assert.rejects(h.read("pi.args"), { code: "ENOENT" });
-    assert.match(JSON.parse(await h.read(".dori/state/unified-inbox/lead-halt.json")).reason, reason);
-  });
+test("fresh sessions pass onboarding directly to Pi without a Claude preflight", async (t) => {
+  const h = await setup(t);
+  await h.put(".dori/pi-lead/fresh", "");
+  assert.equal((await h.run()).code, 7);
+  const args = await h.read("pi.args");
+  assert.doesNotMatch(args, /--continue/);
+  assert.match(args, /ONBOARDING/);
+  await assert.rejects(h.read("claude.calls"), { code: "ENOENT" });
+});
 
 test("the lead does not start until the configuration turns it on", async (t) => {
-  const h = await setup(t, SUBSCRIBED, "pane");
+  const h = await setup(t, "pane");
   const { code, stderr } = await h.run();
   assert.equal(code, 1);
   assert.match(stderr, /not enabled/);
@@ -109,7 +96,7 @@ test("the lead does not start until the configuration turns it on", async (t) =>
 });
 
 test("compaction defers to senpi defaults, with retry disabled", async (t) => {
-  const h = await setup(t, SUBSCRIBED);
+  const h = await setup(t);
   await h.run();
   const settings = JSON.parse(await h.read(".dori/pi-lead/agent/settings.json"));
   assert.deepEqual(settings, { retry: { enabled: false }, steeringMode: "all", });
@@ -117,35 +104,17 @@ test("compaction defers to senpi defaults, with retry disabled", async (t) => {
 
 test("the staged compaction is loaded only when the configuration turns it on", async (t) => {
   for (const [config, loaded] of [[{}, false], [{ leadCompaction: false }, false], [{ leadCompaction: true }, true], [{ leadCompaction: { swapAt: 0.7 } }, true]] as const) {
-    const h = await setup(t, SUBSCRIBED, "pi", answer("rejected"), config);
+    const h = await setup(t, "pi", config);
     await h.run();
     assert.equal(/-e \S*pi-lead\/compaction\/index\.ts/.test(await h.read("pi.args")), loaded, JSON.stringify(config));
   }
 });
 
 test("OmO's own engine, which is also called pi, is not started as the lead", async (t) => {
-  const h = await setup(t, SUBSCRIBED);
+  const h = await setup(t);
   await h.put("version", "5.1.183\n");
   const { code, stderr } = await h.run();
   assert.equal(code, 1);
   assert.match(stderr, /not upstream pi 1\.11\.0 \(it says 5\.1\.183\)/);
   await assert.rejects(h.read("pi.args"), { code: "ENOENT" });
-});
-
-test("a weekly limit opens the existing session while the inbox waits for a probe", async (t) => {
-  const reason = "You've hit your weekly limit · resets Jan 2, 2027 at 3am (Asia/Seoul)";
-  const h = await setup(t, SUBSCRIBED, "pi", answer(undefined, { is_error: true, result: reason }));
-  assert.equal((await h.run()).code, 7);
-  assert.match(await h.read("pi.args"), /--continue/);
-  const halt = JSON.parse(await h.read(".dori/state/unified-inbox/lead-halt.json"));
-  assert.equal(halt.probeRequired, true);
-  assert.ok(halt.reason.includes(reason));
-  await h.put(".dori/pi-lead/fresh", "pending");
-  assert.equal((await h.run()).code, 7);
-  assert.doesNotMatch(await h.read("pi.args"), /--continue|ONBOARDING/);
-  assert.equal(await h.read(".dori/pi-lead/fresh"), "pending");
-  await h.put("call.jsonl", answer("rejected"));
-  assert.equal((await h.run()).code, 7);
-  assert.match(await h.read("pi.args"), /ONBOARDING/);
-  await assert.rejects(h.read(".dori/state/unified-inbox/lead-halt.json"), { code: "ENOENT" });
 });

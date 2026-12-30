@@ -350,17 +350,3 @@ test("an owed report reaches the lead that owes it, however soon it accepted the
   assert.deepEqual([h.count("1"), h.reminders("1")], [1, 1]);
   assert.match(h.log.at(-1) ?? "", /draft\.json/);
 });
-
-test("a quota pause never sends a retry prompt and releases pending work once", async (t) => {
-  const h = await setup(t);
-  await h.lead.start();
-  await writeFile(haltPath(h.dir), JSON.stringify({ at: iso(0), since: iso(0), failures: 1, probeRequired: true }));
-  h.add("1");
-  await h.at(16);
-  assert.equal(h.status("1"), "pending");
-  assert.equal(h.log.length, 0);
-  await rm(haltPath(h.dir));
-  await h.at(17);
-  await h.at(18);
-  assert.equal(h.count("1"), 1);
-});

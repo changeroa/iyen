@@ -7,8 +7,6 @@ export const PROVIDER = "claude-sdk";
 export const MODEL = "claude-opus-5-6";
 
 export type Halt = {
-  /** Only the lead's subscription probe may release this pause. */
-  probeRequired?: true;
   at: string;
   provider: string;
   model: string;
@@ -19,17 +17,9 @@ export type Halt = {
 };
 
 export const haltPath = (dir: string): string => join(dir, "lead-halt.json");
-export const quotaReached = (reason: string): boolean =>
-  /^(?:Claude refused a test call: )?you['’]ve hit your (?:weekly |session |usage )?limit\b/i.test(reason);
-
 export const makeHalt = (reason: string, last: Halt | null, now: number, provider = PROVIDER, model = MODEL): Halt => {
   const at = new Date(now).toISOString();
-  return {
-    ...(quotaReached(reason) || last?.probeRequired ? { probeRequired: true as const } : {}),
-    at, provider, model, reason,
-    failures: (last?.failures ?? 0) + 1,
-    since: last?.since ?? at,
-  };
+  return { at, provider, model, reason, failures: (last?.failures ?? 0) + 1, since: last?.since ?? at };
 };
 
 /**
@@ -42,8 +32,6 @@ export function recordSubscriptionFailures(pi: Pick<ExtensionAPI, "on">, path: s
     if (message.stopReason === "error") {
       const reason = message.errorMessage ?? "unknown provider error";
       await atomic(path, makeHalt(reason, await json(path, null), now(), message.provider, message.model));
-    } else if (message.stopReason !== "aborted" && !(await json(path, null))?.probeRequired) {
-      await rm(path, { force: true });
-    }
+    } else if (message.stopReason !== "aborted") await rm(path, { force: true });
   });
 }
