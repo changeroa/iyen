@@ -158,11 +158,19 @@ started | diff /root/langfuse-before.txt - && echo 'Langfuse는 그대로'
 - **기기를 더하거나 주소가 바뀔 때**: `accounts.conf`를 고치고 `bin/prepare.sh`, `bin/make-accounts.sh`, `docker compose exec -T -u postgres db psql -U postgres -c 'SELECT pg_reload_conf()'`. 지운 계정은 `pg_hba.conf`에서 빠져 못 들어와요.
 - **서버 인증서**(825일): `ca/ca.key`를 잠깐 가져와 `bin/make-certs.sh --renew`, `pg_reload_conf()`, 다시 `shred -u ca/ca.key`.
 
+## 7. 뒷일과 기다림을 여는 규칙
+
+앞일이 **취소되거나 질문을 거둬도** `wait_ob`, `wait_decision`의 기다림은 풀려요. 기다림은 "성공해야 함"이나 "승인받아야 함"이 아니라 "정해질 때까지 기다림"이에요.
+
+- **앞일이 성공해야 하는 뒷일**은 앞일의 `then_next`에 적어요. 앞일이 끝나야(`done`) 열리고, 취소되면 생기지 않아요. `wait_ob`로 미리 열어 두지 않아요.
+- **승인 전에 하면 안 되는 일**은 `hold`로 막아요. `hold.set`의 `resource`에 그 일의 번호(`ob:…`)를 적으면 `claim`이, `deploy:<대상>`이나 `merge:<저장소>`를 적으면 `lease_take`와 `final_check`가 거절해요. 질문을 거두거나 답이 와도 저절로 풀리지 않고, 답을 읽은 이가 `hold.released`로 풀어요. 뒷일을 열기 **전에** 먼저 걸어요.
+- `run.quiet`의 `until`(`quiet_until`)은 늘릴 수만 있고 앞당길 수 없으니, 처음에는 짧게 적고 필요할 때 늘려요.
+
 ## 시험
 
 ```sh
 backup/bin/get-pg18.sh /tmp/pg18
-WORK_DB_PG=/tmp/pg18 test/run.sh           # schema(설계 시험 62개)와 deploy(설치·접속·백업·되살리기)
+WORK_DB_PG=/tmp/pg18 test/run.sh           # schema(설계 시험 64개)와 deploy(설치·접속·백업·되살리기)
 ```
 
 서버와 같은 18.7을 임시 폴더에 띄우고(메모리 128MB 설정) 끝나면 지워요. Docker는 쓰지 않아요.

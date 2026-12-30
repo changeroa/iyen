@@ -706,20 +706,22 @@ CREATE TRIGGER command_append_only BEFORE UPDATE OR DELETE ON command_log FOR EA
 CREATE FUNCTION ttl_ok(p_run text, p_ttl interval) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF coalesce(p_run,'') !~ '\S' OR p_ttl IS NULL OR p_ttl NOT BETWEEN '10 sec' AND '4 hours' THEN RAISE EXCEPTION 'run_and_ttl_required (10초~4시간)' USING ERRCODE = 'AS030'; END IF; END $$;
 
--- 일을 잡는다. 이미 살아 있는 실행이 잡고 있으면 거절. 돌려주는 epoch를 완료 때 함께 낸다.
+-- 일을 잡는다. 이미 살아 있는 실행이 잡고 있거나 그 일에 막음(hold)이 있으면 거절. 돌려주는 epoch를 완료 때 함께 낸다.
 CREATE FUNCTION claim(p_ob text, p_run text, p_ttl interval DEFAULT '15 min', p_now timestamptz DEFAULT clock_timestamp()) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = work, pg_temp AS $$
-DECLARE v bigint; o obligation;
+DECLARE v bigint; o obligation; h hold;
 BEGIN
   p_now := clock(p_now); PERFORM guard(); PERFORM ttl_ok(p_run, p_ttl);
   UPDATE obligation SET claimed_run = p_run, claim_until = p_now + p_ttl, epoch = CASE WHEN claimed_run = p_run THEN epoch ELSE later_ms(epoch) END
-  WHERE ob_id = p_ob AND state = 'open' AND wait_decision IS NULL AND wait_ob IS NULL AND (claimed_run IS NULL OR claimed_run = p_run OR coalesce(claim_until, '-infinity') < p_now
+  WHERE ob_id = p_ob AND state = 'open' AND wait_decision IS NULL AND wait_ob IS NULL AND NOT EXISTS (SELECT FROM hold WHERE resource_id = p_ob AND released_at IS NULL) AND (claimed_run IS NULL OR claimed_run = p_run OR coalesce(claim_until, '-infinity') < p_now
     OR EXISTS (SELECT FROM run WHERE run_id = claimed_run AND ended_at IS NOT NULL)) RETURNING epoch INTO v;
   IF FOUND THEN INSERT INTO command_log (command, subject, run_id, token, until) VALUES ('claim', p_ob, p_run, v, p_now + p_ttl); RETURN v; END IF;
   SELECT * INTO o FROM obligation WHERE ob_id = p_ob;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found: %', p_ob USING ERRCODE = 'AS010';
   ELSIF o.state <> 'open' THEN RAISE EXCEPTION 'not_open: %', o.state USING ERRCODE = 'AS011';
-  ELSIF o.wait_decision IS NOT NULL OR o.wait_ob IS NOT NULL THEN RAISE EXCEPTION 'waiting: %', coalesce(o.wait_decision, o.wait_ob) USING ERRCODE = 'AS012';
+  ELSIF o.wait_decision IS NOT NULL OR o.wait_ob IS NOT NULL THEN RAISE EXCEPTION 'waiting: %', coalesce(o.wait_decision, o.wait_ob) USING ERRCODE = 'AS012'; END IF;
+  SELECT * INTO h FROM hold WHERE resource_id = p_ob AND released_at IS NULL ORDER BY set_at LIMIT 1;
+  IF FOUND THEN RAISE EXCEPTION 'held: % (%)', h.reason, h.hold_id USING ERRCODE = 'AS020';
   ELSE RAISE EXCEPTION 'claimed_by: % until %', o.claimed_run, o.claim_until USING ERRCODE = 'AS013'; END IF;
 END $$;
 

@@ -1,4 +1,4 @@
-"""설계 시험 62개. 임시 DB에서만 돈다: test/run.sh schema"""
+"""설계 시험 64개. 임시 DB에서만 돈다: test/run.sh schema"""
 import json,random,subprocess,concurrent.futures as F,os,time,tempfile,sys
 from db import *
 from spool import Spool
@@ -191,4 +191,14 @@ sync('node-a',[x for i,k in enumerate(('none','run','holder','before','due','kil
 sync('node-b',[E(1,'run.started','run:next',dict(kind='lane',ob_id='ob:run'),actor='dev',at=T(19)),E(2,'ob.change','ob:holder',dict(base_rev=1,holder='po',why='넘김'),at=T(19)),E(3,'ob.change','ob:before',dict(base_rev=1,holder='po',why='넘김'),at=T(5)),E(4,'ob.change','ob:due',dict(base_rev=1,due_at=T(59),why='기한만'),at=T(12)),E(5,'ob.change','ob:none',dict(base_rev=9,holder='po',why='반영 안 됨'),at=T(12))])
 a=PR('run_handed_open',T(20),'subject'); b=PR('run_handed_open','2026-12-29T00:20:01Z',"subject||'|'||notify"); k=PR('run_ended_open',T(20),'subject')
 ok('handed로 끝난 뒤 10분 동안 새 실행도 담당 변경도 없으면 알린다(기한만 바꾼 것, 끝나기 전의 변경, 반영 안 된 변경은 이어받은 것이 아니다)',a==[] and b==['run:before|iyen','run:due|iyen','run:none|iyen'] and k==['run:killed'],(a,b,k))
+# 뒷일 규칙(README 7절): 성공해야 하는 뒷일은 then_next, 승인 전 금지는 hold
+claim=lambda o:psql(f"SELECT work.claim('{o}','run:t')",check=False)
+reset(); nx=dict(ob_id='ob:next',kind='deploy',title='배포',holder='dev',due_in='1 hour')
+sync('node-a',[E(1,'ob.open','ob:first',dict(OB(),then_next=[nx])),E(2,'ob.cancelled','ob:first',dict(why='그만'))]); a=claim('ob:next'); one("SELECT work.heal()"); n=one("SELECT count(*) FROM work.obligation WHERE ob_id='ob:next'")
+sync('node-a',[E(3,'ob.open','ob:first2',dict(OB(),then_next=[nx])),E(4,'ob.done','ob:first2',dict(evidence='x'))]); b=claim('ob:next')
+ok('then_next로 연 뒷일은 앞일이 취소되면 생기지 않아 잡을 수 없고, 성공하면 열려 잡힌다','not_found' in a[2] and n=='0' and b[0]==0,(a[2].strip(),b[2].strip()))
+reset(); sync('node-a',[E(1,'decision.asked','dec:h',dict(title='배포할까요')),E(2,'hold.set','hold:ob',dict(resource='ob:after',reason='승인 전 금지',decision_id='dec:h')),E(3,'hold.set','hold:res',dict(resource='deploy:p',reason='승인 전 금지',decision_id='dec:h')),E(4,'ob.open','ob:after',dict(OB(),wait_decision='dec:h')),E(5,'ob.open','ob:free',dict(OB(),wait_decision='dec:h')),E(6,'decision.withdrawn','dec:h',dict(why='거둠'))]); one("SELECT work.heal()")
+w=one("SELECT count(*) FROM work.obligation WHERE wait_decision IS NOT NULL"); a=claim('ob:after'); l=psql("SELECT work.lease_take('deploy:p','run:t','dev')",check=False); f=claim('ob:free')
+sync('node-a',[E(7,'hold.released','hold:ob',dict(ref='승인 글')),E(8,'hold.released','hold:res',dict(ref='승인 글'))]); b=claim('ob:after')
+ok('hold로 막은 뒷일은 질문을 거둬 기다림이 풀려도 잡히지 않고, 막음을 풀어야 잡힌다',w=='0' and 'held: 승인 전 금지' in a[2] and 'held: 승인 전 금지' in l[2] and f[0]==0 and b[0]==0,(w,a[2].strip(),l[2].strip()))
 print(sum(o for _,o,_ in R),'/',len(R)); sys.exit(any(not o for _,o,_ in R))
