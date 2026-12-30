@@ -1,0 +1,38 @@
+#!/bin/bash
+# Runs a scheduled job exactly as before and, when switched on, tells the work ledger how it ended (IYEN-354).
+#   work-job <name> -- <command> [args...]
+# The command is run here, not by `work`, so a missing, failing or hanging `work` cannot stop or change the job. After it
+# ends, `work job <name> -- <a shell that exits with its code>` records schedule.ok or schedule.bad.
+# On: the file ~/.work/jobs-on, or WORK_JOBS=1. WORK_JOBS=0 is off. Off, the command replaces this process.
+# WORK_BIN names the `work` command. macOS runs this with bash 3.2.
+name=${1:-}
+if [ -z "$name" ] || [ "${2:-}" != -- ] || [ $# -lt 3 ]; then echo 'usage: work-job <name> -- <command> [args...]' >&2; exit 64; fi
+shift 2
+on=${WORK_JOBS:-}
+if [ -z "$on" ] && [ -e "${HOME:-}/.work/jobs-on" ]; then on=1; fi
+[ "$on" = 1 ] || exec "$@"
+
+# launchd gives jobs a short PATH without `work` or the node it needs. Only the report sees the longer one.
+report_path=${PATH:-/usr/bin:/bin}:${HOME:-}/.dori/bin:${HOME:-}/.local/bin:${HOME:-}/.bun/bin:/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:/usr/local/bin
+work=${WORK_BIN:-$(PATH=$report_path; command -v work)}
+[ -n "$work" ] || exec "$@"
+
+# In the background so that a stop signal reaches the command at once; stdin and INT/QUIT are put back as they were.
+(trap - INT QUIT TERM HUP; exec "$@") <&0 &
+pid=$! sig= mark=${HOME:-}/.work/jobs-unrecorded/$name
+exec 2>/dev/null   # this shell's own "Terminated" note must not join the job's output
+for s in TERM INT HUP QUIT; do trap "sig=$s; kill -$s $pid" $s; done
+wait "$pid"; rc=$?
+while [ -n "$sig" ]; do sig=; wait "$pid"; rc=$?; done
+
+# The mark of a lost result goes away when `work job` runs its command, and comes back when it then answers with another
+# code. `work-jobs.mjs check` lists the marks.
+lost() { mkdir -p "${mark%/*}" && date "+%Y-%m-%dT%H:%M:%S%z exit $rc" >"$mark"; }
+lost
+PATH=$report_path perl -e 'alarm shift; exec @ARGV or exit 127' "${WORK_JOB_TIMEOUT:-5}" "$work" job "$name" -- \
+  /bin/sh -c 'rm -f "$1"; exit "$2"' work-job "$mark" "$rc" </dev/null >/dev/null
+[ $? -eq "$rc" ] || lost
+
+# A command killed by a signal ends this process the same way, so launchd and systemd see what they saw before.
+if [ "$rc" -gt 128 ] && s=$(kill -l $((rc - 128))) && [ -n "$s" ]; then trap - "$s"; ulimit -c 0; kill -"$s" $$; fi
+exit "$rc"

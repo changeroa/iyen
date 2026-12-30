@@ -9,7 +9,7 @@ import {enqueue,inboxDir as unifiedDir} from './inbox.mjs';
 import {assertLeadMay} from './lead-mode.mjs';
 import {readFile} from 'node:fs/promises';
 import {selectedConfigPath,atomic,config,json} from './slack-common.mjs';
-import {recordDecision} from './linear-decisions.mjs';
+import {decide} from './linear-decisions.mjs';
 
 const BASE='https://dui.iyen.dev/api/answers';
 const TOKEN='/Users/iyen/.dori/secrets/dui-ingest-service-token.json';
@@ -25,7 +25,7 @@ export const decisionText=a=>a.label?`${a.label}${a.memo?` (메모: ${a.memo})`:
 
 // http(path, init) returns a fetch Response for BASE+path. An inbox file that already exists is not rewritten, so a
 // failed ack or Linear write only causes a repeat on the next run, never a second event.
-export async function deliver({http,inboxDir,external=false,dryRun=false,now=Date.now(),record=recordDecision}){
+export async function deliver({http,inboxDir,external=false,dryRun=false,now=Date.now(),record=decide}){
  const res=await http('/pending',{method:'GET'});
  if(res.status!==200)throw new Error('dui_answers_pending_failed:'+res.status);
  const {answers}=await res.json();const out=[];
