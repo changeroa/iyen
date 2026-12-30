@@ -1,0 +1,78 @@
+# 작업 상태를 현황판으로 보내기 (IYEN-365)
+
+20초마다 작업 DB의 지금 모습을 읽어, 현황판 서비스가 아직 확인해 주지 않은 행만 보냅니다. DB에는 아무것도 쓰지 않고, 기기에도 상태를 남기지 않습니다. `~/.work/feed.json`이 없으면 아무것도 하지 않고 끝납니다.
+
+| 파일 | 하는 일 |
+|---|---|
+| `feed.mjs` | 설정 읽기, 비교, 보내기, 되풀이 |
+| `rows.mjs` | DB 읽기, 보내는 칸(`TABLES`), 링크 |
+| `mask.mjs` | 비밀값과 내부 주소 가리기 |
+| `fake-receiver.mjs` | 시험용 받는 서버 |
+
+## 켜기
+
+상태 DB의 수신 연결이 켜진 뒤에, DB에 접속할 수 있는 기기 **한 곳**에서 합니다. 받는 쪽(`POST /api/v1/work/batch`)이 먼저 배포돼 있어야 합니다. `<...>`는 실제 값이고 저장소에 넣지 않습니다.
+
+1. `runtime/work-feed/`와 `runtime/work-watch/db.mjs`를 옮깁니다. `runtime/`에 `pg`가 없으면 `package.json`·`bun.lock`도 옮기고 `bun install`을 합니다. Node는 24 이상입니다.
+2. `~/.work/feed.json`을 0600으로 만듭니다. 다른 사용자가 읽을 수 있으면 뜨지 않습니다.
+
+   ```json
+   {"url": "https://<현황판 주소>/api/v1/work/batch",
+    "serviceToken": "<기존 수집용 service token 파일의 전체 경로>",
+    "slack": "https://<작업 공간>.slack.com",
+    "hosts": ["<가릴 내부 호스트 이름>"],
+    "db": {"host": "<주소>", "port": 5432, "user": "<work_watch나 work_read 계정>", "ca": "<ca.crt 경로>", "passfile": "<pgpass 경로>"}}
+   ```
+
+   - `serviceToken` 파일은 기존 수집기가 쓰는 `{"clientId", "clientSecret"}` 그대로이고, 역시 0600이어야 합니다. 바꾸면 프로그램을 다시 띄웁니다.
+   - `db`는 `~/.work/watch.json`의 `db`와 같은 모양입니다.
+   - `slack`이 없으면 `slack:<채널>/<ts>` 참조는 링크로 보내지 않습니다.
+   - `hosts`에 DB의 기기 이름(`node_id`)을 적으면 그 키도 SHA-256으로 바뀝니다.
+3. 한 번 손으로 띄워 로그에 `manifest rows=<수> mismatch=0`이 나오는지 보고 Ctrl+C로 끕니다.
+
+   ```sh
+   node ~/.dori/runtime/work-feed/feed.mjs
+   ```
+4. 늘 떠 있게 합니다. macOS는 launchd입니다.
+
+   ```sh
+   agent=~/Library/LaunchAgents/com.iyen.dori.work-feed.plist
+   sed "s|__HOME__|$HOME|g" ~/.dori/runtime/work-feed/com.iyen.dori.work-feed.plist > "$agent"
+   plutil -lint "$agent" && launchctl bootstrap "gui/$(id -u)" "$agent"
+   ```
+
+   Linux는 `work-feed.service`의 `ExecStart`를 실제 경로로 고쳐 `~/.config/systemd/user/`에 두고 `systemctl --user enable --now work-feed`를 합니다.
+
+설정을 바꾸면 `launchctl kickstart -k "gui/$(id -u)/com.iyen.dori.work-feed"`나 `systemctl --user restart work-feed`로 다시 띄웁니다.
+
+## 끄기
+
+`launchctl bootout "gui/$(id -u)/com.iyen.dori.work-feed"`나 `systemctl --user disable --now work-feed`를 하고 `~/.work/feed.json`을 지웁니다. DB와 다른 프로그램에는 영향이 없습니다. 받는 쪽은 5분 뒤 `stale`이 됩니다.
+
+## 로그
+
+| 줄 | 뜻 |
+|---|---|
+| `manifest rows=.. mismatch=.. missing=.. removed=..` | 첫 회와 10분마다 하는 대조. `mismatch`는 어긋난 수이고, `missing`은 다음 회에 다시 보냅니다. |
+| `feed_failed <까닭>` / `feed_ok_again` | 못 보내기 시작했거나 까닭이 바뀐 때, 다시 된 때에만 한 줄 |
+| `row_refused table=..` | 받는 쪽이 받지 않는 행. 그 행만 빼고 보내며, 행이 바뀌거나 다음 대조 뒤에 다시 보냅니다. |
+| `manifest_skipped ..` | 읽은 행이 하나도 없거나(빈 목록은 "모두 지움"입니다) 목록이 900KB를 넘어 대조를 건너뜀 |
+| `feed_stopped <까닭>` | 설정이 틀려 뜨지 못함 |
+
+주소, 계정, 행의 내용은 로그에 적지 않습니다.
+
+## 알아 둘 것
+
+- 가리기는 모양만 봅니다. 평범한 낱말로 된 비밀번호는 잡지 못합니다. 반대로 32자가 넘고 대문자가 섞인 경로나 이름은 비밀이 아니어도 가려집니다. 소문자로만 된 경로와 UUID는 그대로 둡니다.
+- 링크는 참조가 통째로 주소 하나일 때만 보냅니다. 40자 커밋 해시가 든 GitHub 주소는 비밀값 모양이라 빠집니다. Linear 티켓 주소는 뒤에 붙는 제목을 뗍니다.
+- 결과를 모르는 요청(시간 초과 등)에 든 행은 확인을 지우고 다음 회에 다시 보냅니다.
+- DB 시계가 뒤로 가면 앞서 보낸 시각을 지날 때까지 보내지 않습니다(`db_clock_went_back`). 받는 쪽이 옛 시각의 행을 무시하기 때문입니다.
+
+## 시험
+
+```sh
+work-db/backup/bin/get-pg18.sh /tmp/pg18     # 처음 한 번
+WORK_DB_PG=/tmp/pg18 node --test --test-concurrency=2 runtime/work-feed/feed.test.mjs runtime/work-feed/feed-db.test.mjs
+```
+
+PostgreSQL 18이 없으면 `feed-db.test.mjs`는 건너뜁니다. CI에도 없어서 CI에서는 건너뜁니다. 실제 주기로 도는 시험이 있어 1분쯤 걸립니다.
