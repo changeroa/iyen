@@ -24,16 +24,16 @@ const DOMAIN = `gui/${process.getuid()}`;
 const CODE = ['runtime', 'bin', 'cron/bin', 'cron/lib'];
 // State although it lies in a code folder: policy-sync and the owner write it.
 const LIVE = (rel) => rel === 'runtime/LEAD.md' || (rel.startsWith('runtime/policy-sync/') && !rel.endsWith('.sh'));
-// Left where they are. git records worktrees by absolute path, so paths into them keep pointing at ~/.dori.
-const SKIP = new Set(['worktrees', 'archive', 'backups', 'scratch', 'disabled']);
+// Left where they are: nothing reads them.
+const SKIP = new Set(['archive', 'backups', 'scratch', 'disabled']);
 // Never rewritten: conversations, repositories, key files.
-const VERBATIM = /^(pi-lead\/sessions|memory|secrets|src|tools|pi-1\.11\.0|state\/home-move|state\/runtime-drift-repo)(\/|$)|(^|\/)(node_modules|\.git)(\/|$)/;
+const VERBATIM = /^(pi-lead\/sessions|worktrees|memory|secrets|src|tools|pi-1\.11\.0|state\/home-move|state\/runtime-drift-repo)(\/|$)|(^|\/)(node_modules|\.git)(\/|$)/;
 const OUTSIDE = () => [join(HOME, '.omo/agent/mcp.json'), join(HOME, '.config/iyen/lane-pi.env')].filter(existsSync);
 const MESSENGER = /\.(slack|slack-dat|telegram|discord|kakao)$/;
 
 const inCode = (rel) => CODE.some((dir) => rel === dir || rel.startsWith(`${dir}/`));
 const replaced = (rel) => inCode(rel) && !LIVE(rel) && existsSync(join(CHECKOUT, rel));
-const skipped = (rel) => SKIP.has(rel) || /\.bak($|[-.])/.test(rel.split('/').at(-1));
+const skipped = (rel) => SKIP.has(rel) || !rel.startsWith('worktrees/') && /\.bak($|[-.])/.test(rel.split('/').at(-1));
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Every mention of a path under ~/.dori, pointed at the state folder or, for code, at the checkout. */
@@ -42,7 +42,7 @@ export function rewrite(text) {
   return text.replace(from, (all, prefix, tail) => {
     const rel = tail.slice(1);
     const bare = rel.replace(/\.+$/, ''); // a sentence's full stop
-    if (bare && (skipped(bare) || bare.startsWith('worktrees/'))) return all;
+    if (bare && skipped(bare)) return all;
     if (bare && replaced(bare)) return `${CHECKOUT}${tail}`;
     return `${prefix}/.iyen${tail}`;
   });
@@ -121,7 +121,23 @@ function services() {
 
 // Messengers stop last and start first, so they are away as briefly as possible.
 const stopOrder = (list) => [...list].sort((a, b) => MESSENGER.test(a.label) - MESSENGER.test(b.label));
-const stop = (list) => { for (const s of stopOrder(list)) launchctl('bootout', `${DOMAIN}/${s.label}`); };
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+function gone(what, done) {
+  for (let i = 0; !done(); i++) {
+    if (i === 300) throw new Error(`${what} did not stop`);
+    pause(100);
+  }
+}
+const pidOf = (label) => { try { return Number(/\bpid = (\d+)/.exec(launchctl('print', `${DOMAIN}/${label}`))?.[1] ?? 0); } catch { return 0; } };
+// bootout returns before the old process is gone, and it can still write until then.
+function stop(list) {
+  for (const s of stopOrder(list)) {
+    const pid = pidOf(s.label);
+    launchctl('bootout', `${DOMAIN}/${s.label}`);
+    gone(s.label, () => !loaded(s.label) && !(pid && alive(pid)));
+  }
+}
 function start(list) {
   const failed = [];
   for (const s of stopOrder(list).reverse()) {
@@ -130,7 +146,7 @@ function start(list) {
       try { if (!loaded(s.label)) launchctl('bootstrap', DOMAIN, s.file); break; }
       catch (error) {
         if (attempt === 10) { failed.push(`${s.label}: ${String(error.stderr ?? error.message).trim()}`); break; }
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+        pause(1000);
       }
     }
   }
@@ -138,13 +154,73 @@ function start(list) {
 }
 
 function json(file) { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } }
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
-function preconditions(state) {
+/** `background` commands whose runner still lives. A runner keeps writing to the folder it was started with. */
+function runningJobs(state) {
+  const set = json(join(state, 'config.json'))?.inboxDir;
+  const dir = join(set ? set.replace(/^~(?=\/)/, HOME) : join(state, 'state/unified-inbox'), 'jobs');
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((n) => n.endsWith('.json')).map((n) => json(join(dir, n)))
+    .filter((job) => job?.state === 'running' && job.pid && runner(job));
+}
+
+// A pid can be reused, so the process must also carry the job id.
+function runner({ pid, id }) {
+  try { return execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)]).toString().includes(id); } catch { return false; }
+}
+
+// The dispatcher starts a persistent command again, in the folder in use by then. Any other one would be lost.
+function preconditions(state, running) {
   const problems = [];
   const lease = json(join(state, 'state/unified-inbox/lead-lease.json'));
   if (lease?.pid && alive(lease.pid)) problems.push(`the lead is running (pid ${lease.pid}); run \`iyen lead stop\` first`);
+  const restarts = running.some((s) => s.label.endsWith('.lead-dispatcher'));
+  const held = runningJobs(state).filter((job) => !job.persistent || !restarts);
+  if (held.length) {
+    problems.push(`background commands are running: ${held.map((j) => `${j.id} (${j.note})`).join(', ')}; wait for them or cancel them with \`wakes\``);
+  }
   return problems;
+}
+
+/** Called with the services down. The records stay "running", so the dispatcher starts these again. */
+function stopRunners(state) {
+  for (const job of runningJobs(state)) {
+    process.kill(-job.pid, 'SIGTERM');
+    gone(`background command ${job.id}`, () => !runner(job));
+    console.log(`stopped a standing background command, the dispatcher starts it again: ${job.note}`);
+  }
+}
+
+/**
+ * git records a linked worktree and its repository by absolute path in both directions. Points the ones under `base`
+ * at each other, after they were copied from `other`.
+ */
+function repairWorktrees(base, other) {
+  const failed = [];
+  const repair = (dir, ...paths) => {
+    try { execFileSync('git', ['-C', dir, 'worktree', 'repair', ...paths], { stdio: ['ignore', 'pipe', 'pipe'] }); }
+    catch (error) { failed.push(`${dir}: ${String(error.stderr ?? error.message).trim()}`); }
+  };
+  for (const { rel, type } of walk(base)) {
+    if (rel.split('/').at(-1) !== '.git') continue;
+    const file = join(base, rel), dir = dirname(file);
+    if (type === 'file') {
+      const gitdir = /^gitdir: (.+)$/m.exec(readFileSync(file, 'utf8'))?.[1];
+      if (!gitdir?.includes('/worktrees/')) continue;
+      const here = gitdir.replace(`${other}/`, `${base}/`);
+      if (here !== gitdir && existsSync(here)) writeFileSync(file, `gitdir: ${here}\n`);
+      repair(dir);
+    } else if (type === 'dir' && existsSync(join(file, 'worktrees'))) {
+      // A repository that moved while its worktree lies outside both folders.
+      for (const name of readdirSync(join(file, 'worktrees'))) {
+        const link = join(file, 'worktrees', name, 'gitdir');
+        if (!existsSync(link)) continue;
+        const tree = dirname(readFileSync(link, 'utf8').trim());
+        if (![base, other].some((root) => tree.startsWith(`${root}/`)) && existsSync(tree)) repair(dir, tree);
+      }
+    }
+  }
+  if (failed.length) console.error(`git worktrees not repaired:\n${failed.join('\n')}`);
 }
 
 function openLanes() {
@@ -166,7 +242,7 @@ function survey() {
 }
 
 function moveProblems(bytes) {
-  const problems = preconditions(OLD);
+  const problems = preconditions(OLD, services().filter((s) => loaded(s.label)));
   if (!existsSync(OLD)) problems.push(`${OLD} is missing`);
   if (existsSync(NEW)) problems.push(`${NEW} is already there; move it aside first`);
   if (CHECKOUT === OLD) problems.push('run this from the checkout, not from the copy in ~/.dori');
@@ -189,8 +265,7 @@ function plan(allowLanes) {
 }
 
 function move(allowLanes) {
-  const { files, bytes } = survey();
-  const problems = moveProblems(bytes);
+  const problems = moveProblems(survey().bytes);
   const lanes = openLanes();
   // A lane that is already running has the old paths in its brief.
   if (lanes.length && !allowLanes) problems.push(`lanes are open: ${lanes.join(', ')}; close them, or pass --with-open-lanes`);
@@ -198,15 +273,22 @@ function move(allowLanes) {
   const running = services().filter((s) => loaded(s.label));
   const records = join(NEW, 'state/home-move');
   const saved = [];
+  let state = [];
   try {
     stop(running);
+    const late = preconditions(OLD, running);
+    if (late.length) throw new Error(late.join('\n'));
+    stopRunners(OLD);
+    // Listed only now: a messenger can take a message up to the moment it stops.
+    const { files } = survey();
+    const times = new Map();
     for (const { rel, type } of files) {
       const from = join(OLD, rel), to = join(NEW, rel);
       if (type === 'dir') mkdirSync(to, { recursive: true, mode: statSync(from).mode & 0o7777 });
       else if (type === 'link') { mkdirSync(dirname(to), { recursive: true }); symlinkSync(rewrite(readlinkSync(from)), to); }
-      else copy(from, to);
+      else { times.set(rel, statSync(from).mtimeMs); copy(from, to); }
     }
-    const copied = files.filter((f) => f.type === 'file').map((f) => f.rel);
+    const copied = [...times.keys()];
     const wrong = copied.filter((rel) => sha(join(OLD, rel)) !== sha(join(NEW, rel))
       || (statSync(join(OLD, rel)).mode & 0o7777) !== (statSync(join(NEW, rel)).mode & 0o7777));
     if (wrong.length) throw new Error(`copies differ: ${wrong.join(', ')}`);
@@ -214,6 +296,7 @@ function move(allowLanes) {
     const edited = copied.filter((rel) => !VERBATIM.test(rel) && edit(join(NEW, rel), rewrite));
     moveSessions(join(NEW, 'pi-lead/sessions'), OLD, NEW);
     console.log(`rewrote paths in ${edited.length} copied files`);
+    repairWorktrees(NEW, OLD);
     mkdirSync(records, { recursive: true, mode: 0o700 });
     for (const [i, file] of [...services().map((s) => s.file), ...OUTSIDE()].entries()) {
       const backup = join(records, `${i}.orig`);
@@ -221,17 +304,22 @@ function move(allowLanes) {
       saved.push({ file, backup });
       edit(file, rewrite);
     }
-    writeFileSync(join(records, 'move.json'), JSON.stringify({
-      at: Date.now(), saved, services: running, state: files.filter((f) => f.type === 'file' && f.rel.startsWith('state/')).map((f) => f.rel),
-    }, null, 1), { mode: 0o600 });
+    state = files.filter((f) => f.type === 'file' && f.rel.startsWith('state/')).map((f) => f.rel);
+    writeFileSync(join(records, 'move.json'), JSON.stringify({ at: Date.now(), saved, services: running, state }, null, 1), { mode: 0o600 });
+    // Something that is no service may have written while we copied.
+    const missed = survey().files.filter((f) => f.type === 'file' && times.get(f.rel) !== statSync(join(OLD, f.rel)).mtimeMs);
+    if (missed.length) throw new Error(`written during the copy: ${missed.map((f) => f.rel).join(', ')}`);
     // Written last: from here every program that asks runtime/home.mjs uses ~/.iyen.
     writeFileSync(join(NEW, '.home'), `${new Date().toISOString()}\n`);
     start(running);
   } catch (error) {
     console.error(`move failed, putting ~/.dori back in use: ${error.message}`);
-    try { stop(running.filter((s) => loaded(s.label))); } catch {}
-    for (const { file, backup } of saved) copy(backup, file);
-    if (existsSync(NEW)) renameSync(NEW, `${NEW}.failed-${Date.now()}`);
+    attempt(() => stop(running.filter((s) => loaded(s.label))));
+    // A service that did start may already have taken a message into ~/.iyen.
+    if (existsSync(join(NEW, '.home'))) attempt(() => { copyBack(state); repairWorktrees(OLD, NEW); });
+    else if (existsSync(NEW)) attempt(() => repairWorktrees(OLD, NEW));
+    for (const { file, backup } of saved) attempt(() => copy(backup, file));
+    if (existsSync(NEW)) attempt(() => renameSync(NEW, `${NEW}.failed-${Date.now()}`));
     start(running);
     throw error;
   }
@@ -239,41 +327,81 @@ function move(allowLanes) {
   console.log('now: run `iyen lead start` from the checkout and send a test message to each messenger');
 }
 
-function back() {
-  const records = join(NEW, 'state/home-move/move.json');
-  const record = json(records);
-  if (!record || !existsSync(join(NEW, '.home'))) throw new Error('nothing to move back: no finished move in ~/.iyen');
-  const problems = preconditions(NEW);
-  if (problems.length) throw new Error(problems.join('\n'));
-  const running = services().filter((s) => loaded(s.label));
-  stop(running);
+/** One step of putting things right: its failure is reported and the rest still runs. */
+function attempt(step) {
+  try { step(); } catch (error) { console.error(`and while recovering: ${error.message}`); }
+}
+
+/**
+ * Copies what was written in ~/.iyen since the move to ~/.dori. `state` holds the records ~/.dori and ~/.iyen share;
+ * the ones copied are added to it, so that a second try also knows them.
+ */
+function copyBack(state) {
   moveSessions(join(NEW, 'pi-lead/sessions'), NEW, OLD);
+  const shared = new Set(state);
   let changed = 0;
   for (const { rel, type } of walk(NEW)) {
-    if (type !== 'file' || rel === '.home' || rel.startsWith('state/home-move/')) continue;
+    if (rel === '.home' || rel === 'state/home-move' || rel.startsWith('state/home-move/')) continue;
     const from = join(NEW, rel), to = join(OLD, rel);
+    if (type === 'link' && !existsSync(to)) { mkdirSync(dirname(to), { recursive: true }); symlinkSync(restore(readlinkSync(from)), to); }
     // Session files had their first line renamed above with their time kept, so only used ones are newer.
-    if (existsSync(to) && statSync(from).mtimeMs <= statSync(to).mtimeMs) continue;
-    copy(from, to);
-    if (!VERBATIM.test(rel)) edit(to, restore);
+    if (type !== 'file' || existsSync(to) && statSync(from).mtimeMs <= statSync(to).mtimeMs) continue;
+    // Whole or not at all: a half written file would look newer than its source on a second try.
+    const next = `${to}.iyen-back`;
+    copy(from, next);
+    if (!VERBATIM.test(rel)) edit(next, restore);
+    renameSync(next, to);
+    if (rel.startsWith('state/') && !shared.has(rel)) { shared.add(rel); state.push(rel); }
     changed++;
   }
   // A record that was taken away after the move (a queue item, a lock) must not come back to life.
   let removed = 0;
-  for (const rel of record.state) {
+  for (const rel of state) {
     if (existsSync(join(NEW, rel)) || !existsSync(join(OLD, rel)) || lstatSync(join(OLD, rel)).isDirectory()) continue;
     const aside = join(OLD, 'state/home-move-removed', relative('state', rel));
     mkdirSync(dirname(aside), { recursive: true });
     renameSync(join(OLD, rel), aside);
     removed++;
   }
-  for (const { file, backup } of record.saved) copy(backup, file);
-  unlinkSync(join(NEW, '.home'));
-  const kept = `${NEW}.reverted-${Date.now()}`;
-  renameSync(NEW, kept);
+  return { changed, removed };
+}
+
+function back() {
+  const file = join(NEW, 'state/home-move/move.json');
+  const record = json(file);
+  const home = join(NEW, '.home');
+  if (!record || !existsSync(home)) throw new Error('nothing to move back: no finished move in ~/.iyen');
+  const running = services().filter((s) => loaded(s.label));
+  const problems = preconditions(NEW, running);
+  if (problems.length) throw new Error(problems.join('\n'));
+  const moved = record.saved.map(({ file }) => ({ file, text: readFileSync(file) }));
+  const since = readFileSync(home);
+  let done;
+  try {
+    stop(running);
+    const late = preconditions(NEW, running);
+    if (late.length) throw new Error(late.join('\n'));
+    stopRunners(NEW);
+    done = copyBack(record.state);
+    repairWorktrees(OLD, NEW);
+    for (const { file, backup } of record.saved) copy(backup, file);
+    unlinkSync(home);
+    done.kept = `${NEW}.reverted-${Date.now()}`;
+    renameSync(NEW, done.kept);
+  } catch (error) {
+    // ~/.iyen is whole and ~/.dori may not be, so stay on ~/.iyen.
+    for (const { file, text } of moved) attempt(() => writeFileSync(file, text));
+    attempt(() => writeFileSync(home, since));
+    attempt(() => moveSessions(join(NEW, 'pi-lead/sessions'), OLD, NEW));
+    attempt(() => repairWorktrees(NEW, OLD));
+    attempt(() => writeFileSync(file, JSON.stringify(record, null, 1)));
+    attempt(() => start(running));
+    const up = running.filter((s) => loaded(s.label)).map((s) => s.label);
+    throw new Error(`back failed, still on ~/.iyen: ${error.message}\nservices running: ${up.join(', ') || 'none'} (of ${running.length}). Fix the cause and run \`back\` again.`);
+  }
   start(running);
-  console.log(`back on ~/.dori: ${changed} changed files copied back, ${removed} removed records set aside in state/home-move-removed.`);
-  console.log(`~/.iyen is kept as ${kept}. now: run \`iyen lead start\``);
+  console.log(`back on ~/.dori: ${done.changed} changed files copied back, ${done.removed} removed records set aside in state/home-move-removed.`);
+  console.log(`~/.iyen is kept as ${done.kept}. now: run \`iyen lead start\``);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

@@ -1,6 +1,6 @@
 // A rehearsal of the move and the way back on a made-up home, with a stand-in for launchctl.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -39,7 +39,9 @@ async function world(t) {
 s="$HOME/loaded"
 case $1 in
 print) grep -qx "\${2##*/}" "$s" ;;
-bootout) grep -vx "\${2##*/}" "$s" > "$s.n"; mv "$s.n" "$s" ;;
+bootout) [ ! -f "$HOME/arriving" ] || mv "$HOME/arriving" "$HOME/.dori/state/unified-inbox/late.json"
+  [ ! -f "$HOME/unreadable" ] || chmod 000 "$HOME/.iyen/state/unified-inbox/new.json"
+  grep -vx "\${2##*/}" "$s" > "$s.n"; mv "$s.n" "$s" ;;
 bootstrap) l=$(basename "$3" .plist); if [ -f "$HOME/refuse" ] && grep -q '\\.iyen' "$3"; then exit 5; fi; echo "$l" >> "$s" ;;
 esac
 `, 0o755);
@@ -52,12 +54,12 @@ esac
 test('move copies, points at ~/.iyen and the checkout, and leaves ~/.dori as it was', async (t) => {
   const { home, checkout, plist, run, read } = await world(t);
   await run('move');
-  assert.equal(await read('.iyen/config.json'), `{"stateDir":"~/.iyen/state","inbox":"${checkout}/bin/inbox","tree":"${home}/.dori/worktrees/a"}`);
+  assert.equal(await read('.iyen/config.json'), `{"stateDir":"~/.iyen/state","inbox":"${checkout}/bin/inbox","tree":"${home}/.iyen/worktrees/a"}`);
   assert.equal((await stat(join(home, '.iyen/slack-user.token'))).mode & 0o777, 0o600);
   assert.equal(await read('.iyen/runtime/LEAD.md'), `read ${home}/.iyen/runtime/LEAD.md\n`);
   assert.equal(await read('.iyen/bin/only-here'), 'x');
   await assert.rejects(read('.iyen/runtime/lead-dispatcher.mjs'));
-  await assert.rejects(read('.iyen/worktrees/a/file'));
+  assert.equal(await read('.iyen/worktrees/a/file'), 'x');
   assert.equal(await read('.iyen/pi-lead/sessions/s.jsonl'), `{"type":"session","cwd":"${home}/.iyen"}\n{"text":"${home}/.dori/x"}\n`);
   assert.equal(await read('Library/LaunchAgents/com.iyen.dori.lead-dispatcher.plist'),
     `<string>${checkout}/runtime/lead-dispatcher.mjs</string><string>${home}/.iyen/state/d.log</string>`);
@@ -104,4 +106,59 @@ test('a running lead or an open lane stops the move before anything changes', as
   await assert.rejects(run('move'), /lanes are open: a/);
   await assert.rejects(stat(join(home, '.iyen')));
   assert.equal(await read('loaded'), 'com.iyen.dori.lead-dispatcher\n');
+});
+
+test('a message taken while the services stop is moved too', async (t) => {
+  const { put, run, read } = await world(t);
+  await put('arriving', '{"status":"pending"}');
+  await run('move');
+  assert.equal(await read('.iyen/state/unified-inbox/late.json'), '{"status":"pending"}');
+});
+
+test('a back that fails midway stays on ~/.iyen with the services up, and can be run again', async (t) => {
+  const { home, checkout, put, run, read } = await world(t);
+  await run('move');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await put('.iyen/state/unified-inbox/new.json', '{"status":"pending"}');
+  await put('unreadable', '');
+  await assert.rejects(run('back'), /back failed, still on ~\/\.iyen[\s\S]*lead-dispatcher \(of 1\)/);
+  assert.equal(await read('loaded'), 'com.iyen.dori.lead-dispatcher\n');
+  assert.ok((await read('Library/LaunchAgents/com.iyen.dori.lead-dispatcher.plist')).includes(checkout));
+  assert.ok(await read('.iyen/.home'));
+  await unlink(join(home, 'unreadable'));
+  await chmod(join(home, '.iyen/state/unified-inbox/new.json'), 0o644);
+  await run('back');
+  assert.equal(await read('.dori/state/unified-inbox/new.json'), '{"status":"pending"}');
+});
+
+test('a background command that runs once stops the move; a standing one is stopped for the dispatcher to restart', async (t) => {
+  const { home, put, run, read } = await world(t);
+  const id = '11111111-2222-3333-4444-555555555555';
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', id], { detached: true, stdio: 'ignore' });
+  t.after(() => child.kill('SIGKILL'));
+  const ended = new Promise((resolve) => child.once('exit', resolve));
+  const job = { id, note: 'watch', state: 'running', pid: child.pid, persistent: false };
+  await put(`.dori/state/unified-inbox/jobs/${id}.json`, JSON.stringify(job));
+  await assert.rejects(run('move'), /background commands are running: 11111111/);
+  await assert.rejects(stat(join(home, '.iyen')));
+  await put(`.dori/state/unified-inbox/jobs/${id}.json`, JSON.stringify({ ...job, persistent: true }));
+  await run('move');
+  await ended;
+  assert.equal(JSON.parse(await read(`.iyen/state/unified-inbox/jobs/${id}.json`)).state, 'running');
+});
+
+test('git worktrees follow the move and the way back', async (t) => {
+  const { home, run } = await world(t);
+  const git = async (dir, ...args) => (await exec('git', ['-C', join(home, dir), ...args])).stdout.trim();
+  await mkdir(join(home, 'repo'), { recursive: true });
+  await git('repo', 'init', '-q');
+  await git('repo', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one');
+  await git('repo', 'worktree', 'add', '-q', join(home, '.dori/worktrees/b'), '-b', 'b');
+  const listed = async () => (await git('repo', 'worktree', 'list', '--porcelain')).split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9));
+  await run('move');
+  assert.ok((await listed()).some((path) => path.endsWith('/.iyen/worktrees/b')));
+  assert.equal(await git('.iyen/worktrees/b', 'branch', '--show-current'), 'b');
+  await run('back');
+  assert.ok((await listed()).some((path) => path.endsWith('/.dori/worktrees/b')));
+  assert.equal(await git('.dori/worktrees/b', 'branch', '--show-current'), 'b');
 });
