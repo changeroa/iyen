@@ -72,6 +72,11 @@ const load = (file, empty) => fs.existsSync(file) ? JSON.parse(fs.readFileSync(f
 const out = value => console.log(JSON.stringify(value));
 const terms = load(env.TERMS, []);
 const option = name => args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
+// MACHINES: what each machine reports, { sessions, load, offline, folders }; the hub is oracle-1.
+const machines = JSON.parse(env.MACHINES || '{}');
+const target = machines[option('--on') ?? 'oracle-1'] ?? {};
+const lanes = () => Object.entries(machines).flatMap(([name, { sessions = 0 }]) => Array.from({ length: sessions },
+  (_, i) => ({ address: (name === 'oracle-1' ? '' : name + '/') + 't9' + i, state: 'live' })));
 log(args);
 if (args[0] === 'connect') {
   for (const line of stdin.split('\\n').filter(Boolean)) {
@@ -90,7 +95,7 @@ if (args[0] === 'connect') {
       out({ jsonrpc: '2.0', id, result: { version: doc.version + 1 } });
     }
   }
-} else if (args[0] === 'ls') out({ machines: [{ name: 'jomarchy', state: 'connected' }], terminals: args.includes('--label') ? [] : terms });
+} else if (args[0] === 'ls') out({ machines: [{ name: 'jomarchy', state: 'connected' }], terminals: args.includes('--label') ? lanes() : terms });
 else if (args[0] === 'run') {
   const address = (option('--on') ? option('--on') + '/' : '') + 't' + (terms.length + 1);
   const labels = Object.fromEntries(args.flatMap((arg, i) => arg === '--label' ? [args[i + 1].split(/=(.*)/s).slice(0, 2)] : []));
@@ -100,9 +105,11 @@ else if (args[0] === 'run') {
 } else if (args[0] === 'get') out(terms.find(t => t.address === args[1] || t.name === args[1]) ?? {});
 else if (args[0] === 'label') out({});
 else if (args[0] === 'exec' && args.includes('printenv')) console.log('/home/tester');
+else if (args[0] === 'exec' && args.includes('test')) process.exit((target.folders ?? ['/tmp']).includes(args.at(-1)) ? 0 : 1);
+else if (args[0] === 'exec' && target.offline) process.exit(4);
 else if (args[0] === 'exec') {
-  const chart = args.find(s => s.startsWith('chart='));
-  out({ update_every: 1, result: { labels: ['time', chart === 'chart=system.load' ? 'load1' : 'avail'], data: [[Math.floor(Date.now() / 1000), 1]] } });
+  const load = args.includes('chart=system.load');
+  out({ update_every: 1, result: { labels: ['time', load ? 'load1' : 'avail'], data: [[Math.floor(Date.now() / 1000), load ? target.load ?? 1 : 1]] } });
 } else if (args[0] === 'file') {
   fs.writeFileSync(env.COPY, stdin);
   out({ path: args.at(-1) });
@@ -424,4 +431,139 @@ test('iyen launch sends the documented agy-worker command for agy', t => {
   assert.equal(result.status, 3, result.stderr);
   const send = c.calls().find(([command]) => command === 'send');
   assert.match(send.at(-1), /^exec \/home\/tester\/\.local\/bin\/agy-worker \/home\/tester\/work\/my-repo '[^']*agy-a\.md in full/);
+});
+
+// The policy and the reports of both machines for a launch that may leave out --machine.
+function twoMachines(t, machines, { tasks, max = { jomarchy: 6, 'oracle-1': 2 }, config = {} } = {}) {
+  const c = core(t, { value: { spaces: [] }, version: 1 });
+  const limits = machine => ({ minMemoryBytes: 1, minDiskBytes: 2 ** 30, maxLoad1: 4, maxSessions: max[machine],
+    memoryMetric: 'linux-available', diskChart: 'disk_space./' });
+  const policy = join(c.dir, 'policy.json');
+  writeFileSync(policy, JSON.stringify({ version: 1, tasks: tasks ?? { default: { jomarchy: ['pi'], 'oracle-1': ['pi'] } },
+    machines: { jomarchy: limits('jomarchy'), 'oracle-1': limits('oracle-1'), macmini: { ...limits('jomarchy'), maxSessions: 99 } } }));
+  const brief = join(c.dir, 'brief.md');
+  writeFileSync(brief, 'the brief\n');
+  writeFileSync(join(c.dir, 'config.json'), JSON.stringify(config));
+  const env = { ...c.env, DORI_CONFIG: join(c.dir, 'config.json'), IYEN_HC_BIN: join(c.dir, 'hc'), IYEN_LAUNCH_HUB: 'oracle-1',
+    IYEN_SPAWN_POLICY: policy, MACHINES: JSON.stringify(machines) };
+  const launch = (...extra) => spawnSync(cli, ['launch', 'lane-a', '--task', 'default', '--agent', 'pi', '--title', 'Check', '--brief', brief,
+    '--done', 'merged o/r#1', ...extra], { encoding: 'utf8', timeout: 20000, env });
+  const runs = () => existsSync(c.env.CALLS) ? c.calls().filter(([command]) => command === 'run') : [];
+  return { ...c, launch, runs, brief: () => readFileSync(brief, 'utf8') };
+}
+const cwd = ['--cwd', '/tmp'];
+
+for (const [name, machines, max, session] of [
+  ['jomarchy is full', { jomarchy: { sessions: 6 } }, undefined, 'oracle-1/t1'],
+  ['jomarchy is overloaded', { jomarchy: { load: 5 } }, undefined, 'oracle-1/t1'],
+  ['jomarchy cannot be measured', { jomarchy: { offline: true } }, undefined, 'oracle-1/t1'],
+  ['oracle-1 is full', { 'oracle-1': { sessions: 2 }, jomarchy: { sessions: 5 } }, undefined, 'jomarchy/t1'],
+  ['oracle-1 cannot be measured', { 'oracle-1': { offline: true }, jomarchy: { sessions: 5 } }, undefined, 'jomarchy/t1'],
+  ['jomarchy has more free sessions', { jomarchy: { sessions: 3 } }, undefined, 'jomarchy/t1'],
+  ['oracle-1 has more free sessions', { jomarchy: { sessions: 5 } }, undefined, 'oracle-1/t1'],
+  ['both have as many free sessions', { jomarchy: { sessions: 4 } }, undefined, 'jomarchy/t1'],
+  ['oracle-1 has fewer lanes but not more room', { jomarchy: { sessions: 2 }, 'oracle-1': { sessions: 1 } },
+    { jomarchy: 4, 'oracle-1': 2 }, 'jomarchy/t1'],
+]) {
+  test(`iyen launch without --machine starts on ${session.split('/')[0]} when ${name}`, t => {
+    const c = twoMachines(t, machines, { max });
+    const result = c.launch(...cwd);
+    assert.equal(result.status, 3, result.stderr);
+    assert.equal(JSON.parse(result.stdout).session, session);
+    assert.equal(c.runs().length, 1);
+    assert.equal(c.runs()[0].includes('--on'), session.startsWith('jomarchy'));
+  });
+}
+
+test('iyen launch without --machine starts nothing when neither machine passes, and gives both reasons', t => {
+  const c = twoMachines(t, { jomarchy: { sessions: 6 }, 'oracle-1': { offline: true } });
+  for (const extra of [[], ['--dry-run']]) {
+    const result = c.launch(...cwd, ...extra);
+    assert.equal(result.status, 1, result.stdout);
+    const { code, reason, evidence } = JSON.parse(result.stderr);
+    assert.equal(code, 'NO_MACHINE');
+    assert.match(reason, /jomarchy: RESOURCE_DENIED Resource limits: sessions; oracle-1: NETDATA_UNAVAILABLE /);
+    assert.deepEqual(evidence.machines.map(m => [m.machine, m.code]), [['jomarchy', 'RESOURCE_DENIED'], ['oracle-1', 'NETDATA_UNAVAILABLE']]);
+    assert.equal(evidence.machines[0].evidence.metrics.sessions, 6);
+  }
+  assert.deepEqual(c.runs(), []);
+});
+
+test('iyen launch without --machine follows the policy table and never chooses macmini', t => {
+  const c = twoMachines(t, { jomarchy: { sessions: 6 } }, { tasks: { 'computer-use': { jomarchy: ['pi'], macmini: ['pi'] } } });
+  const result = c.launch(...cwd, '--task', 'computer-use');
+  assert.equal(result.status, 1, result.stdout);
+  const { evidence } = JSON.parse(result.stderr);
+  assert.deepEqual(evidence.machines.map(m => [m.machine, m.code]), [['jomarchy', 'RESOURCE_DENIED'], ['oracle-1', 'POLICY_DENIED']]);
+  assert.deepEqual(c.runs(), []);
+});
+
+test('iyen launch without --machine passes over a machine where workerCommands forbids the agent', t => {
+  const c = twoMachines(t, { jomarchy: { sessions: 5 } }, { config: { workerCommands: { 'oracle-1': { pi: false } } } });
+  const result = c.launch(...cwd);
+  assert.equal(result.status, 3, result.stderr);
+  assert.equal(JSON.parse(result.stdout).session, 'jomarchy/t1');
+});
+
+test('iyen launch --machine checks only that machine, whichever has more room', t => {
+  const c = twoMachines(t, { jomarchy: { sessions: 5 } });
+  const result = c.launch('--machine', 'jomarchy', ...cwd);
+  assert.equal(result.status, 3, result.stderr);
+  assert.equal(JSON.parse(result.stdout).session, 'jomarchy/t1');
+  const charts = c.calls().filter(args => args.some(arg => String(arg).startsWith('chart=')));
+  assert.ok(charts.length === 3 && charts.every(args => args.includes('--on')));
+  assert.ok(!c.calls().some(args => args.includes('test')));
+});
+
+test('iyen launch --jomarchy-only never goes to oracle-1, even when jomarchy is full', t => {
+  const full = twoMachines(t, { jomarchy: { sessions: 6 } });
+  const refused = full.launch('--jomarchy-only', ...cwd);
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.equal(JSON.parse(refused.stderr).code, 'RESOURCE_DENIED');
+  assert.deepEqual(full.runs(), []);
+  const contradiction = full.launch('--jomarchy-only', '--machine', 'oracle-1', ...cwd);
+  assert.equal(contradiction.status, 1);
+  assert.match(contradiction.stderr, /contradicts --machine oracle-1/);
+
+  const free = twoMachines(t, { jomarchy: { sessions: 5 } });
+  const started = free.launch('--jomarchy-only', ...cwd);
+  assert.equal(started.status, 3, started.stderr);
+  assert.equal(JSON.parse(started.stdout).session, 'jomarchy/t1');
+});
+
+test('iyen launch without --machine starts nothing when the folder is not on the chosen machine', t => {
+  const only = { jomarchy: { sessions: 6, folders: ['/work/app'] }, 'oracle-1': { folders: ['/home/tester/app'] } };
+  const c = twoMachines(t, only);
+  const missing = c.launch('--cwd', '/work/app');
+  assert.equal(missing.status, 1, missing.stdout);
+  assert.equal(JSON.parse(missing.stderr).code, 'PLACEMENT_UNAVAILABLE');
+  assert.match(missing.stderr, /The folder \/work\/app does not exist on oracle-1/);
+  assert.match(c.launch('--cwd', 'app').stderr, /must be absolute/);
+  assert.deepEqual(c.runs(), []);
+  // `~/` is the chosen machine's home.
+  assert.equal(c.launch('--cwd', '~/app').status, 3);
+  assert.equal(c.runs()[0][c.runs()[0].indexOf('--cwd') + 1], '/home/tester/app');
+
+  const remote = twoMachines(t, {}).launch();
+  assert.equal(remote.status, 1, remote.stdout);
+  assert.match(remote.stderr, /needs --cwd on the target machine \(jomarchy\)/);
+});
+
+test('a lane on oracle-1 is told which tests and files to leave alone; one on jomarchy is not', t => {
+  const rules = /Never run these tests here: t4, t4b, gate-regression[^]*역할 봇의 토큰, 열쇠 파일을 열지 않는다/;
+  for (const extra of [[], ['--machine', 'oracle-1']]) {
+    const c = twoMachines(t, { jomarchy: { sessions: 6 } });
+    assert.equal(c.launch(...cwd, ...extra).status, 3);
+    assert.match(c.copy(), rules);
+  }
+  const c = twoMachines(t, {});
+  assert.equal(c.launch(...cwd).status, 3);
+  assert.doesNotMatch(c.copy(), /gate-regression|열쇠 파일/);
+});
+
+test('iyen launch --help lists the work that must not go to oracle-1', () => {
+  const { stdout, status } = spawnSync(cli, ['launch', '--help'], { encoding: 'utf8', timeout: 12000 });
+  assert.equal(status, 0);
+  for (const text of ['[--machine MACHINE | --jomarchy-only]', 'heavy tests', 'x86-only', 'large repositories', 'secret only one machine has',
+    't4, t4b, gate-regression', 'code or documents that came from outside']) assert.ok(stdout.includes(text), text);
 });

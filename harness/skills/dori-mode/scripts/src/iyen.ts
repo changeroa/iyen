@@ -1,13 +1,22 @@
 #!/usr/bin/env bun
-import { mkdir, readFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { HcRuntime } from "../../../../src/runtime/hc/index.ts";
-import { admitWorker, AdmissionError } from "../../../../../runtime/launch/admission.mjs";
-import { makeResourceProbes } from "../../../../../runtime/launch/netdata.mjs";
+import { AdmissionError } from "../../../../../runtime/launch/admission.mjs";
 import { expandHome, loadConfig } from "./config.ts";
 import { underLock } from "./heavy-lock.ts";
 import { lead } from "./iyen-lead.ts";
+import {
+  checkFolder,
+  isMachine,
+  launchHelp,
+  launchUsage,
+  machineRules,
+  placement,
+  readPolicy,
+  routes,
+} from "./iyen-placement.ts";
 import { ensureIyenSpace } from "./iyen-space.ts";
 import { launchLane } from "./launch.ts";
 import { installOutbox, outboxPaths } from "./outbox.ts";
@@ -15,12 +24,6 @@ import { Registry } from "./registry.ts";
 import { ChosenRuntimes, realClock, run } from "./run.ts";
 import { isOpsCommand, opsUsageLines, runOps } from "./iyen-ops/index.ts";
 import { checkWorkerNames, shownCommand } from "./worker-commands.ts";
-
-const routes = { macmini: { hcName: "mac-mini" }, jomarchy: { hcName: "jomarchy" }, "oracle-1": {} };
-type Machine = keyof typeof routes;
-const isMachine = (value: string): value is Machine => Object.hasOwn(routes, value);
-const launchUsage =
-  "iyen launch <key> --task TASK --machine MACHINE --agent AGENT (--dry-run | --title TITLE --brief FILE --done DONE [--thread REF] [--cwd DIR] [--model MODEL])";
 
 function printUsage() {
   const lines = [
@@ -47,6 +50,7 @@ async function runLaunch(rest: string[]) {
       "dry-run": { type: "boolean" },
       task: { type: "string" },
       machine: { type: "string" },
+      "jomarchy-only": { type: "boolean" },
       agent: { type: "string" },
       title: { type: "string" },
       brief: { type: "string" },
@@ -56,20 +60,14 @@ async function runLaunch(rest: string[]) {
       model: { type: "string" },
     },
   });
-  const { task, machine, agent, title, brief, done, thread, cwd, model } = values;
+  const { task, agent, title, brief, done, thread, model } = values;
   const [key] = positionals;
-  if (positionals.length !== 1 || !key || !task || !machine || !agent) throw new Error(launchUsage);
-  if (!isMachine(machine)) throw new AdmissionError("POLICY_DENIED", "Unknown worker machine");
-  let policy: unknown;
-  try {
-    // policy-runtime/spawn-policy.json from the trusted agent-team checkout, generated from the machine limit table in
-    // policies/iyen-operations.md (agent-team CI keeps them equal). The numbers are never copied here.
-    const path = process.env["IYEN_SPAWN_POLICY"];
-    if (!path) throw new Error("No policy path");
-    policy = JSON.parse(await readFile(path, "utf8"));
-  } catch {
-    throw new AdmissionError("POLICY_UNAVAILABLE", "Cannot read the configured agent-team spawn policy");
-  }
+  if (positionals.length !== 1 || !key || !task || !agent) throw new Error(launchUsage);
+  const named = values.machine ?? (values["jomarchy-only"] ? "jomarchy" : undefined);
+  if (named !== undefined && !isMachine(named)) throw new AdmissionError("POLICY_DENIED", "Unknown worker machine");
+  if (values["jomarchy-only"] && named !== "jomarchy")
+    throw new Error(`--jomarchy-only contradicts --machine ${named}`);
+  const policy = await readPolicy();
   if (process.env["IYEN_LAUNCH_HUB"] !== "oracle-1") {
     throw new AdmissionError(
       "PLACEMENT_UNAVAILABLE",
@@ -81,45 +79,32 @@ async function runLaunch(rest: string[]) {
   const hc = Bun.which(configuredHc) ?? configuredHc;
   const config = await loadConfig();
   checkWorkerNames(config.workerCommands, Object.keys(routes), policy);
-  const workerCommand = config.workerCommands?.[machine]?.[agent];
-  const checkAdmission = async () => {
-    const evidence = await admitWorker({ task, machine, agent }, policy, makeResourceProbes({ hc, routes }));
-    if (workerCommand === false)
-      throw new AdmissionError("PLACEMENT_UNAVAILABLE", `workerCommands forbids ${agent} on ${machine}`, evidence);
-    return evidence;
-  };
+  const { place, agentCommand, checkCommand } = placement({ task, agent, named, policy, config, hc });
   if (values["dry-run"]) {
+    const { evidence, command: workerCommand } = await place();
     const command = shownCommand(workerCommand, model ?? config.defaultModel);
-    console.log(JSON.stringify({ dryRun: true, admitted: true, command, evidence: await checkAdmission() }));
+    console.log(JSON.stringify({ dryRun: true, admitted: true, command, evidence }));
     return;
   }
   if (!title || !brief || !done) throw new Error(launchUsage);
   const lockDir = join(config.stateDir, "iyen-worker-launch");
   await mkdir(lockDir, { recursive: true, mode: 0o700 });
   await underLock(lockDir, async () => {
-    const evidence = await checkAdmission();
+    const { machine, evidence, command: workerCommand } = await place();
+    let { cwd } = values;
     const route = routes[machine];
     const remote = "hcName" in route ? route.hcName : undefined;
     // A remote lane starts in a directory of that machine; the lead's default cwd does not exist there.
     if (remote && cwd === undefined)
-      throw new AdmissionError("PLACEMENT_UNAVAILABLE", "A remote launch needs --cwd on the target machine", evidence);
-    // Without a workerCommands entry, pi is started with its own command, since the production config names the lead's
-    // own agent (omo); any other agent must still be the configured command. The config may give that
-    // command by a path that only the lead's machine has, so the worker is started by name from the target's login shell.
-    const [configured = "", ...agentArgs] = config.agentCommand;
-    // The space is chosen below, on any machine; hooks.laneLaunched places only the lead machine's own lanes.
-    const { laneLaunched: _, ...hooks } = config.hooks;
-    const worker = {
-      ...config,
-      hooks,
-      agentCommand: agent === "pi" ? ["pi", "{prompt}"] : [basename(configured), ...agentArgs],
-    };
-    if (!workerCommand && agent !== worker.agentCommand[0])
       throw new AdmissionError(
         "PLACEMENT_UNAVAILABLE",
-        "Configured worker command does not match the admitted agent",
+        `A remote launch needs --cwd on the target machine (${machine})`,
         evidence,
       );
+    // The space is chosen below, on any machine; hooks.laneLaunched places only the lead machine's own lanes.
+    const { laneLaunched: _, ...hooks } = config.hooks;
+    const worker = { ...config, hooks, agentCommand };
+    checkCommand(machine, evidence);
     // Every lane runs on the hub's core or one it routes to (`--on`), never on the lead's machine: the agent reads the
     // brief by path, so it gets a copy under its machine's home, since the lead's path may not exist there (another OS,
     // another user). Its report and claim-done are a script beside that copy, except on the lead's own machine,
@@ -130,6 +115,10 @@ async function runLaunch(rest: string[]) {
       throw new AdmissionError("PLACEMENT_UNAVAILABLE", `Cannot read the home folder on ${machine}`, evidence);
     // `~` is the target's home: launchLane quotes each word, so the shell there would not expand it.
     if (workerCommand) worker.agentCommand = workerCommand.map((part) => expandHome(part, home.out.trim()));
+    if (values.machine === undefined) {
+      cwd = expandHome(cwd ?? config.defaultCwd, home.out.trim());
+      await checkFolder(hc, machine, cwd, evidence);
+    }
     const briefs = `${home.out.trim()}/.dori/briefs`;
     const agentBrief = `${briefs}/${key}.md`;
     const outbox =
@@ -184,6 +173,7 @@ async function runLaunch(rest: string[]) {
         agentBrief,
         agent,
         done,
+        rules: machineRules[machine] ?? [],
         ...(outbox ? { outbox } : {}),
         ...(thread !== undefined ? { thread } : {}),
         ...(cwd !== undefined ? { cwd } : {}),
@@ -212,7 +202,7 @@ async function main(args: string[]) {
   }
   if (command === "launch") {
     if (rest.includes("--help")) {
-      console.log(launchUsage);
+      console.log(launchHelp);
       return;
     }
     return runLaunch(rest);

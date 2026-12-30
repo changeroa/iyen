@@ -100,7 +100,10 @@ HUFS_DAT({{@dat-workspace:slack}})의 이연 계정은 {{@dat-iyen:slack}}이며
 ## 세션을 띄우는 방법 (IYEN-157 AC5, 2026-12-26 전환)
 - 리드는 `iyen`으로 띄우거나 붙는다. 이미 도는 리드를 다시 띄울 때는 `iyen lead restart --reason "<이유>"`를 쓴다.
 - 일꾼은 리드가 코드 모드(js 도구)에서 `iyen launch`로만 띄운다. 리뷰와 시험용 세션도 같다.
-  `iyen launch <key> --task <default|light|oracle-data|computer-use|browser> --machine <jomarchy|oracle-1|macmini> --agent <pi|omo|agy> --title "…" --brief <파일> --done "<신호>" --thread slack:<채널>/<ts> --cwd <대상 기기의 폴더>`
+  `iyen launch <key> --task <default|light|oracle-data|computer-use|browser> [--machine <jomarchy|oracle-1|macmini> | --jomarchy-only] --agent <pi|omo|agy> --title "…" --brief <파일> --done "<신호>" --thread slack:<채널>/<ts> --cwd <대상 기기의 폴더>`
+- `--machine`을 적지 않으면 jomarchy와 oracle-1 가운데 규칙 표의 검사를 모두 통과한 쪽에 뜬다. 둘 다 통과하면 남은 세션 자리가 많은 쪽, 같으면 jomarchy다. 재지 못한 기기는 안 되는 것으로 본다. 맥미니는 `--machine macmini`로만 간다. `--cwd` 폴더가 고른 기기에 없으면 띄우지 않고 `PLACEMENT_UNAVAILABLE`을 낸다. 두 기기의 홈이 다르므로 홈 아래 폴더는 `'~/work/…'`처럼 따옴표로 감싸 적는다(`--machine` 없이 띄울 때만 고른 기기의 홈으로 푼다).
+- oracle-1에 보내지 않는 일은 `--jomarchy-only`로 띄운다. jomarchy가 차 있어도 oracle-1로 가지 않는다: 무거운 시험, x86 전용, 큰 저장소, 한 기기에만 있는 비밀값이 필요한 일(그 기기가 jomarchy가 아니면 `--machine`으로 적는다), oracle-1 금지 시험(t4·t4b·gate-regression), 바깥에서 온 코드·문서 실행.
+- `NO_MACHINE`은 두 기기가 다 안 된다는 뜻이고 기기마다 이유가 함께 나온다. 아래 코드별 규칙대로 한다.
 - `RESOURCE_DENIED`, `NETDATA_UNAVAILABLE`, `SESSION_COUNT_UNAVAILABLE`이면 우회하지 않는다. 같은 작업이 허용된 다른 기기로 먼저 다시 하고, 받아 줄 기기가 없으면 자리가 날 때까지 기다리며 그 이유를 작업 스레드에 남긴다. `POLICY_DENIED`면 허용된 기기나 에이전트로 바꾼다. `POLICY_UNAVAILABLE`, `PLACEMENT_UNAVAILABLE`, `LAUNCH_FAILED`는 기다려도 풀리지 않으니 출력에 나온 원인을 고친다.
 - `dori launch`, 손으로 하는 `hc run`, Ghostty에서 직접 띄우기는 쓰지 않는다.
 - omo 브리프에는 목표를 꼭 적는다. `STARTUP_NO_GOAL`이 나오면 세션은 떠 있으니 다시 띄우지 말고 그 레인에 목표를 정하라고 보낸다. pi는 해당하지 않는다.

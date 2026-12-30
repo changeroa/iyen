@@ -70,7 +70,13 @@ const skillLines = (piLane: boolean): string[] =>
     : [];
 
 /** The footer of a lane on another machine: only `tool`, a script on that machine, and nothing of the lead's. */
-const remoteFooter = (lane: Lane, tool: string, identities: DoriConfig["repoIdentities"], piLane: boolean): string => {
+const remoteFooter = (
+  lane: Lane,
+  tool: string,
+  identities: DoriConfig["repoIdentities"],
+  piLane: boolean,
+  rules: readonly string[],
+): string => {
   const run = `sh ${shellQuote(tool)}`;
   return [
     "",
@@ -81,6 +87,7 @@ const remoteFooter = (lane: Lane, tool: string, identities: DoriConfig["repoIden
     `- Persist each milestone, blocker, question, halt and completion with ${run} report ${lane.key} --kind milestone|blocker|question|halted|done --text "what, with evidence links". It is recorded on this machine and the lead fetches it. Never send it to a pane.`,
     ...identityLines(identities),
     WINDOW_LINE,
+    ...rules,
     ...skillLines(piLane),
     "- This machine has no dori command, so the lead runs verify-pr: report the PR number as a milestone before you claim PR work done.",
     "- Report each completed push, merge or deploy as a milestone with its receipt. After a crash or a resume read the live remote state before you repeat one.",
@@ -99,8 +106,9 @@ export const footer = (
   cli: string = CLI,
   leadSend: readonly string[] | "inbox" | undefined = undefined,
   piLane = false,
+  rules: readonly string[] = [],
 ): string => {
-  if (lane.outbox) return remoteFooter(lane, lane.outbox.tool, identities, piLane);
+  if (lane.outbox) return remoteFooter(lane, lane.outbox.tool, identities, piLane, rules);
   return [
     "",
     FOOTER_START,
@@ -113,6 +121,7 @@ export const footer = (
     `- The same report also updates this lane on the DUI board (dui.iyen.dev "지금 하는 일") in the background; blocker shows as blocked, question as waiting on the owner. Nothing else to do, and a DUI failure never blocks the lane.`,
     ...identityLines(identities),
     WINDOW_LINE,
+    ...rules,
     ...skillLines(piLane),
     `- Before claiming PR work done, run ${cli} verify-pr <owner/repo> <number>. A PR with source fix commits must change a test or carry a "No test: <reason>" line in its body; a fix commit without its own test is a warning. Run the printed UI test loop at the reported head before calling those tests stable.`,
     `- After each completed step: ${cli} checkpoint ${lane.key} --step <unique-step> --result <result> --evidence <path-or-URL> [--remote-effect <completed-push/merge/deploy-receipt>] (one flag per receipt).`,

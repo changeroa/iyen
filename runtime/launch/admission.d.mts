@@ -3,6 +3,11 @@ export class AdmissionError extends Error {
   readonly code: string;
   readonly evidence?: unknown;
 }
+export type AdmissionEvidence = {
+  readonly machine: string;
+  readonly metrics: { readonly sessions: number };
+  readonly limits: { readonly maxSessions: number };
+};
 export type WorkerProbes = {
   readChart(machine: string, chart: string): Promise<unknown>;
   countSessions(machine: string): Promise<number>;
@@ -10,4 +15,4 @@ export type WorkerProbes = {
 };
 export function admitWorker(
   request: { task: string; machine: string; agent: string }, policy: unknown, probes: WorkerProbes,
-): Promise<unknown>;
+): Promise<AdmissionEvidence>;
