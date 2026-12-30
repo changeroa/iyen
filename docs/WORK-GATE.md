@@ -1,0 +1,61 @@
+# 병합·배포 문지기 (IYEN-353)
+
+병합과 배포 명령을 실행하기 바로 앞에서 작업 상태 DB에 판정, 보류, 자리를 물어요. 설정 파일이 없으면 꺼져 있고, 아무것도 달라지지 않아요.
+
+## 켜고 끄기
+
+`~/.work/gate.json`의 `mode` 하나로 정해요. 명령줄로 건너뛰는 옵션은 없어요.
+
+| 상태 | 하는 일 |
+| --- | --- |
+| 파일 없음, `{"mode":"off"}` | DB에 묻지 않고 명령을 그대로 실행. guardrail 판정(IYEN-341)은 그대로 돎 |
+| `{"mode":"shadow"}` | 명령은 그대로 실행하고 "막았을 것"만 `~/.work/gate.jsonl`에 적음. 자리 잡기와 병합·배포 결과는 DB에도 적음. 묻는 시간만큼 늦어짐 |
+| `{"mode":"on"}` | 하나라도 어긋나거나 DB에 닿지 않으면 실행하지 않음 |
+
+- `bin/work-gate report`: 막았을 것의 목록. 판정 코드가 바뀌면 묶음이 새로 시작해요. 사흘은 마지막 묶음에서 세요.
+- 설정 파일을 읽을 수 없으면 글에 `"shadow"`나 `"off"`가 보일 때만 실행하고, 아니면 막아요.
+- 설치: 코드를 먼저 옮기고 설정 파일은 마지막에 만들어요. 옮길 것은 `runtime/work-gate/`, `bin/work-gate`, `bin/guarded-gh`, `bin/merge.sh`, `bin/skillar-npm-publish.sh`예요. 의존성은 늘지 않아요. Node 22.13 이상이어야 해요(`node:sqlite`).
+
+## 순서
+
+`work gate`(병합만) → `work lease` → `effect.intended` → `work check` → 명령 → 결과 확인 → `work settle` → `work free`
+
+| 종료 코드 | 뜻 |
+| --- | --- |
+| 75 `WORK_REFUSED` | 실행하지 않음. 까닭이 나옴 |
+| 76 `WORK_UNKNOWN` | 실행했지만 결과를 모름. 자리는 시간이 다할 때까지 놓지 않음 |
+| 그 밖 | 실행한 명령의 종료 코드 |
+
+**결과를 모를 때**: 확인하기 전에는 같은 병합도, 같은 대상으로의 배포도 다시 실행되지 않아요. `bin/work-gate recheck`가 GitHub에서 병합을 다시 읽어요. 그래도 모르면 직접 본 뒤 `bin/work-gate settle <effect> --confirmed <근거>` 또는 `--failed <까닭>`으로 적어요. 기록은 `~/.work/gate.db`에 남아서 DB가 끊겨도 막아요.
+
+## 배포를 거치게 하기
+
+```sh
+work-gate deploy <대상> <병합된 커밋 40자> [--ttl 30m] [--verify '<명령>'] -- <배포 명령>
+```
+
+- `--verify`는 배포된 실물이 그 커밋인지 보는 명령이에요. 0이면 맞음, 1이면 아님, 그 밖은 모름. 없으면 배포 명령이 0으로 끝난 것만 성공으로 보고, 실패는 "모름"이 돼요.
+- 켜면 명령이 자리 시간(`--ttl`)보다 30초 먼저 끊기고, 터미널 입력은 받지 못해요.
+- 대상은 DB의 `deploy_target`에 `deploy:<대상>`으로, 저장소는 `repo_policy`에 관리자가 먼저 넣어야 해요.
+
+## 병합·배포 경로
+
+| 경로 | 하는 일 | 문지기 |
+| --- | --- | --- |
+| `bin/merge.sh` | `guarded-gh`로 `gh pr merge` | 거침 |
+| `dori merge`(`harness/src/gate.ts`) | `guarded-gh`로 `gh pr merge` | 거침. 리뷰 영수증과 CI 확인은 그 앞에서 그대로 |
+| `bin/guarded-gh pr merge …`를 직접 부름 | 위 둘과 같음 | 거침. PR 번호·`--repo`·`--match-head-commit`이 없으면 거절 |
+| `bin/skillar-npm-publish.sh` | `npm publish` | 거침(대상 `npm:skillar`). `local/`이 있는 폴더가 git 저장소가 아니면 커밋을 몰라 거절 |
+| 다른 저장소의 배포 스크립트(`skillar-deploy.sh` 등) | 운영 배포 | **안 거침.** 이 저장소에 없음. 그쪽에서 `work-gate deploy`로 감싸야 함 |
+| `~/.dori`로 코드 옮기기([LIVE-ROLLOUT](LIVE-ROLLOUT.md), [cutover](migration/cutover.md)) | 손으로 복사, 서비스 재시작 | **안 거침.** 명령 하나가 아니라 사람이 하는 절차. 자리와 보류는 `work lease`·`work check`로 직접 볼 수 있음 |
+| `harness/install.sh` | 그 기기에 dori 설치·갱신 | **안 거침.** 기기 하나의 설치 |
+| `work-db/server/bin/*`, `work-db/backup/install.sh`, `runtime/lane-fence/setup.mjs` | DB 서버와 기기 서비스 설치 | **안 거침.** 손으로 하는 설치. DB가 없을 때도 해야 함 |
+| `cron/lib/ig-post-reel.mjs` | 영상 게시 | 병합·배포가 아님 |
+| GitHub 화면·앱의 병합 버튼, 직접 친 `gh pr merge`·`gh api`, `main`으로 `git push`, `wrangler deploy`, `npm publish` | | **한계: 막지 못함.** 병합은 동기화가 `change.merged`로 뒤늦게 적음 |
+
+## 한계
+
+- 마지막 확인과 실제 병합 사이의 짧은 틈은 남아요. 병합은 `--match-head-commit`이 커밋을 한 번 더 지켜요.
+- DB의 PR 사본은 5분마다 맞춰져요. 방금 올린 커밋이나 방금 끝난 CI는 그때까지 막힐 수 있어요.
+- DB는 한 효과에 결과 하나만 담아요. 실패로 적힌 배포를 다시 하다가 결과를 모르게 되면, DB에는 "실패"로 남고 "모름"은 그 기기의 `gate.db`만 알아요.
+- 같은 커밋을 다시 배포하면(되돌리기) 키 끝에 `:2`, `:3`이 붙어요. 확정된 효과는 DB에서 바뀌지 않기 때문이에요.
