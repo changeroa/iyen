@@ -42,3 +42,6 @@ export function reportOverdue({role, run, eta, now, seen, say}) {
  const key = !eta.delayed && seen[turnKey] ? turnKey : `O${role}${eta.ts}`;
  say(key, `OVERDUE ${role} ${run.channel}/${run.thread} 예상 ${eta.min}분, 실제 ${Math.floor((now - run.startedAt / 1000) / 60)}분째`);
 }
+
+// 이연이가 봇을 다시 부르며 80자 넘게 쓴 답은 결정이나 일을 돌려준 것이라 결과로 본다. 짧은 "확인할게요"는 접수다(2026-12-28 헛알림 5건).
+export const handsBack=(message,botIds)=>(message.text||'').length>80&&botIds.some(id=>(message.text||'').includes(`<@${id}>`));

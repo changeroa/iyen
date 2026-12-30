@@ -1,6 +1,6 @@
 import * as S from '../runtime/slack-common.mjs';
 import {idOf} from '../runtime/aspects/personal.mjs';
-import {isPastDue, latestEtas, reportOverdue, reportsPast, withoutSessionLine} from '../runtime/bot-overdue-eta.mjs';
+import {isPastDue, latestEtas, reportOverdue, reportsPast, withoutSessionLine, handsBack} from '../runtime/bot-overdue-eta.mjs';
 import {recheckHeldHandoff, reportHandoffs, unresolvedHandoff} from '../runtime/bot-overdue-handoff.mjs';
 import {canCheckHandoff, parseTurnStates, turnStateCommand} from '../runtime/bridge-turn-state.mjs';
 import {readOracle} from '../runtime/oracle-read.mjs';
@@ -59,7 +59,7 @@ for(const key of keys){const d=await orSkip(key,readReplies(key));if(!d)continue
  for(const m of d.messages||[]){const ts=+m.ts;if(!IYEN||ts>now||!(roleOf[m.user]||m.user===OWNER)||!(m.text||'').includes(`<@${IYEN}>`)||now-ts>86400)continue;
   const after=(d.messages||[]).filter(x=>x.user===IYEN&&+x.ts>ts&&+x.ts<=now);
   if(!after.length){if(now-ts>600)say(`MU${key}${m.ts}`,`MENTION_UNACKED ${roleOf[m.user]||'owner'} ${key} ${m.ts} 이연이 멘션 ${Math.floor((now-ts)/60)}분째 답 없음`);continue;}
-  if(now-ts>1800&&!after.some(x=>done(x,m)))say(`MR${key}${m.ts}`,`MENTION_NORESULT ${roleOf[m.user]||'owner'} ${key} ${m.ts} 접수 답만 있고 결과·링크 없음`);}}
+  if(now-ts>1800&&!after.some(x=>done(x,m)||handsBack(x,Object.keys(roleOf))))say(`MR${key}${m.ts}`,`MENTION_NORESULT ${roleOf[m.user]||'owner'} ${key} ${m.ts} 접수 답만 있고 결과·링크 없음`);}}
 // The optional Linear lookup must not interrupt existing alerts or their dedupe state.
 if(tq.ok&&(candidates.size||heldKeys.size)){
  const sq=await readOracle(turnStateCommand);
