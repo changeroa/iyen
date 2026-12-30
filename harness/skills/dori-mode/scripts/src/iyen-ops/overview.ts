@@ -22,15 +22,21 @@ async function lanes(): Promise<string[]> {
     try {
       const progress = reports.read(lane.key);
       const ref = sessionOf(lane);
-      const gone = !ref || (await rts.for(ref).probe(ref)).status === "gone";
-      if (gone) stopped.push(`  ${lane.key}: 터미널이 없어요`);
+      const probe = ref && (await rts.for(ref).probe(ref));
+      const status = statusOf(lane);
+      // Why a pause or a not-done was recorded is in the note of that status change.
+      const note = firstLine([...(lane.history ?? [])].reverse().find((entry) => entry.status === status)?.note ?? "");
+      const held = status === "paused" || status === "not-done";
+      const why = held ? ` (${status}${note ? `, ${note}` : ""})` : "";
+      if (!probe || probe.status === "gone") stopped.push(`  ${lane.key}: 터미널이 없어요${why}`);
+      else if (probe.status === "shell" || probe.shellInFront)
+        stopped.push(`  ${lane.key}: 에이전트가 없고 셸만 남았어요${why}`);
       else if (progress && ["blocked", "halted", "stalled"].includes(progress.state))
         stopped.push(
           `  ${lane.key}: ${progress.state}, ${firstLine(progress.lastReport?.text ?? progress.lastEvent.text)}`,
         );
-      else if (statusOf(lane) === "paused" || statusOf(lane) === "not-done")
-        stopped.push(`  ${lane.key}: ${statusOf(lane)}`);
-      else live.push(`  ${lane.key}: ${statusOf(lane)}`);
+      else if (held) stopped.push(`  ${lane.key}: ${status}${note ? `, ${note}` : ""}`);
+      else live.push(`  ${lane.key}: ${status}`);
     } catch (error) {
       stopped.push(`  ${lane.key}: 읽지 못함 (${firstLine((error as Error).message)})`);
     }
@@ -45,11 +51,13 @@ async function lanes(): Promise<string[]> {
 }
 
 async function pendingReports(): Promise<string[]> {
+  // Lanes write where the config says; the default is where a lead without that setting takes them over.
+  const dir = (await loadConfig()).inboxDir ?? INBOX_DIR;
   const items: string[] = [];
   const unreadable: string[] = [];
-  for (const name of readdirSync(INBOX_DIR).filter((name) => name.endsWith(".json"))) {
+  for (const name of readdirSync(dir).filter((name) => name.endsWith(".json"))) {
     try {
-      const item = (await Bun.file(join(INBOX_DIR, name)).json()) as {
+      const item = (await Bun.file(join(dir, name)).json()) as {
         source?: string;
         status?: string;
         key?: string;
@@ -59,7 +67,7 @@ async function pendingReports(): Promise<string[]> {
       if (item.source === "lane" && item.status !== "handled")
         items.push(`  ${item.key} | ${item.kind} | ${firstLine(item.text ?? "")}`);
     } catch {
-      unreadable.push(`  읽지 못함: ${join(INBOX_DIR, name)}`);
+      unreadable.push(`  읽지 못함: ${join(dir, name)}`);
     }
   }
   return [`받지 못한 레인 보고 ${items.length}`, ...items, ...unreadable];

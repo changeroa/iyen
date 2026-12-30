@@ -440,6 +440,10 @@ test("attach from a new terminal registers it everywhere, starts the lead there 
   const cli = join(import.meta.dirname, "../../harness/skills/dori-mode/scripts/src/cli.ts");
   h.put("report.sh", `HOME='${h.home}' '${programs.bun}' '${cli}' "$@"`);
   const report = (key: string, text: string) => h.sh("/bin/sh", join(h.home, "report.sh"), "report", key, "--kind", "milestone", "--text", text);
+  const shell = h.hc("run", "--bg", "--keep", "--no-parent", "--json", "--", "/bin/sh", "-i");
+  lane("shell-lane", JSON.parse(shell.stdout).address);
+  const resting = h.hc("run", "--bg", "--no-parent", "--json", "--", "sleep", "60");
+  h.put(".dori/state/lanes/paused-lane.json", JSON.stringify({ key: "paused-lane", title: "paused", thread: "C1/1", brief: "b.md", done: "done", openedAt: new Date().toISOString(), sessionRef: { runtime: "hc", id: JSON.parse(resting.stdout).address }, status: "paused", history: [{ at: new Date().toISOString(), status: "paused", note: "주간 한도" }] }));
   h.put(".dori/state/worklog.jsonl", `${JSON.stringify({ op: "add", id: "0123abcd", at: new Date().toISOString(), title: "open work", source: "test" })}\n`);
   // Without an inbox dir this one was only pasted to the old lead.
   assert.equal(report("gone-lane", "before attach").status, 0);
@@ -454,7 +458,7 @@ test("attach from a new terminal registers it everywhere, starts the lead there 
   assert.equal(readJson(join(h.home, ".dori/state/unified-inbox/dispatcher-health.json")).leadPane, registered);
   await until("both items reach the new lead", () => h.status("open") === "submitted" && h.status("while-gone") === "submitted");
   const out = screen();
-  for (const part of ["살아 있는 레인 1", "alive-lane: working", "멈춘 레인 1", "gone-lane: 터미널이 없어요", "받지 못한 레인 보고 1", "before attach", "열린 worklog 1", "open work", "확인 못 함"]) assert.ok(out.includes(part), `${part}\n${out}`);
+  for (const part of ["살아 있는 레인 1", "alive-lane: working", "멈춘 레인 3", "gone-lane: 터미널이 없어요", "shell-lane: 에이전트가 없고 셸만 남았어요", "paused-lane: paused, 주간 한도", "받지 못한 레인 보고 1", "before attach", "열린 worklog 1", "open work", "확인 못 함"]) assert.ok(out.includes(part), `${part}\n${out}`);
 
   // A lane launched before reports afterwards: the command it runs reads the inbox dir that attach wrote.
   const later = report("alive-lane", "after attach");
@@ -474,6 +478,22 @@ test("attach from a new terminal registers it everywhere, starts the lead there 
   assert.match(again.output, /이미 리드예요/);
   assert.equal(h.lease().epoch, epoch);
   assert.equal(h.messages().length, given);
+
+  // Lanes may write to an inbox of their own; a report waiting there is listed.
+  h.put("own-inbox/r.json", JSON.stringify({ source: "lane", status: "pending", key: "alive-lane", kind: "milestone", text: "waiting elsewhere" }));
+  const config = JSON.parse(h.read(".dori/config.json"));
+  h.put(".dori/config.json", JSON.stringify({ ...config, inboxDir: join(h.home, "own-inbox") }));
+  const overview = join(import.meta.dirname, "../../harness/skills/dori-mode/scripts/src/iyen-ops/overview.ts");
+  h.put("overview.ts", `import { overview } from ${JSON.stringify(overview)};\nconsole.log(await overview());\n`);
+  assert.match(h.sh(programs.bun, join(h.home, "overview.ts")).stdout, /waiting elsewhere/);
+  h.put(".dori/config.json", JSON.stringify(config));
+
+  // The attached terminal has no name: `stop` must still end its lead.
+  const lead = h.lease().pid;
+  const stopped = h.iyen("stop");
+  assert.equal(stopped.status, 0, `${stopped.stdout}${stopped.stderr}`);
+  assert.match(stopped.stdout, new RegExp(`hc:${address}`));
+  await until("the attached lead ends", () => !alive(lead));
 });
 
 test("attach leaves a living lead alone, and takes over only when told", { skip }, async (t) => {

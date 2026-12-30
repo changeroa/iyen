@@ -7,7 +7,8 @@ import { bootstrapDispatcher, dispatcherLoaded } from "./launchd.ts";
 import { overview } from "./overview.ts";
 
 export const name = "lead";
-export const summary = "Lead ops: start | attach [--take-over] | stop | restart [--reason TEXT] | preflight";
+export const summary =
+  "Lead ops: start | attach [--take-over] | stop (attach한 리드 창은 닫힘) | restart [--reason TEXT] | preflight";
 const USAGE = "iyen lead <start|attach [--take-over]|stop|restart [--reason TEXT]|preflight>";
 
 async function hasControlScript(): Promise<boolean> {
@@ -78,7 +79,8 @@ export async function run(args: string[]): Promise<number> {
   }
   switch (action) {
     case "stop":
-      return runPassthrough("stop");
+      if (!(await hasControlScript())) return 2;
+      return await shInherit([process.execPath, LEAD_RESTART, "stop", LEAD_CTL]);
     case "start":
       if (!(await hasControlScript())) return 2;
       return await shInherit([process.execPath, LEAD_RESTART, "start", LEAD_CTL]);

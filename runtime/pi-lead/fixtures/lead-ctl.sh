@@ -13,6 +13,8 @@ holder() {
 
 case $1 in
 stop)
+  # As the machine's script does: without a live terminal of that name it does not look for the lease's process.
+  if [ "$(state)" != live ]; then echo "NOTHING RUNNING as $name"; exit 0; fi
   pid=$(holder)
   if [ -n "$pid" ]; then
     kill -TERM "$pid"

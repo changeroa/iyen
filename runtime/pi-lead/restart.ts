@@ -172,6 +172,18 @@ async function stop(ctl: string, inbox: string): Promise<string | null> {
   return `리드는 끝났지만 hc 창 ${NAME}이 닫히지 않아 새로 시작하지 못했어요`;
 }
 
+/** `iyen lead stop`: the script stops and closes the terminal it is told, so an attached lead's has to be named. */
+async function stopLead(ctl: string): Promise<void> {
+  const attached = leadTarget();
+  // Only while a lead lives: otherwise that terminal may hold nothing but the owner's shell.
+  const here = attached !== NAME && (settings().leadTransport !== "pi" || (await leadLives()));
+  const found = here ? await terminal(attached) : null;
+  const target = found?.state === "live" ? attached : NAME;
+  if (target !== NAME) console.log(`attach한 리드 창 hc:${found?.address}의 리드를 멈추고 창을 닫아요`);
+  process.exitCode = spawnSync("bash", [ctl, "stop"], { env: { ...process.env, LEAD_NAME: target }, stdio: "inherit" }).status ?? 1;
+  if (process.exitCode === 0 && settings().leadTransport === "pi" && (await leadLives())) throw new Error("리드가 아직 돌고 있어요");
+}
+
 async function start(ctl: string, inbox: string, after: number): Promise<Lease | null> {
   await control(ctl, "start", START_MS);
   const [lease, place, state] = [await readLease(inbox), await terminal(), await leadLink(inbox).state()];
@@ -231,6 +243,7 @@ if (import.meta.main) {
     else if (action === "alive") process.exitCode = (await leadLives()) ? 0 : 1;
     else if (action === "ensure") await ensure(ctl);
     else if (action === "start") await startLead(ctl);
+    else if (action === "stop") await stopLead(ctl);
     else if (action === "here") await here(process.argv.slice(3));
     else await request(ctl, reason);
   } catch (error) {
