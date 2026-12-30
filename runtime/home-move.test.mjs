@@ -109,6 +109,19 @@ test('a running lead or an open lane stops the move before anything changes', as
   assert.equal(await read('loaded'), 'com.iyen.dori.lead-dispatcher\n');
 });
 
+test('a private job that would break after the move stops it, and one using IYEN_CODE does not', async (t) => {
+  const { home, put, run } = await world(t);
+  await put('work/iyen-live/cron/lib/gate.mjs', '');
+  await put('.dori/cron/lib/gate.mjs', '');
+  await put('.dori/cron/jobs/mine/gate', "import '../../lib/gate.mjs';\n");
+  await put('.dori/cron/lib/own/run.mjs', "join(home, '.dori/state')\n");
+  await assert.rejects(run('move'), /cron\/jobs\/mine\/gate: \.\.\/\.\.\/lib\/gate\.mjs[^]*cron\/lib\/own\/run\.mjs: a \.dori path/);
+  await assert.rejects(stat(join(home, '.iyen')));
+  await put('.dori/cron/jobs/mine/gate', 'await import(`${process.env.IYEN_CODE}/cron/lib/gate.mjs`);\n');
+  await put('.dori/cron/lib/own/run.mjs', 'join(process.env.IYEN_DIR, "state")\n');
+  await run('move');
+});
+
 test('a message taken while the services stop is moved too', async (t) => {
   const { put, run, read } = await world(t);
   await put('arriving', '{"status":"pending"}');

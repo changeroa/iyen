@@ -15,7 +15,7 @@ const temp = () => { const dir = mkdtempSync(join(tmpdir(), 'job-paths-')); clea
 test('no job definition or lane setting is fixed to ~/.dori', () => {
   const jobs = join(repo, 'cron/jobs');
   const fixed = readdirSync(jobs, {recursive: true, withFileTypes: true}).filter(e => e.isFile())
-    .map(e => join(e.parentPath, e.name)).filter(file => /(\/Users\/iyen|\$HOME|~)\/\.dori|'\.dori|\.\.\/\.\.\//.test(readFileSync(file, 'utf8')));
+    .map(e => join(e.parentPath, e.name)).concat(join(repo, 'cron/lib/job-system.md')).filter(file => /(\/Users\/iyen|\$HOME|~)\/\.dori|'\.dori|\.\.\/\.\.\//.test(readFileSync(file, 'utf8')));
   expect(fixed).toEqual([]);
 });
 

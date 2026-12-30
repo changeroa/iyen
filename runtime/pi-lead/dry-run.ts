@@ -19,7 +19,7 @@ export default function dryRun(pi: Pick<ExtensionAPI, "on" | "registerTool">, en
     spawnHook: ({ command, cwd }) => ({
       command: sandboxed(command, place as string[]),
       cwd,
-      env: Object.fromEntries(["HOME", "PATH", "TZ", "LANG", "IYEN_PRIVATE_DIR"].flatMap((name) => (env[name] ? [[name, env[name]]] : []))),
+      env: Object.fromEntries(["HOME", "PATH", "TZ", "LANG", "IYEN_PRIVATE_DIR", "IYEN_DIR", "IYEN_CODE", "IYEN_NODE"].flatMap((name) => (env[name] ? [[name, env[name]]] : []))),
     }),
   });
   pi.registerTool(bash);

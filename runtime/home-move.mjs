@@ -10,7 +10,7 @@ import {
   readlinkSync, readSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HOME = homedir();
@@ -289,11 +289,35 @@ function survey() {
   return { files, bytes };
 }
 
+// Folders that hold programs and job definitions, the ones only this machine has among them.
+const PROGRAMS = [...CODE, 'cron/jobs', 'private'];
+
+/**
+ * Copied files that would stop working after the move: a `../` path into code that is not copied, or a mention of
+ * .dori that the rewrite leaves (join(home, '.dori'), $H/.dori). The lead fixes them in ~/.dori first.
+ */
+function broken({ files }) {
+  const out = [];
+  for (const { rel, type } of files) {
+    if (type !== 'file' || LIVE(rel) || VERBATIM.test(rel) || !PROGRAMS.some((dir) => rel.startsWith(`${dir}/`))) continue;
+    const text = textOf(join(OLD, rel));
+    if (text === null) continue;
+    for (const [path] of text.matchAll(/(?<![\w.])\.\.?\/[\w.@/-]*[\w@-]/g)) {
+      const target = posix.join(posix.dirname(rel), path);
+      if (replaced(target)) out.push(`${rel}: ${path} is code that is not copied`);
+    }
+    if (/\.dori(?![\w-])/.test(rewrite(text))) out.push(`${rel}: a .dori path the move does not rewrite`);
+  }
+  return [...new Set(out)];
+}
+
 function moveProblems(found, cloned) {
   const problems = preconditions(OLD, services().filter((s) => loaded(s.label)));
   if (!existsSync(OLD)) problems.push(`${OLD} is missing`);
   if (existsSync(NEW)) problems.push(`${NEW} is already there; move it aside first`);
   if (CHECKOUT === OLD) problems.push('run this from the checkout, not from the copy in ~/.dori');
+  const stale = broken(found);
+  if (stale.length) problems.push(`files that would break after the move:\n  ${stale.join('\n  ')}`);
   const need = needed(found, cloned), have = free();
   if (have < need) problems.push(`not enough disk space: ${need} bytes needed, ${have} free`);
   return problems;
