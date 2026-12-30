@@ -76,3 +76,59 @@ test('with the real work command: merges, deploys and retries leave no conflict,
 
   assert.equal(db.sql("SELECT string_agg(r.result || ' ' || coalesce(r.detail, ''), ',') FROM work.event_result r JOIN work.event e USING (event_id) WHERE e.node_id <> 'seed' AND r.result <> 'applied'"), '');
 });
+
+// Its own database records from here on: two targets nobody deployed to in the test above.
+test('a deploy of unknown result stops another commit from another machine, and so does a failed one run again', {skip: PG ? false : 'WORK_DB_PG is not set'}, async t => {
+  db.sql(`INSERT INTO work.deploy_target VALUES ('deploy:app-two', 'example/app'), ('deploy:app-three', 'example/app')`);
+  const facts = (...events) => db.sql(`SET ROLE seed; SELECT work.sync('seed', $J$${JSON.stringify(events.map(([kind, subject, body], i) =>
+    ({seq: 100 + i, key: `seed:${100 + i}`, kind, subject, actor: kind.startsWith('change.') ? 'ops' : 'iyen', at: new Date().toISOString(), body})))}$J$)`);
+  const [first, second] = ['1'.repeat(40), '2'.repeat(40)];
+  const merged = (n, sha) => [['change.seen', `pr:example/app#${n}`, {repo: 'example/app', head_sha: SHA, ci: 'success', ci_sha: SHA}], ['change.merged', `pr:example/app#${n}`, {sha}]];
+  facts(...merged(11, first), ...merged(12, second));
+  const start = async (node, user) => {
+    const m = machine(t, {db: db.config(user), node});
+    writeFileSync(join(m.dir, 'gate.json'), '{"mode":"on"}');
+    const env = {...process.env, HOME: m.home, WORK_DIR: m.dir, WORK_BIN: join(repo, 'bin/work'), HC_TERMINAL_ID: '', IYEN_PRIVATE_DIR: join(repo, 'private.example')};
+    const workd = spawn(process.execPath, [join(repo, 'runtime/work/workd.mjs')], {env, stdio: 'ignore'});
+    t.after(() => workd.kill('SIGKILL'));
+    await until(() => existsSync(join(m.dir, 'workd.sock')), 'workd up');
+    return (target, sha, command, verify) => new Promise(resolve => {
+      const child = spawn('/bin/bash', [join(repo, 'bin/work-gate'), 'deploy', target, sha, ...(verify ? ['--verify', verify] : []), '--', command], {env});
+      let out = '';
+      child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; });
+      child.on('close', status => resolve({status, out}));
+    });
+  };
+  const a = await start(NODE, 'mac'), b = await start('mac-b', 'mac_b');
+  const result = (target, sha) => db.sql(`SELECT coalesce(result, 'unknown') FROM work.effect WHERE effect_id = 'eff:deploy:${target}:${sha}'`);
+
+  const lost = await a('app-two', first, 'false'); // ran, failed, and nothing to look it up with: unknown
+  assert.equal(lost.status, 76, lost.out);
+  const other = await b('app-two', second, 'true');
+  assert.equal(other.status, 75, other.out);
+  assert.match(other.out, /deploy_unknown:eff:deploy:app-two:1111/);
+
+  const failed = await a('app-three', first, 'false', 'false'); // looked up: not there
+  assert.equal(failed.status, 1, failed.out);
+  await until(() => result('app-three', first) === 'failed', 'the failure in the database');
+  const again = await a('app-three', first, 'false');
+  assert.equal(again.status, 76, again.out);
+  assert.equal(result('app-three', first), 'unknown');
+  assert.match(db.sql("SELECT string_agg(rule || ' ' || subject, ',') FROM work.problems(clock_timestamp() + interval '5 min') WHERE subject LIKE 'eff:deploy:app-three%'"), /effect_unknown/);
+  assert.equal((await b('app-three', first, 'true')).status, 75);
+  assert.equal((await b('app-three', second, 'true')).status, 75);
+  // Looked up before running again: it is there after all, so it is written down as done and not run.
+  const found = await b('app-three', first, 'false', 'true');
+  assert.equal(found.status, 75, found.out);
+  await until(() => result('app-three', first) === 'confirmed', 'what was looked up');
+  const next = await b('app-three', second, 'true');
+  assert.equal(next.status, 0, next.out);
+});
+
+test('a follow-up of a merge or deploy is not opened when the step before it is cancelled', {skip: PG ? false : 'WORK_DB_PG is not set'}, () => {
+  db.sql(`SET ROLE seed; SELECT work.sync('seed', $J$${JSON.stringify([
+    ['ob.open', 'ob:merge', {kind: 'deliver', title: 'merge', holder: 'iyen', due_in: '1 hour', then_next: [{title: 'deploy', holder: 'iyen', kind: 'deliver', due_in: '1 hour'}]}],
+    ['ob.cancelled', 'ob:merge', {why: 'no'}]].map(([kind, subject, body], i) => ({seq: 200 + i, key: `seed:${200 + i}`, kind, subject, actor: 'iyen', at: new Date().toISOString(), body})))}$J$)`);
+  assert.equal(db.sql("SELECT state FROM work.obligation WHERE ob_id = 'ob:merge'"), 'cancelled');
+  assert.equal(db.sql("SELECT count(*) FROM work.obligation WHERE parent_id = 'ob:merge'"), '0');
+});

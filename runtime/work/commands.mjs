@@ -63,8 +63,8 @@ export function createCommands({cfg, dir, db, spool, write}) {
       const [row] = await ask('SELECT work.lease_take($1, $2, $3, $4, $5::interval)::float8 AS token, clock_timestamp() + $5::interval AS until', [place, await runOf(caller), caller.actor ?? actor, ob, ttl]);
       return {token: row.token, until: row.until.toISOString()};
     },
-    async check({place, token, change = null, sha = null}) {
-      const [{blockers}] = await ask('SELECT work.final_check($1, $2, $3, $4) AS blockers', [place, token, change, sha]);
+    async check({place, token, change = null, sha = null, effect = null}) {
+      const [{blockers}] = await ask('SELECT work.final_check($1, $2, $3, $4, p_effect => $5) AS blockers', [place, token, change, sha, effect]);
       return {ok: blockers.length === 0, blockers};
     },
     free: async ({place, token}) => ({ok: (await ask('SELECT work.lease_release($1, $2) AS ok', [place, token]))[0].ok}),

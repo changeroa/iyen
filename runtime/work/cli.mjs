@@ -135,7 +135,7 @@ export const COMMANDS = {
   }],
   release: [{ref: S}, ['hold'], (v, hold) => { need(v, 'ref'); return record([fact('hold.released', hold, {ref: v.ref}, {nth: 1})], undefined, () => ({hold_id: hold})); }],
   lease: [{ttl: S, run: S, ob: S}, ['자리'], (v, place) => command('lease', {place: placeName(place), ob: v.ob, ...(v.ttl ? {ttl: interval(v.ttl)} : {}), ...caller(v)})],
-  check: [{pr: S, sha: S}, ['자리', 'token'], (v, place, token) => command('check', {place: placeName(place), token: whole(token, 'token'), change: v.pr && pre('pr:', v.pr), sha: v.sha})],
+  check: [{pr: S, sha: S, effect: S}, ['자리', 'token'], (v, place, token) => command('check', {place: placeName(place), token: whole(token, 'token'), change: v.pr && pre('pr:', v.pr), sha: v.sha, effect: v.effect})],
   free: [{}, ['자리', 'token'], (_, place, token) => command('free', {place: placeName(place), token: whole(token, 'token')})],
   settle: [{confirmed: S, failed: B, 'given-up': S}, ['effect'], async (v, effect) => {
     if ([v.confirmed, v.failed, v['given-up']].filter(Boolean).length !== 1) throw new Refused('REFUSED', '--confirmed <ref>, --failed, --given-up "<까닭>" 가운데 하나만 적어 주세요');

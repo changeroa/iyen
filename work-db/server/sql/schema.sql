@@ -564,10 +564,15 @@ BEGIN
 
   -- 밖으로 나간 효과. confirmed는 끝, given_up은 confirmed로만, failed는 더 새 결과로만 바뀐다.
   WHEN 'effect.intended' THEN
-    INSERT INTO effect (effect_id, kind, target, by_actor, ob_id, recipient, intended_at) VALUES (e.subject, b->>'kind', b->>'target', e.actor_id, b->>'ob_id', b->>'recipient', e.occurred_at) ON CONFLICT DO NOTHING;
+    INSERT INTO effect (effect_id, kind, target, by_actor, ob_id, recipient, intended_at) VALUES (e.subject, b->>'kind', b->>'target', e.actor_id, b->>'ob_id', b->>'recipient', e.occurred_at)
+    -- 실패로 끝난 것을 다시 하면 결과를 다시 모른다. 다시 실행하기 전에 적어야 모름이 남는다.
+    ON CONFLICT (effect_id) DO UPDATE SET settled_at = NULL, result = NULL, ref = NULL, by_actor = excluded.by_actor, intended_at = excluded.intended_at
+      WHERE effect.result = 'failed' AND excluded.intended_at > effect.settled_at;
     IF NOT FOUND THEN RETURN 'conflict:already_intended'; END IF;
   WHEN 'effect.settled' THEN
     SELECT * INTO f FROM effect WHERE effect_id = e.subject FOR UPDATE; IF NOT FOUND THEN RETURN 'parked:effect'; END IF;
+    -- 다시 하기 전의 실행이 남긴 실패가 늦게 와도 지금 것을 끝내지 않는다.
+    IF f.result IS NULL AND b->>'result' = 'failed' AND e.occurred_at < f.intended_at THEN RETURN 'applied'; END IF;
     IF f.result = 'confirmed' OR (f.result = 'given_up' AND b->>'result' <> 'confirmed') OR (f.result = 'failed' AND b->>'result' <> 'confirmed' AND e.occurred_at < f.settled_at) THEN
       RETURN CASE WHEN f.result = b->>'result' THEN 'applied' ELSE 'conflict:already_' || f.result END; END IF;
     UPDATE effect SET settled_at = e.occurred_at, result = b->>'result', ref = b->>'ref' WHERE effect_id = e.subject;
@@ -746,7 +751,7 @@ END $$;
 -- 밖에 효과를 내기 바로 앞에서 부른다. 빈 배열일 때만 진행한다. 자리, 막음, PR 조건을 한 번에 본다.
 --   merge:<repo>   → p_change와 p_sha가 필요하고 merge_blockers까지 본다
 --   deploy:<대상>  → p_sha가 병합된 것으로 기록된 커밋이어야 한다
-CREATE FUNCTION final_check(p_resource text, p_token bigint, p_change text DEFAULT NULL, p_sha text DEFAULT NULL, p_now timestamptz DEFAULT clock_timestamp()) RETURNS text[]
+CREATE FUNCTION final_check(p_resource text, p_token bigint, p_change text DEFAULT NULL, p_sha text DEFAULT NULL, p_now timestamptz DEFAULT clock_timestamp(), p_effect text DEFAULT NULL) RETURNS text[]
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = work, pg_temp AS $$
 DECLARE out text[] := '{}'; c change;
 BEGIN
@@ -757,6 +762,8 @@ BEGIN
     SELECT * INTO c FROM change WHERE change_id = p_change;
     IF p_change IS NULL OR c.repo IS DISTINCT FROM substr(p_resource, 7) THEN out := out || 'change_of_this_repo_required'::text; ELSE out := out || merge_blockers(p_change, p_sha); END IF;
   ELSIF p_resource LIKE 'deploy:%' THEN
+    -- 결과를 모르는 배포가 있으면 다른 커밋도, 다른 기기에서도 나가지 않는다. p_effect는 지금 하려는 이 배포 자신.
+    out := out || ARRAY(SELECT 'deploy_unknown:' || effect_id FROM effect WHERE kind = 'deploy' AND target = p_resource AND settled_at IS NULL AND effect_id IS DISTINCT FROM p_effect);
     SELECT z.* INTO c FROM deploy_target t JOIN change z ON z.repo = t.repo WHERE t.resource_id = p_resource AND z.merged_sha = p_sha AND z.merged_at IS NOT NULL AND (p_change IS NULL OR z.change_id = p_change) LIMIT 1;
     IF NOT EXISTS (SELECT FROM deploy_target WHERE resource_id = p_resource) THEN out := out || 'unknown_deploy_target'::text;
     ELSIF c.change_id IS NULL THEN out := out || 'sha_not_merged_in_this_repo'::text;
@@ -882,9 +889,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = work, pg_temp AS $$
   UNION ALL  -- 다시 성공할 때까지 알림 하나
   SELECT 'schedule_failed', schedule_id, ep(last_ok_at), holder, last_bad_at, title || ' 실패: ' || coalesce(last_detail,'') FROM schedule WHERE disabled_at IS NULL AND last_bad_at > coalesce(last_ok_at, '-infinity')
   UNION ALL  -- 보냈는지, 됐는지 모름
-  SELECT 'effect_unknown', effect_id, '1', by_actor, intended_at, kind || ' 결과를 모르는 채예요: ' || target FROM effect WHERE settled_at IS NULL AND intended_at < p_now - interval '2 min'
+  SELECT 'effect_unknown', effect_id, ep(intended_at), by_actor, intended_at, kind || ' 결과를 모르는 채예요: ' || target FROM effect WHERE settled_at IS NULL AND intended_at < p_now - interval '2 min'
   UNION ALL
-  SELECT 'effect_failed', effect_id, '1', by_actor, settled_at, kind || ' 보내지 못했어요: ' || target FROM effect e WHERE result = 'failed'
+  SELECT 'effect_failed', effect_id, ep(settled_at), by_actor, settled_at, kind || ' 보내지 못했어요: ' || target FROM effect e WHERE result = 'failed'
   UNION ALL  -- 여쭌 글이 정할 사람에게 나간 기록이 없음
   SELECT 'decision_not_sent', decision_id, '1', asked_by, asked_at, '회장님께 나간 글이 없어요: ' || title FROM decision d
     WHERE answered_at IS NULL AND withdrawn_at IS NULL AND asked_at < p_now - interval '5 min' AND NOT EXISTS (SELECT FROM effect f WHERE f.ob_id = d.decision_id AND f.kind IN ('slack_post','telegram') AND f.recipient = d.decider AND f.result = 'confirmed')
@@ -962,6 +969,6 @@ GRANT USAGE ON SCHEMA work TO work_node, work_lead, work_watch, work_read;
 GRANT SELECT ON message, obligation, run, decision, schedule, resource, hold, change, verdict, ticket, effect, alert, node, actor, v_open, v_decisions TO work_node, work_watch, work_read;
 GRANT SELECT ON event, event_result, event_key_clash TO work_watch, work_lead;
 GRANT EXECUTE ON FUNCTION sync(text, jsonb, timestamptz), beat(text, jsonb, timestamptz), claim(text, text, interval, timestamptz), lease_take(text, text, text, text, interval, timestamptz),
-  final_check(text, bigint, text, text, timestamptz), lease_release(text, bigint), merge_blockers(text, text), declare_tail(text, bigint) TO work_node;
+  final_check(text, bigint, text, text, timestamptz, text), lease_release(text, bigint), merge_blockers(text, text), declare_tail(text, bigint) TO work_node;
 GRANT EXECUTE ON FUNCTION resolve_record(text, text) TO work_lead;
 GRANT EXECUTE ON FUNCTION problems(timestamptz), watch(timestamptz), alert_take(text, int, timestamptz), alert_sent(bigint, text, text, timestamptz) TO work_watch;

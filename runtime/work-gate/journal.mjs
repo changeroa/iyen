@@ -49,8 +49,6 @@ export async function openJournal(path) {
       return {why, id: Number(db.prepare("INSERT INTO attempt (effect, resource, pid, at, state) VALUES (?,?,?,?,'held')").run(effect, resource, process.pid, now).lastInsertRowid)};
     }),
     set,
-    /** How this machine's last attempt that the database heard of ended. One refused earlier says nothing about another machine's. */
-    before: (effect, id) => all("SELECT state FROM attempt WHERE effect=? AND id<? AND intended=1 AND state NOT IN ('held','sent') ORDER BY id DESC LIMIT 1", effect, id)[0]?.state,
     unknown: (now = Date.now()) => atomic(() => { reap(now); return all("SELECT * FROM attempt WHERE state='unknown' ORDER BY id"); }),
     untold: () => all("SELECT * FROM attempt WHERE intended=1 AND told=0 AND state IN ('confirmed','failed') ORDER BY id"),
     /** Somebody looked and says how it ended. */
