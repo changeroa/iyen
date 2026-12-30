@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { prompt, type Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { loadHooks, substitute } from "./hooks.ts";
@@ -15,6 +15,9 @@ export function parsePr(s: string): PrRef {
   if (!m) throw new Refusal(`PR must look like owner/repo#123, got ${s}`);
   return { repo: m[1]!, number: Number(m[2]), id: s };
 }
+
+/** gh behind the guardrail gate, two folders up in the repository and in ~/.dori alike. Exits 3 when the gate blocks. */
+const GUARDED_GH = resolve(import.meta.dir, "..", "..", "bin", "guarded-gh");
 
 async function gh(d: Deps, argv: readonly string[]): Promise<string> {
   const r = await d.exec("gh", argv);
@@ -101,7 +104,10 @@ export async function mergeGate(d: Deps, prId: string, opts: { dryRun?: boolean 
       throw new Refusal(`MERGE_REFUSED ${refused[1]}`);
     }
     if (opts.dryRun) return `MERGE_OK ${pr.id} head=${sha} (dry run)`;
-    await gh(d, ["pr", "merge", String(pr.number), "--repo", pr.repo, "--squash", "--match-head-commit", sha]);
+    const argv = ["pr", "merge", String(pr.number), "--repo", pr.repo, "--squash", "--match-head-commit", sha];
+    const merged = await d.exec(GUARDED_GH, argv);
+    if (merged.code === 3) throw new Refusal(`MERGE_REFUSED ${merged.stderr.trim()}`);
+    if (merged.code !== 0) throw new Error(`gh ${argv.join(" ")} failed: ${(merged.stderr || merged.stdout).trim()}`);
     d.usage.record({ name: "dori.merge_decided", outcome: "merged" });
     return `MERGED ${pr.id} head=${sha}`;
   } finally {
