@@ -94,7 +94,7 @@ OmO와 pi를 동시에 리드로 켜지 않습니다. 순서를 지키면 그 �
    $N ~/.dori/bin/lead-memory-move
    ```
 
-2. 리드를 다시 켭니다: `bash ~/work/iyen-migrate/cutover-lead.sh start-pi`. 리드는 시작할 때 읽은 경로를 계속 쓰므로 꼭 다시 켜야 합니다.
+2. 리드를 다시 켭니다: `iyen lead start`. 리드는 시작할 때 읽은 경로를 계속 쓰므로 꼭 다시 켜야 합니다.
 3. 두 작업을 pi로 돌리도록 적고 예약합니다. plist가 `~/.dori/bin/work-job`을 거치므로 그 파일이 먼저 있어야 합니다. `.engine` 파일이 없으면 OmO로 돌아 실패합니다.
 
    ```sh
