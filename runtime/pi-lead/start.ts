@@ -45,7 +45,7 @@ export const piArgs = (): string[] => [
 
 /** With this file the next start opens a new session, which reads the onboarding first. The file is used up by that start. */
 export const freshPath = (): string => join(BASE, "fresh");
-const ONBOARDING = "새 리드 세션이에요. ~/.dori/runtime/ONBOARDING.md를 읽고 순서대로 확인해 주세요. 그 사이 회장님 글이 오면 그 글이 먼저예요.";
+const ONBOARDING = `새 리드 세션이에요. ${fileURLToPath(new URL("../ONBOARDING.md", import.meta.url))}를 읽고 순서대로 확인해 주세요. 그 사이 회장님 글이 오면 그 글이 먼저예요.`;
 
 export function leadArgs(fresh = false): string[] {
   const extension = (name: string) => ["-e", fileURLToPath(new URL(name, import.meta.url))];

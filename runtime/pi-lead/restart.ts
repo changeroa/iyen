@@ -32,7 +32,7 @@ const say = (text: string) => console.log(`${new Date().toISOString()} ${text}`)
 function hc(...args: string[]): Promise<string | null> {
   return new Promise((resolve) => execFile("hc", args, { timeout: 20_000 }, (error, stdout) => resolve(error ? null : stdout)));
 }
-async function terminal(name = NAME): Promise<{ address: string; state: string; labels?: Record<string, string> } | null> {
+async function terminal(name = NAME): Promise<{ address: string; state: string; pid?: number; labels?: Record<string, string> } | null> {
   const found = await hc("get", name, "--json");
   return found && JSON.parse(found);
 }
@@ -160,15 +160,29 @@ async function turnEnd(inbox: string): Promise<void> {
   say("the turn did not end in time; stopping anyway");
 }
 
+/** Whether process `pid` runs under `top`, the first process of a terminal. */
+function runsUnder(pid: number, top: number): boolean {
+  for (let at = pid, i = 0; at > 1 && i < 32; i++) {
+    if (at === top) return true;
+    at = Number(spawnSync("ps", ["-o", "ppid=", "-p", String(at)], { encoding: "utf8" }).stdout);
+  }
+  return false;
+}
+
 /**
  * The terminal the control script is told to stop, which it also closes. An attached lead runs in a terminal of another
- * name, but only while a lead lives: otherwise that terminal may hold nothing but the owner's shell.
+ * name. The registration can outlive it, so that terminal is named only while the living lead runs in it: otherwise it
+ * may hold nothing but the owner's shell.
  */
 async function stopTarget(): Promise<{ name: string; address?: string }> {
   const attached = leadTarget();
-  const here = attached !== NAME && (settings().leadTransport !== "pi" || (await leadLives()));
-  const found = here ? await terminal(attached) : null;
-  return found?.state === "live" ? { name: attached, address: found.address } : { name: NAME };
+  const found = attached === NAME ? null : await terminal(attached);
+  if (found?.state !== "live") return { name: NAME };
+  if (settings().leadTransport === "pi") {
+    const lease = await readLease(inboxDir());
+    if (!(await lives(lease)) || !found.pid || !runsUnder((lease as Lease).pid, found.pid)) return { name: NAME };
+  }
+  return { name: attached, address: found.address };
 }
 
 /** Returns what is in the way of a new lead. The script may give up after the lead has ended; then it is asked once more. */

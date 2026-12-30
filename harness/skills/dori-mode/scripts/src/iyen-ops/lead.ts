@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { loadConfig } from "../config.ts";
-import { LEAD_ATTACH, LEAD_CTL, LEAD_RESTART, LEAD_START } from "./config.ts";
+import { LEAD_ATTACH, LEAD_CTL, LEAD_DEPENDENCY, LEAD_RESTART, LEAD_START } from "./config.ts";
 import { exists, sh, shInherit } from "./io.ts";
 import { bootstrapDispatcher, dispatcherLoaded } from "./launchd.ts";
 import { overview } from "./overview.ts";
@@ -10,6 +10,15 @@ export const name = "lead";
 export const summary =
   "Lead ops: start | attach [--take-over] | stop (attach한 리드 창은 닫힘) | restart [--reason TEXT] | preflight";
 const USAGE = "iyen lead <start|attach [--take-over]|stop|restart [--reason TEXT]|preflight>";
+
+/** Asked before anything is stopped: a lead started from a checkout without its dependencies would not come up. */
+async function canStartHere(): Promise<boolean> {
+  // Another control script starts its own copy of the lead.
+  if (process.env["IYEN_LEAD_CTL"] || (await exists(LEAD_DEPENDENCY))) return true;
+  console.error("iyen lead: the lead's dependencies are not installed in this checkout; nothing was changed");
+  console.error(`run \`bun install --frozen-lockfile\` in ${dirname(LEAD_RESTART)}`);
+  return false;
+}
 
 async function hasControlScript(): Promise<boolean> {
   if (await exists(LEAD_CTL)) return true;
@@ -34,7 +43,7 @@ async function restart(args: string[]): Promise<number> {
     console.error(`${(error as Error).message}\niyen lead restart [--reason TEXT]`);
     return 2;
   }
-  if (!(await hasControlScript())) return 2;
+  if (!(await hasControlScript()) || !(await canStartHere())) return 2;
   await bringUpDispatcher();
   return await shInherit([process.execPath, LEAD_RESTART, "request", LEAD_CTL, reason]);
 }
@@ -45,6 +54,7 @@ async function attach(args: string[]): Promise<number> {
     console.error("iyen lead attach [--take-over]");
     return 2;
   }
+  if ((await loadConfig()).leadTransport === "pi" && !(await canStartHere())) return 2;
   const code = await shInherit([process.execPath, LEAD_ATTACH, ...args]);
   // 10: this terminal already is the lead.
   if (code !== 0 && code !== 10) return code;
@@ -64,7 +74,8 @@ async function bringUpDispatcher(): Promise<void> {
 /** With no lead running, starts the pi lead the way `restart` does and waits for it. Returns whether it had to. */
 export async function ensureLead(): Promise<boolean> {
   if ((await sh([process.execPath, LEAD_RESTART, "alive"])).code === 0) return false;
-  if (!(await hasControlScript())) throw new Error("no lead is running and it cannot be started without its script");
+  if (!(await hasControlScript()) || !(await canStartHere()))
+    throw new Error("no lead is running and it cannot be started from here");
   await bringUpDispatcher();
   if ((await shInherit([process.execPath, LEAD_RESTART, "ensure", LEAD_CTL])) !== 0)
     throw new Error("the lead did not start; nothing else was started in its place");
@@ -82,7 +93,7 @@ export async function run(args: string[]): Promise<number> {
       if (!(await hasControlScript())) return 2;
       return await shInherit([process.execPath, LEAD_RESTART, "stop", LEAD_CTL]);
     case "start":
-      if (!(await hasControlScript())) return 2;
+      if (!(await hasControlScript()) || !(await canStartHere())) return 2;
       return await shInherit([process.execPath, LEAD_RESTART, "start", LEAD_CTL]);
     case "attach":
       return attach(args.slice(1));
