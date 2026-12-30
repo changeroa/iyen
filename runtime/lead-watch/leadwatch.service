@@ -1,0 +1,29 @@
+[Unit]
+Description=Tell the owner on Telegram when the lead machine stops
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=leadwatch
+Group=leadwatch
+ExecStart=/usr/bin/node /opt/leadwatch/watch.mjs
+Restart=always
+RestartSec=10
+UMask=0077
+StateDirectory=leadwatch
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
