@@ -1,6 +1,7 @@
 // Once a day: what the old watches found next to what the new one raised. The lead judges each finding only the old ones
 // had; the old watches may go after seven days in a row without a real one.
 // node compare.mjs daily | judge <YYYY-MM-DD> <key> real|false --why TEXT | week
+import {code} from '../home.mjs';
 import {readFileSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -57,7 +58,7 @@ export async function daily({cfg,db,sender,now=Date.now()}){
   writeJson(fileOf(cfg,day),{day,full:Date.parse(onSince)<=from,...result});
   written.push(day);
   if(result.oldOnly.length)await sender.send({id:'watch-diff-'+day,text:`[감시 대조 ${day}] 옛 감시만 잡은 것 ${result.oldOnly.length}건이에요. 하나씩 진짜 멈춤인지 봐 주세요 (둘 다 ${result.both.length}, 새 감시만 ${result.newOnly.length}).\n`+
-   result.oldOnly.map(f=>`- ${f.key} · ${f.text}`).join('\n').slice(0,6000)+`\n판정: node ~/.dori/runtime/work-watch/compare.mjs judge ${day} '<키>' real|false --why "까닭"`});
+   result.oldOnly.map(f=>`- ${f.key} · ${f.text}`).join('\n').slice(0,6000)+`\n판정: node ${code}/runtime/work-watch/compare.mjs judge ${day} '<키>' real|false --why "까닭"`});
  }
  return written;
 }

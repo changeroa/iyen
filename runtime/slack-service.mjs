@@ -1,3 +1,4 @@
+import {code} from './home.mjs';
 import {lockOrExit} from './service-lock.mjs';
 import {enqueue,inboxDir,slackSource} from './inbox.mjs';
 import {slackPrompt} from './inbox-prompts.mjs';
@@ -13,7 +14,7 @@ import {readdir,readFile,writeFile} from 'node:fs/promises';
 const cfg=await config();
 const configFile=selectedConfigPath();
 const shellQuote=value=>"'"+value.replaceAll("'","'\\''")+"'";
-const slackCommand='DORI_SLACK_CONFIG='+shellQuote(configFile)+' /Users/iyen/.dori/bin/slack';
+const slackCommand='DORI_SLACK_CONFIG='+shellQuote(configFile)+' '+code+'/bin/slack';
 if(!cfg.enabled){console.error('runtime_disabled');process.exit(1);}
 const unlock=await lockOrExit(cfg.stateDir+'/slack-service.lock');
 const userToken=await secret(cfg,cfg.userSecret),appToken=cfg.transport==='poll'?null:await secret(cfg,cfg.appSecret);

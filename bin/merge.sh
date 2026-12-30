@@ -21,7 +21,9 @@ print('검사',len(c),'개 모두 성공' if c else '없음(--no-ci)')
 P
 H=$(echo "$J" | python3 -I -c "import sys,json;print(json.load(sys.stdin)['headRefOid'])")
 # 병합 커밋 작성자 이메일은 저장소 밖에 둔다.
-T="${IYEN_MERGE_AUTHOR_EMAIL:-$(cat "$HOME/.dori/merge-author-email" 2>/dev/null)}"
+# The same choice as runtime/home.mjs.
+if [ -n "${IYEN_HOME:-}" ]; then D=$IYEN_HOME; elif [ -f "$HOME/.iyen/.home" ]; then D=$HOME/.iyen; else D=$HOME/.dori; fi
+T="${IYEN_MERGE_AUTHOR_EMAIL:-$(cat "$D/merge-author-email" 2>/dev/null)}"
 [ -n "$T" ] || { echo "MERGE_REFUSED 병합 작성자 이메일이 없음 (IYEN_MERGE_AUTHOR_EMAIL 또는 ~/.dori/merge-author-email)"; exit 1; }
 # gh pr merge는 guardrail 판정을 거치는 guarded-gh로만 부른다. 3은 차단, 70은 판정을 실행하지 못함이며 둘 다 병합하지 않는다.
 # 작업 상태 DB 확인(docs/WORK-GATE.md)도 그 안에서 한다. 75는 거절, 76은 실행했지만 결과를 모름, 126·127은 실행하지 못함.

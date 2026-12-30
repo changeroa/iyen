@@ -43,7 +43,10 @@ const checkedId = (id: string): string => {
 };
 
 export class Store {
-  constructor(readonly root: string = process.env["DORI_HOME"] ?? join(homedir(), ".dori")) {
+  constructor(
+    readonly root: string = process.env["DORI_HOME"] ??
+      join(homedir(), existsSync(join(homedir(), ".iyen", ".home")) ? ".iyen" : ".dori"),
+  ) {
     for (const d of ["lanes", "inbox", "briefs", "receipts", "backlog", "loop/runs", "duty"])
       mkdirSync(join(root, d), { recursive: true });
   }

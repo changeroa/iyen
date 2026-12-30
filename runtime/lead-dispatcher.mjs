@@ -1,3 +1,4 @@
+import {code} from './home.mjs';
 import {readFile,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -274,12 +275,12 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
     current[current.findIndex(c=>c.eventId===e.eventId)]=e;
   }
   for(const e of current){
-   const patch=await recover(e,cfg,{now,leadState,deliver,command:'~/.dori/bin/inbox'});
+   const patch=await recover(e,cfg,{now,leadState,deliver,command:code+'/bin/inbox'});
    if(patch){
     const updated=settle(dir,e,patch),changed=new Map([[e,updated]]);
     // The rest of its batch was handed over with it and comes back with it, or an owner message would wait a tick for each.
     if(updated.status==='pending'&&e.batchId)for(const c of current)if(c!==e&&c.batchId===e.batchId&&redispatchDue(c,undefined,now)){
-     const back=await recover(c,cfg,{now,leadState,deliver,command:'~/.dori/bin/inbox'});
+     const back=await recover(c,cfg,{now,leadState,deliver,command:code+'/bin/inbox'});
      if(back)changed.set(c,settle(dir,c,back));
     }
     await publish(current.map(c=>changed.get(c)??c));

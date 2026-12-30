@@ -1,3 +1,4 @@
+import {iyenHome} from '../runtime/home.mjs';
 import * as S from '../runtime/slack-common.mjs';
 import {idOf} from '../runtime/aspects/personal.mjs';
 import {isPastDue, latestEtas, reportOverdue, reportsPast, withoutSessionLine} from '../runtime/bot-overdue-eta.mjs';
@@ -9,7 +10,7 @@ import {recordOld} from '../runtime/work-watch/old-watch.mjs';
 const users=Object.fromEntries(["po","pm","plan","design","dev"].map(role=>[role,idOf(`bot-${role}`,"slack")]).filter(([,id])=>id));
 const p=await readOracle("cat ~/roles/metrics/running-*.json 2>/dev/null | sed 's/}{/}\\n{/g'; echo");
 const rows=p.stdout.split("\n").filter(Boolean).map(l=>JSON.parse(l));
-const seenF='/Users/iyen/.dori/state/bot-overdue-seen.json';let seen={};try{seen=JSON.parse(await Bun.file(seenF).text())}catch{}const findings=[];const say=(key,line)=>{if(seen[key])return;seen[key]=1;findings.push({key,line});console.log(line)};
+const seenF=iyenHome()+'/state/bot-overdue-seen.json';let seen={};try{seen=JSON.parse(await Bun.file(seenF).text())}catch{}const findings=[];const say=(key,line)=>{if(seen[key])return;seen[key]=1;findings.push({key,line});console.log(line)};
 const cfg=await S.config();const tok=await S.secret(cfg,cfg.userSecret);
 // BOT_OVERDUE_NOW(초)·BOT_OVERDUE_DRYRUN=1: 과거 시점으로 다시 돌려 판정을 확인할 때만 쓴다(seen 파일을 쓰지 않음).
 const now=+(process.env.BOT_OVERDUE_NOW||Date.now()/1000);const dry=process.env.BOT_OVERDUE_DRYRUN==='1';

@@ -58,7 +58,7 @@ let alerted=previous.alerted??false;
 if(failures>=2&&!alerted){
  try{
   const token=(await readFile(iyenHome()+'/telegram.token','utf8')).trim();
-  await telegramAlert('[수신 알림·자동] Slack 수신 서비스를 다시 살리지 못하고 있어요.\n• '+(registered?'멈춘 서비스를 다시 시작해도':'등록이 풀린 서비스를 다시 등록해도')+' 두 번 이어서 살아나지 않았어요.\n• 그동안 Slack 메시지를 받지 못할 수 있어요. 기록: ~/.dori/state/slack-watchdog.log',{token});
+  await telegramAlert('[수신 알림·자동] Slack 수신 서비스를 다시 살리지 못하고 있어요.\n• '+(registered?'멈춘 서비스를 다시 시작해도':'등록이 풀린 서비스를 다시 등록해도')+' 두 번 이어서 살아나지 않았어요.\n• 그동안 Slack 메시지를 받지 못할 수 있어요. 기록: '+state+'/slack-watchdog.log',{token});
   alerted=true;
   await log('telegram_alert_sent');
  }catch(e){await log('telegram_alert_failed '+e.message);}

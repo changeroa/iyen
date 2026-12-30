@@ -1,3 +1,4 @@
+import {code} from './home.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
@@ -198,7 +199,7 @@ for(const qa of [false,true])test('actual '+(qa?'QA':'Slack')+' instruction file
  }
  await h.tick();
  const text=h.files.get('/dat-state/inbox/Ev1.json.prompt.txt');
- const prefix="DORI_SLACK_CONFIG='"+configFile+"' /Users/iyen/.dori/bin/slack";
+ const prefix="DORI_SLACK_CONFIG='"+configFile+"' "+code+"/bin/slack";
  assert.ok(text.includes('For EVERY Slack CLI operation'));
  assert.ok(text.includes(prefix+' accept --event Ev1'));
  assert.ok(text.includes(prefix+' finish --event Ev1'));
@@ -211,7 +212,7 @@ for(const qa of [false,true])test('actual '+(qa?'QA':'Slack')+' instruction file
 test('default instruction file explicitly selects existing iyen config',async()=>{
  const h=await service({qa:false});await h.tick();
  const text=h.files.get('/virtual/inbox/Ev1.json.prompt.txt');
- assert.ok(text.includes("DORI_SLACK_CONFIG='/Users/iyen/.dori/slack-runtime.json' /Users/iyen/.dori/bin/slack accept"));
+ assert.ok(text.includes("DORI_SLACK_CONFIG='/Users/iyen/.dori/slack-runtime.json' "+code+"/bin/slack accept"));
  assert.deepEqual(h.secrets,['user-secret','app-secret']);
  assert.deepEqual(h.apiCalls,['auth.test','apps.connections.open']);
 });

@@ -6,6 +6,7 @@
 // Slack thread replies inside the window are included. --markers prints only a JSON array of
 // owner message ids (used by gates to detect new owner input).
 // Recent-message history for scheduled jobs. Tokens are read from Dori's files.
+import {iyenHome} from '../../runtime/home.mjs';
 import {readFileSync} from 'node:fs';
 import {api} from '../../runtime/slack-common.mjs';
 const argv = process.argv.slice(2);
@@ -19,10 +20,10 @@ for (let i = 0; i < argv.length; i++) {
 }
 if (!sources.length) { console.error('usage: recent-messages.mjs [--hours N] [--markers] slack:C.. discord:..'); process.exit(64); }
 const since = Date.now() - hours * 3600e3;
-const slackCfg = JSON.parse(readFileSync('/Users/iyen/.dori/slack-runtime.json', 'utf8'));
-const discordCfg = JSON.parse(readFileSync('/Users/iyen/.dori/discord-runtime.json', 'utf8'));
-const slackToken = () => readFileSync('/Users/iyen/.dori/slack-user.token', 'utf8').trim();
-const discordToken = () => readFileSync('/Users/iyen/.dori/discord.token', 'utf8').trim();
+const slackCfg = JSON.parse(readFileSync(iyenHome()+'/slack-runtime.json', 'utf8'));
+const discordCfg = JSON.parse(readFileSync(iyenHome()+'/discord-runtime.json', 'utf8'));
+const slackToken = () => readFileSync(iyenHome()+'/slack-user.token', 'utf8').trim();
+const discordToken = () => readFileSync(iyenHome()+'/discord.token', 'utf8').trim();
 const slackOwners = new Set(slackCfg.ownerUserIds), discordOwners = new Set(discordCfg.ownerUserIds);
 
 const slack = (method, params) => api(slackToken(), method, params);

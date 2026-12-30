@@ -18,13 +18,17 @@ JOB=${1:?job name required}
 FORCE=${2:-}
 REPLAY=
 [ "$FORCE" != --replay ] || REPLAY=${3:?round required}
-ROOT=${DORI_CRON_ROOT:-/Users/iyen/.dori/cron}
+if [ -n "${IYEN_HOME:-}" ]; then D=$IYEN_HOME; elif [ -f /Users/iyen/.iyen/.home ]; then D=/Users/iyen/.iyen; else D=/Users/iyen/.dori; fi
+ROOT=${DORI_CRON_ROOT:-$D/cron}
 OMO=${DORI_OMO_BIN:-/Users/iyen/.local/bin/omo}
 LIB=$(cd "$(dirname "$0")/../lib" && pwd)
 JOBS_JS=$LIB/jobs.mjs
+# A moved cron folder holds no code, so the launcher beside this script is used.
+NODE_BIN=$ROOT/bin/node
+[ -e "$NODE_BIN" ] || NODE_BIN=$(cd "$(dirname "$0")" && pwd)/node
 PI_AGENT=${DORI_PI_AGENT_BIN:-${LIB%/cron/lib}/runtime/pi-lead/agent.ts}
-JD=$("$ROOT/bin/node" "$JOBS_JS" find "$ROOT/jobs" "$JOB") || { echo "unknown job: $JOB" >&2; exit 64; }
-render() { "$ROOT/bin/node" "$JOBS_JS" render "$1"; }
+JD=$("$NODE_BIN" "$JOBS_JS" find "$ROOT/jobs" "$JOB") || { echo "unknown job: $JOB" >&2; exit 64; }
+render() { "$NODE_BIN" "$JOBS_JS" render "$1"; }
 
 export HOME=/Users/iyen TZ=Asia/Seoul LANG=en_US.UTF-8
 export PATH=/Users/iyen/.local/bin:/Users/iyen/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
@@ -53,14 +57,14 @@ if [ "$FORCE" = --dry-run ]; then
   if [ -d "$STATE" ]; then cp -RL "$STATE" "$DRY/state" || refuse "state copy failed"; fi
   STATE=$DRY/state LOGD=$DRY/logs LOCKS=$DRY/locks SESSIONS=$DRY/sessions REPLAY_MISSED=0
   [ -d "$WORKDIR" ] || WORKDIR=$DRY/work
-  "$ROOT/bin/node" "$LIB/dry-run/check.mjs" "$DRY" "$ROOT" || refuse "sandbox check failed, no gate or model was started"
+  "$NODE_BIN" "$LIB/dry-run/check.mjs" "$DRY" "$ROOT" || refuse "sandbox check failed, no gate or model was started"
 fi
 mkdir -p "$STATE" "$LOGD" "$LOCKS"
 RUN=$LOGD/$TS
 log() { printf '%s [%s] %s\n' "$(date '+%F %T')" "$JOB" "$*" >>"$LOGD/run.log"; }
 
 MISSED_JS=$(dirname "$JOBS_JS")/missed-runs.mjs
-missed() { "$ROOT/bin/node" "$MISSED_JS" "$1" "$STATE" "$JOB" "${@:2}"; }
+missed() { "$NODE_BIN" "$MISSED_JS" "$1" "$STATE" "$JOB" "${@:2}"; }
 # A replay can overlap the next slot's run; wait for it rather than dropping that slot.
 [ "$REPLAY_MISSED" != 1 ] || LOCK_WAIT=$TIMEOUT
 
@@ -97,16 +101,16 @@ if [ -n "$REPLAY" ] && [ "$(missed status "$REPLAY")" != missed ]; then exit 0; 
 with_timeout() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
 slack_send() { # $1=channel $2=file  -> prints ts list
   [ -z "$DRY" ] || return 1
-  DORI_SLACK_TOKEN=$(cat /Users/iyen/.dori/slack-user.token) \
-    /Users/iyen/.dori/cron/bin/node "$ROOT/lib/deliver.mjs" "$1" "$2" ${THREAD:+"$THREAD"}
+  DORI_SLACK_TOKEN=$(cat "$D/slack-user.token") \
+    "$NODE_BIN" "$LIB/deliver.mjs" "$1" "$2" ${THREAD:+"$THREAD"}
 }
 record() { # status detail ts reason
-  "$ROOT/bin/node" -e 'const [f,job,status,detail,ts,log,reason]=process.argv.slice(1);require("fs").writeFileSync(f,JSON.stringify({job,at:new Date().toISOString(),status,detail,ts:ts?ts.split(" "):[],log,...(reason?{reason}:{})},null,1)+"\n")' \
+  "$NODE_BIN" -e 'const [f,job,status,detail,ts,log,reason]=process.argv.slice(1);require("fs").writeFileSync(f,JSON.stringify({job,at:new Date().toISOString(),status,detail,ts:ts?ts.split(" "):[],log,...(reason?{reason}:{})},null,1)+"\n")' \
     "$STATE/$JOB.last.json" "$JOB" "$1" "$2" "${3:-}" "$RUN.log" "${4:-}"
 }
 # A dry run ends here, before any delivery, alert or state change.
 dry_end() { # status detail
-  "$ROOT/bin/node" -e 'const [dir,job,status,detail,gate,target,thread,out,session,sessionFile,log]=process.argv.slice(1),fs=require("fs");const body=fs.existsSync(out)?fs.readFileSync(out,"utf8").trim():"";fs.writeFileSync(dir+"/summary.json",JSON.stringify({job,engine:"pi",at:new Date().toISOString(),status,detail,gate,target,thread,wouldSend:status==="ok"&&!!target&&!!body&&body!=="NO_REPLY",output:out,session,sessionFile,log,sent:false},null,1)+"\n")' \
+  "$NODE_BIN" -e 'const [dir,job,status,detail,gate,target,thread,out,session,sessionFile,log]=process.argv.slice(1),fs=require("fs");const body=fs.existsSync(out)?fs.readFileSync(out,"utf8").trim():"";fs.writeFileSync(dir+"/summary.json",JSON.stringify({job,engine:"pi",at:new Date().toISOString(),status,detail,gate,target,thread,wouldSend:status==="ok"&&!!target&&!!body&&body!=="NO_REPLY",output:out,session,sessionFile,log,sent:false},null,1)+"\n")' \
     "$DRY" "$JOB" "$1" "$2" "$GATE" "$TARGET" "$THREAD" "$RUN.out" "$SID" "$SESSION_FILE" "$RUN.log" || exit 1
   log "dry run $1: $2"
   printf '%s\n' "$DRY/summary.json"
@@ -154,13 +158,13 @@ if [ "$KIND" = agent ]; then
       OMO=$PI_AGENT MODELS=$STATE/pi
       export DORI_OMO_BIN=$PI_AGENT
       # agent.ts starts with "env node", and the PATH above has none.
-      export PATH=$ROOT/bin:$PATH
-      [ -n "$MODEL" ] || MODEL=$("$ROOT/bin/node" -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).find(m=>m.startsWith("anthropic-subscription/")))' "$ROOT/lib/model-candidates.json")
+      export PATH=$(dirname "$NODE_BIN"):$PATH
+      [ -n "$MODEL" ] || MODEL=$("$NODE_BIN" -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).find(m=>m.startsWith("anthropic-subscription/")))' "$LIB/model-candidates.json")
       ;;
     *) fail "JOB_FAILED: engine_invalid in $STATE/$JOB.engine (pi or omo)" ;;
   esac
 fi
-select_model() { "$ROOT/bin/node" "$ROOT/lib/model-selection.mjs" select "$MODELS" "$MODEL" 2>"$RUN.model-error"; }
+select_model() { "$NODE_BIN" "$LIB/model-selection.mjs" select "$MODELS" "$MODEL" 2>"$RUN.model-error"; }
 # A replay checks the connection before the gate: a gate that fails offline must not spend the round.
 SELECTED=
 if [ -n "$REPLAY" ] && [ "$KIND" = agent ]; then
@@ -172,12 +176,12 @@ fi
 CONTEXT= SENT=
 if [ "$JOB" = policy-review-daily ]; then
   export POLICY_REVIEW_DRAFT=$LOCK/report-draft.json POLICY_REVIEW_INPUT=$LOCK/report-input.json
-  POLICY_REPORT=${POLICY_REVIEW_REPORT_DIR:-$HOME/.dori/state/policy-review}/${TS:0:4}-${TS:4:2}-${TS:6:2}T${TS:9:4}.json
+  POLICY_REPORT=${POLICY_REVIEW_REPORT_DIR:-$D/state/policy-review}/${TS:0:4}-${TS:4:2}-${TS:6:2}T${TS:9:4}.json
 fi
 OUTBOX=$STATE/$JOB.slack-outbox.json
 confirmed_post() {
   local rc=0
-  SENT=$("$ROOT/bin/node" "$ROOT/lib/policy-review-post.mjs" "$OUTBOX" "$GATE_STATE" \
+  SENT=$("$NODE_BIN" "$LIB/policy-review-post.mjs" "$OUTBOX" "$GATE_STATE" \
     "$STATE/$JOB.last.json" "$JOB" "$RUN.log" "$TARGET" "$@" 2>>"$RUN.log") || rc=$?
   [ "$rc" -ne 2 ] || fail "JOB_FAILED: delivery_unknown" delivery_unknown
   [ "$rc" -ne 3 ] || fail "JOB_FAILED: secret_unavailable" secret_unavailable
@@ -283,7 +287,7 @@ $CONTEXT"
     find "$SESSIONS" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} + 2>/dev/null
     SESSION_ARGS=()
     if [ "$ENGINE" = pi ]; then
-      SID=$("$ROOT/bin/node" -e 'console.log(crypto.randomUUID())') || fail "JOB_FAILED: session_id_failed"
+      SID=$("$NODE_BIN" -e 'console.log(crypto.randomUUID())') || fail "JOB_FAILED: session_id_failed"
       SESSION_ARGS=(--session-id "$SID")
       log "engine=pi session=$SID"
       echo "engine=pi session=$SID in $SESSIONS" >>"$RUN.log"
@@ -295,7 +299,7 @@ $CONTEXT"
     fi
     [ -z "$DRY" ] || export DORI_DRY_RUN_DIR=$DRY DORI_DRY_RUN_SANDBOX=$LIB/dry-run/sandbox DORI_CRON_ROOT=$ROOT GUARDRAIL_STATE=$DRY/guardrail
     (cd "$WORKDIR" && with_timeout "$TIMEOUT" ${BOX[@]+"${BOX[@]}"} "$OMO" -p --session-dir "$SESSIONS" ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} \
-        --model "$MODEL" --no-model-fallback --no-recommended-models ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} --append-system-prompt "$ROOT/lib/job-system.md" "$PROMPT" \
+        --model "$MODEL" --no-model-fallback --no-recommended-models ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} --append-system-prompt "$LIB/job-system.md" "$PROMPT" \
         </dev/null >"$OUT" 2>"$RUN.model-error"); rc=$?
     cat "$RUN.model-error" >>"$RUN.log"
     [ -z "$SID" ] || SESSION_FILE=$(find "$SESSIONS" -name "*$SID*.jsonl" | head -n 1)
@@ -314,7 +318,7 @@ $CONTEXT"
       { echo "--- agent output ---"; cat "$OUT"; } >>"$RUN.log"
     fi
     if [ $rc -ne 0 ]; then
-      WHY=$("$ROOT/bin/node" "$ROOT/lib/model-selection.mjs" failure "$MODELS" "$MODEL" "$rc" "$RUN.model-error")
+      WHY=$("$NODE_BIN" "$LIB/model-selection.mjs" failure "$MODELS" "$MODEL" "$rc" "$RUN.model-error")
       fail "${WHY:-agent failed; output/log retained; no automatic replay}"
     fi
     ;;
@@ -328,7 +332,7 @@ if [ -n "$DRY" ]; then
   dry_end ok "$(printf '%s' "$UNCHECKED $(head -n 1 "$OUT" | grep '^JOB_PARTIAL' | cut -c1-300)" | sed -e 's/^ //' -e 's/ $//')"
 fi
 if [ "$JOB" = policy-review-daily ]; then
-  "$ROOT/bin/node" "$ROOT/lib/policy-review-report.mjs" "$POLICY_REVIEW_INPUT" "$POLICY_REVIEW_DRAFT" \
+  "$NODE_BIN" "$LIB/policy-review-report.mjs" "$POLICY_REVIEW_INPUT" "$POLICY_REVIEW_DRAFT" \
     "$POLICY_REPORT" "$OUT" "$GATE_STATE" "$GATE_PENDING" "$POLICY_REVIEW_PO" 2>>"$RUN.log" || fail "JOB_FAILED: policy report finalization failed"
 fi
 # JOB_PARTIAL: deliver the rest of the output as usual, then alert like a failure.
@@ -354,7 +358,7 @@ if [ -n "$TARGET" ] && [ -n "$BODY" ] && [ "$BODY" != NO_REPLY ]; then
 fi
 if [ "$CONFIRM_SLACK" = 1 ] && [ -f "$GATE_PENDING" ]; then
   # NO_REPLY can acknowledge events, but must not record any item as published.
-  "$ROOT/bin/node" -e 'const fs=require("fs"), [state,pending]=process.argv.slice(1); let prior={}; try { prior=JSON.parse(fs.readFileSync(state)); } catch(e) { if(e.code!=="ENOENT") throw e; } const next=JSON.parse(fs.readFileSync(pending)); fs.writeFileSync(pending,JSON.stringify({...next,posted:prior.posted??{}})+"\n");' \
+  "$NODE_BIN" -e 'const fs=require("fs"), [state,pending]=process.argv.slice(1); let prior={}; try { prior=JSON.parse(fs.readFileSync(state)); } catch(e) { if(e.code!=="ENOENT") throw e; } const next=JSON.parse(fs.readFileSync(pending)); fs.writeFileSync(pending,JSON.stringify({...next,posted:prior.posted??{}})+"\n");' \
     "$GATE_STATE" "$GATE_PENDING" || fail "JOB_FAILED: policy no-reply checkpoint invalid"
 fi
 if [ -f "$GATE_PENDING" ]; then mv "$GATE_PENDING" "$GATE_STATE" || fail "gate state commit failed"; fi

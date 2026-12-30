@@ -1,2 +1,2 @@
 #!/bin/sh
-exec /opt/homebrew/opt/node@24/bin/node /Users/iyen/.dori/runtime/kakao-command.mjs "$@"
+exec /opt/homebrew/opt/node@24/bin/node "$(dirname "$0")/../runtime/kakao-command.mjs" "$@"

@@ -3,6 +3,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export function iyenHome(env = process.env, home = homedir()) {
   if (env.IYEN_HOME) return env.IYEN_HOME;
@@ -10,3 +11,5 @@ export function iyenHome(env = process.env, home = homedir()) {
   return existsSync(join(moved, '.home')) ? moved : join(home, '.dori');
 }
 export const root = iyenHome();
+// The folder that holds this code's runtime/, bin/ and cron/: ~/.dori for the copy installed there, else the checkout.
+export const code = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');

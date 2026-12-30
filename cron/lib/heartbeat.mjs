@@ -1,9 +1,10 @@
 // Hourly Dori self-check. Prints an owner alert or NO_REPLY.
 // Alerts only when the problem set changes or a known problem is still open after 24 h.
+import {iyenHome} from '../../runtime/home.mjs';
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-const STATE = '/Users/iyen/.dori/cron/state/heartbeat-iyen.json';
-const env = {...process.env, DORI_CONFIG: '/Users/iyen/.dori/config.json'};
+const STATE = iyenHome()+'/cron/state/heartbeat-iyen.json';
+const env = {...process.env, DORI_CONFIG: iyenHome()+'/config.json'};
 const sh = (cmd, args) => { try { return execFileSync(cmd, args, {encoding: 'utf8', timeout: 60000, env, stdio: ['ignore', 'pipe', 'pipe']}); } catch (e) { return 'ERROR ' + (e.stdout ?? '') + e.message; } };
 const problems = [];
 // 1. host guard (load, memory, disk, pane count) and stopped agent panes
@@ -16,7 +17,7 @@ for (const label of ['com.iyen.dori.slack', 'com.iyen.dori.discord', 'com.iyen.d
   if (!/\bpid = \d+/.test(out)) problems.push(`서비스 ${label} 실행 중 아님`);
 }
 // 3. adapter health heartbeats
-for (const [name, f] of [['slack', '/Users/iyen/.dori/state/slack-health.json'], ['discord', '/Users/iyen/.dori/state/discord/discord-health.json']]) {
+for (const [name, f] of [['slack', iyenHome()+'/state/slack-health.json'], ['discord', iyenHome()+'/state/discord/discord-health.json']]) {
   try {
     const h = JSON.parse(readFileSync(f, 'utf8'));
     const at = Date.parse(h.heartbeatAt ?? h.updatedAt ?? 0);
@@ -26,8 +27,8 @@ for (const [name, f] of [['slack', '/Users/iyen/.dori/state/slack-health.json'],
   } catch (e) { problems.push(`${name} 상태 파일 읽기 실패: ${e.message}`); }
 }
 // 4. other scheduled jobs: last recorded failure
-for (const f of sh('/bin/ls', ['/Users/iyen/.dori/cron/state']).split('\n').filter(n => n.endsWith('.last.json'))) {
-  try { const j = JSON.parse(readFileSync('/Users/iyen/.dori/cron/state/' + f, 'utf8')); if (j.status === 'fail' && j.job !== 'heartbeat-iyen') problems.push(`정기 작업 ${j.job} 최근 실패: ${j.detail}`); } catch {}
+for (const f of sh('/bin/ls', [iyenHome()+'/cron/state']).split('\n').filter(n => n.endsWith('.last.json'))) {
+  try { const j = JSON.parse(readFileSync(iyenHome()+'/cron/state/' + f, 'utf8')); if (j.status === 'fail' && j.job !== 'heartbeat-iyen') problems.push(`정기 작업 ${j.job} 최근 실패: ${j.detail}`); } catch {}
 }
 if (process.env.HEARTBEAT_TEST) { console.log('[이연이 heartbeat] 수동 실행 시험이에요(실제 문제 아님). 점검 결과: ' + (problems.length ? problems.join(' / ') : '문제 없음')); process.exit(0); }
 const prev = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : {};

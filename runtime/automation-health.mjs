@@ -2,7 +2,7 @@
 // ~/.dori/cron jobs that fail, stop running, lose the consumer of their output, or keep repeating one error, and
 // tells the lead through the Dori inbox. Detect only: it never stops, starts or edits another job and never posts to Slack.
 // Run: node automation-health.mjs [--dry-run] [--json]   (launchd com.iyen.dori.automation-health, every 15 minutes)
-import {iyenHome} from './home.mjs';
+import {code,iyenHome} from './home.mjs';
 import {execFile} from 'node:child_process';
 import {readFile, readdir, writeFile, rename, mkdir} from 'node:fs/promises';
 import {basename} from 'node:path';
@@ -16,7 +16,7 @@ const AGENTS = HOME + '/Library/LaunchAgents';
 const CRON = iyenHome()+'/cron';
 const STATE_DIR = iyenHome()+'/state';
 const STATE_FILE = STATE_DIR + '/automation-health/state.json';
-const CONSUMERS = HOME + '/.dori/runtime/automation-consumers.json';
+const CONSUMERS = code + '/runtime/automation-consumers.json';
 const SLACK_CONFIG = iyenHome()+'/slack-runtime.json';
 export const OWN_LABEL = /^(com\.iyen|com\.iyendev|com\.iyenteam|dev\.iyen|io\.iyen)\./;
 const GRACE = 300;

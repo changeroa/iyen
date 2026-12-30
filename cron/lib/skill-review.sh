@@ -5,13 +5,14 @@
 set -u
 SRC=/Users/iyen/gisul/current/skills
 DAY=$(date +%F)
-OUTD=/Users/iyen/.dori/cron/reports/skill-collection-review; mkdir -p "$OUTD"
+if [ -n "${IYEN_HOME:-}" ]; then D=$IYEN_HOME; elif [ -f /Users/iyen/.iyen/.home ]; then D=/Users/iyen/.iyen; else D=/Users/iyen/.dori; fi
+OUTD="$D"/cron/reports/skill-collection-review; mkdir -p "$OUTD"
 WORK=$(mktemp -d /tmp/dori-skill-review.XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 cp -Rp "$SRC" "$WORK/base"; cp -Rp "$SRC" "$WORK/skills"
-PROMPT=$(cat /Users/iyen/.dori/cron/jobs/skill-collection-review-iyen/prompt.md)
-(cd "$WORK/skills" && perl -e 'alarm shift; exec @ARGV' 2400 /Users/iyen/.local/bin/omo -p --session-dir /Users/iyen/.dori/cron/sessions \
-   --append-system-prompt /Users/iyen/.dori/cron/lib/job-system.md "$PROMPT" </dev/null >"$WORK/summary.txt") || { echo "JOB_FAILED: omo review exit $?"; exit 0; }
+PROMPT=$(cat "$D"/cron/jobs/skill-collection-review-iyen/prompt.md)
+(cd "$WORK/skills" && perl -e 'alarm shift; exec @ARGV' 2400 /Users/iyen/.local/bin/omo -p --session-dir "$D"/cron/sessions \
+   --append-system-prompt "$(dirname "$0")/job-system.md" "$PROMPT" </dev/null >"$WORK/summary.txt") || { echo "JOB_FAILED: omo review exit $?"; exit 0; }
 (cd "$WORK" && diff -ruN base skills) >"$OUTD/$DAY.patch"
 cp "$WORK/summary.txt" "$OUTD/$DAY.md"
 if [ -s "$OUTD/$DAY.patch" ]; then
