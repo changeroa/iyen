@@ -8,7 +8,7 @@ import {enqueue} from './inbox.mjs';
 // A ticket carrying the Linear `결정 대기` label waits on the owner and is skipped (contract v1, linear-decisions.mjs).
 // node stall-sweep.mjs [--dry-run]
 import {selectedConfigPath,config,secret,api,atomic,json} from './slack-common.mjs';
-import {isWaiting,readGql,WAIT_LABEL_ID} from './linear-decisions.mjs';
+import {everyPage,isWaiting,readGql,WAIT_LABEL_ID} from './linear-decisions.mjs';
 import {holdDeadline,threadOf,threadsOf} from './ticket-thread.mjs';
 import {idOf} from './aspects/personal.mjs';
 import {threadStatus,turnStateCommand} from './bridge-turn-state.mjs';
@@ -110,10 +110,9 @@ async function attachedMessages(token,thread){
 }
 
 // A failed or partial page throws, so the sweep delivers nothing instead of judging an incomplete list.
-async function linearIssues(){
- const d=await readGql('{issues(first:100,filter:{team:{key:{eq:"IYEN"}},state:{type:{nin:["completed","canceled"]}}}){pageInfo{hasNextPage} nodes{identifier state{name} assignee{name} labels{nodes{id}} attachments{nodes{url}} description}}}');
- if(d.issues.pageInfo.hasNextPage)throw new Error('linear_lookup_incomplete:stall');
- return d.issues.nodes;
+export async function linearIssues(read=readGql){
+ const list=async after=>(await read(`{issues(first:100${after?`,after:${JSON.stringify(after)}`:''},filter:{team:{key:{eq:"IYEN"}},state:{type:{nin:["completed","canceled"]}}}){pageInfo{hasNextPage endCursor} nodes{identifier state{name} assignee{name} labels{nodes{id}} attachments{nodes{url}} description}}}`)).issues;
+ return everyPage(await list(),list,'stall');
 }
 
 export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues,loadSignals=botSignals,roleBots=roleBotIds()}={}){

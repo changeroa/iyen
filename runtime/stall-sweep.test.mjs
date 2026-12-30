@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {classify,etaRunning,signalCommand,stallLine,sweep,turnFailure} from './stall-sweep.mjs';
+import {classify,etaRunning,signalCommand,stallLine,sweep,turnFailure,linearIssues} from './stall-sweep.mjs';
 import {threadOf} from './ticket-thread.mjs';
 import {WAIT_LABEL_ID} from './linear-decisions.mjs';
 
@@ -329,4 +329,12 @@ test('검수: an answer on a newer page than the mention counts, and an old answ
  assert.equal(await h.at(60),null);
  h.messages=[post(-200,HUMAN,'검수'),post(-190,PLAN,'확인했습니다.'),post(-180,PO,'확인 중'),post(-10,PO,'확인 중'),ASK];
  assert.match(await h.at(30),/접수 안 됨: 기획 30분째 답 없음$/);
+});
+
+test('IYEN-347: open tickets past the first page are all read, and an unreadable page fails the sweep',async()=>{
+ const page=(from,n,next)=>({issues:{pageInfo:{hasNextPage:next,endCursor:next?'c'+from:null},nodes:Array.from({length:n},(_,i)=>({identifier:'IYEN-'+(from+i)}))}});
+ const all=await linearIssues(async q=>q.includes('after:"c1"')?page(101,3,false):page(1,100,true));
+ assert.equal(all.length,103);assert.equal(all.at(-1).identifier,'IYEN-103');
+ await assert.rejects(linearIssues(async q=>{if(q.includes('after:'))throw new Error('linear_lookup_failed:500');return page(1,100,true);}),/linear_lookup_failed/);
+ await assert.rejects(linearIssues(async()=>page(1,100,true)),/linear_lookup_incomplete:stall/);
 });
