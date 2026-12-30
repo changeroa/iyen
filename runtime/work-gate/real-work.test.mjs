@@ -79,6 +79,9 @@ test('with the real work command: merges, deploys and retries leave no conflict,
 
 // Its own database records from here on: two targets nobody deployed to in the test above.
 test('a deploy of unknown result stops another commit from another machine, and so does a failed one run again', {skip: PG ? false : 'WORK_DB_PG is not set'}, async t => {
+  // Machines of their own: a node that numbers from one again would not be heard.
+  db.sql(`SET search_path = work; CREATE ROLE mac_c LOGIN IN ROLE work_node; CREATE ROLE mac_d LOGIN IN ROLE work_node;
+    INSERT INTO node (node_id, db_role) VALUES ('mac-c', 'mac_c'), ('mac-d', 'mac_d'); INSERT INTO node_actor VALUES ('mac-c', 'iyen'), ('mac-d', 'iyen')`);
   db.sql(`INSERT INTO work.deploy_target VALUES ('deploy:app-two', 'example/app'), ('deploy:app-three', 'example/app')`);
   const facts = (...events) => db.sql(`SET ROLE seed; SELECT work.sync('seed', $J$${JSON.stringify(events.map(([kind, subject, body], i) =>
     ({seq: 100 + i, key: `seed:${100 + i}`, kind, subject, actor: kind.startsWith('change.') ? 'ops' : 'iyen', at: new Date().toISOString(), body})))}$J$)`);
@@ -99,7 +102,7 @@ test('a deploy of unknown result stops another commit from another machine, and 
       child.on('close', status => resolve({status, out}));
     });
   };
-  const a = await start(NODE, 'mac'), b = await start('mac-b', 'mac_b');
+  const a = await start('mac-c', 'mac_c'), b = await start('mac-d', 'mac_d');
   const result = (target, sha) => db.sql(`SELECT coalesce(result, 'unknown') FROM work.effect WHERE effect_id = 'eff:deploy:${target}:${sha}'`);
 
   const lost = await a('app-two', first, 'false'); // ran, failed, and nothing to look it up with: unknown
