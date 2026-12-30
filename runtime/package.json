@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "pg": "8",
     "zod": "3.25.76"
   }
 }

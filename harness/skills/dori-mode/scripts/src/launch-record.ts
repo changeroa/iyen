@@ -1,3 +1,4 @@
+import { noteLane } from "../../../../../runtime/work/hooks.mjs";
 import { fill } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import type { Lane } from "./registry.ts";
@@ -19,6 +20,7 @@ export const recordLaunch = async (deps: FlowDeps, lane: Lane, pane: string): Pr
     state: "running",
     text: `lane launched in ${pane}`,
   });
+  await noteLane(lane);
   const hook = deps.config.hooks.laneLaunched;
   if (!hook) return "";
   // The agent starts after this, so a hook that hangs must not hold the lane.

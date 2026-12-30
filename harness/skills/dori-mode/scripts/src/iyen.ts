@@ -184,6 +184,7 @@ async function runLaunch(rest: string[]) {
         agentBrief,
         agent,
         done,
+        task,
         ...(outbox ? { outbox } : {}),
         ...(thread !== undefined ? { thread } : {}),
         ...(cwd !== undefined ? { cwd } : {}),
@@ -233,7 +234,6 @@ async function main(args: string[]) {
   printUsage();
   process.exitCode = 1;
 }
-
 if (import.meta.main) {
   try {
     await main(process.argv.slice(2));
