@@ -40,7 +40,9 @@ jobs:
         working-directory: cron
   # Jobs run on a Mac, and the dry run's sandbox there is another one than on Linux.
   dry-run-macos:
-    runs-on: macos-latest
+    # Pull requests run on Intel: Apple silicon runners are often never assigned. main keeps Apple silicon,
+    # which the machine that runs the jobs has (IYEN-336).
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@v4
