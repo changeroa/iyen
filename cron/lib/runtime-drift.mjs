@@ -9,8 +9,10 @@ import {pathToFileURL} from 'node:url';
 
 // Private by decision: the running LEAD.md has sections the public repository leaves out, so a change in it is not
 // seen here. The two documents exist only on the machine.
+// Drop WORKER-SETUP.md from this list once IYEN-321 puts it in the repository.
 export const SKIP=new Set(['LEAD.md','VIDEO-PREUPLOAD.md','WORKER-SETUP.md']);
-const checked=name=>/\.(mjs|ts|md)$/.test(name)&&!/\.test\./.test(name)&&!name.startsWith('._');
+// Every other file counts, whatever its extension. Left out are installed packages and what editing leaves behind.
+const checked=name=>!name.startsWith('._')&&name!=='.DS_Store'&&!/\.(bak|orig$|before-)/.test(name);
 
 export function drift(live,repo){
  const out=[];
