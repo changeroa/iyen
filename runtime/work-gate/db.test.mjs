@@ -24,7 +24,7 @@ const blockers = text => { const list = JSON.parse(sql('SELECT to_json(' + text 
 const event = (kind, subject, body) => {
   const file = process.env.HOME + '/seq', seq = (fs.existsSync(file) ? Number(fs.readFileSync(file)) : 0) + 1;
   fs.writeFileSync(file, String(seq));
-  const nth = kind === 'effect.settled' ? seq : 1, e = {seq, key: kind + ':' + subject + ':' + nth, kind, subject, actor: 'iyen', at: new Date().toISOString(), body};
+  const nth = kind === 'effect.settled' ? seq : 1, e = {seq, key: kind === 'effect.intended' ? opt('--key') : kind + ':' + subject + ':' + nth, kind, subject, actor: 'iyen', at: new Date().toISOString(), body};
   return {queued: true, key: e.key, result: sql("SELECT concat_ws(':', result, detail) FROM work.sync('node-" + role.slice(-1) + "', " + q(JSON.stringify([e])) + ")")};
 };
 if (verb === 'gate') say(blockers('work.merge_blockers(' + q('pr:' + a) + ',' + q(b) + ')'));
@@ -33,7 +33,7 @@ if (verb === 'lease') {
   if (process.env.HOLD_AFTER_LEASE) spawnSync('psql', ['-qAtX', '-U', 'postgres', '-d', 'aw', '-c', process.env.HOLD_AFTER_LEASE]);
   say({token: Number(token), until: 'later'});
 }
-if (verb === 'check') say(blockers('work.final_check(' + [q(a), b, rest.includes('--pr') ? q('pr:' + opt('--pr')) : 'NULL', q(opt('--sha'))] + ')'));
+if (verb === 'check') say(blockers('work.final_check(' + [q(a), b, rest.includes('--pr') ? q('pr:' + opt('--pr')) : 'NULL', q(opt('--sha')), 'p_effect => ' + (rest.includes('--effect') ? q(opt('--effect')) : 'NULL')] + ')'));
 if (verb === 'free') say({ok: sql('SELECT work.lease_release(' + q(a) + ',' + b + ')') === 't'});
 if (verb === 'record') say(event(a, b, JSON.parse(opt('--body'))));
 if (verb === 'show') { const row = sql('SELECT row_to_json(e) FROM work.effect e WHERE effect_id=' + q(a)); say(row ? JSON.parse(row) : {error: 'NOT_FOUND'}); }
