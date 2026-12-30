@@ -199,6 +199,8 @@ test("work in progress reaches the new lead once, finished work does not, and on
   await h.ended();
   const given = (start: string) => h.messages().filter((text) => text.startsWith(start)).length;
   await until("the open item comes back", () => given("[inbox-reminder slack-open 2.") === 1);
+  // The fake Pi logs the reminder before the dispatcher records the delivery receipt.
+  await until("the new delivery is submitted", () => h.status("open") === "submitted");
   await h.inbox("accept", "open");
   await h.inbox("finish", "open");
   const [wake, ...more] = h.items().filter(({ source }) => source === "wake");
