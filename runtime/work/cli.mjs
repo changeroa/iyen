@@ -139,7 +139,10 @@ export const COMMANDS = {
   free: [{}, ['자리', 'token'], (_, place, token) => command('free', {place: placeName(place), token: whole(token, 'token')})],
   settle: [{confirmed: S, failed: B, 'given-up': S}, ['effect'], async (v, effect) => {
     if ([v.confirmed, v.failed, v['given-up']].filter(Boolean).length !== 1) throw new Refused('REFUSED', '--confirmed <ref>, --failed, --given-up "<까닭>" 가운데 하나만 적어 주세요');
-    const past = await history(effect), intended = past.some(e => e.kind === 'effect.intended') ? null : intent(effect);
+    const past = await history(effect);
+    // Another machine may have written the intention; said again it stays in the database as a conflict.
+    const there = past.some(e => e.kind === 'effect.intended') || Boolean((await command('show', {key: effect}, 2000).catch(() => null))?.kind);
+    const intended = there ? null : intent(effect);
     if (past.some(e => e.kind === 'effect.settled' && e.body.result === 'confirmed') && !v.confirmed) throw new Refused('ALREADY_CONFIRMED', effect);
     return record([fact('effect.settled', effect, {result: v.failed ? 'failed' : v.confirmed ? 'confirmed' : 'given_up', ref: v.confirmed ?? v['given-up']}), ...(intended ? [intended] : [])].reverse());
   }],

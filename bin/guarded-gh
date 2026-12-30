@@ -2,7 +2,8 @@
 # Runs `gh ARGS...` after one `guardrail gate` on that same command: guarded-gh pr merge 12 --repo O/N --squash
 # A tool that runs gh itself is not seen by the lead's command check (runtime/pi-lead/guardrail.ts), so it asks here, with
 # the same subject, state directory and working directory. Unlike there, a gate that cannot run stops the command.
-# exit 3 = blocked, 70 = the gate could not run; otherwise gh's own exit code.
+# A merge then also asks the work database, when ~/.work/gate.json is there (bin/work-gate, docs/WORK-GATE.md).
+# exit 3 = blocked, 70 = the gate could not run, 75 and 76 = see bin/work-gate; otherwise gh's own exit code.
 root="$(dirname "${BASH_SOURCE[0]}")/.."
 node=/opt/homebrew/opt/node@24/bin/node
 [ -x "$node" ] || node=node
@@ -10,7 +11,8 @@ GUARDRAIL_STATE="${GUARDRAIL_STATE:-$HOME/.dori/state/guardrail}" \
   "$node" "$root/guardrail/src/cli.ts" gate --subject "${GUARDRAIL_SUBJECT:-iyen}" -- gh "$@" >&2
 rc=$?
 case $rc in
-  0) exec gh "$@" ;;
+  0) [ "$1 $2" = "pr merge" ] && [ -e "${WORK_GATE_CONFIG:-$HOME/.work/gate.json}" ] && exec "$root/bin/work-gate" merge -- gh "$@"
+     exec gh "$@" ;;
   3) echo "guarded-gh: blocked by guardrail, not run: gh $1 $2 $3" >&2; exit 3 ;;
   *) echo "guarded-gh: guardrail gate could not run (exit $rc), not run: gh $1 $2 $3" >&2; exit 70 ;;
 esac

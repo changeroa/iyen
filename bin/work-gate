@@ -1,0 +1,23 @@
+#!/bin/bash
+# Asks the work database before a merge or a deploy (IYEN-353, docs/WORK-GATE.md). Off until ~/.work/gate.json says otherwise.
+#   work-gate merge -- gh pr merge ...        guarded-gh calls this one
+#   work-gate deploy <target> <sha> [--ttl 30m] [--verify '<command>'] -- <command...>
+#   work-gate recheck | settle <effect> --confirmed <ref> | --failed <why> | report
+# exit 75 = refused and not run, 76 = ran but the result is unknown; otherwise the command's own exit code.
+js="$(dirname "${BASH_SOURCE[0]}")/../runtime/work-gate/gate.mjs"
+node=/opt/homebrew/opt/node@24/bin/node
+[ -x "$node" ] || node=node
+run=("$node" --disable-warning=ExperimentalWarning "$js")
+case $1 in merge|deploy) ;; *) exec "${run[@]}" "$@" ;; esac
+cfg="${WORK_GATE_CONFIG:-$HOME/.work/gate.json}"
+mode=off
+if [ -e "$cfg" ]; then mode=$("${run[@]}" mode 2>/dev/null) || mode=broken; fi
+case $mode in shadow|on) exec "${run[@]}" "$@" ;; esac
+# A gate that cannot start stops nothing unless it was, or may have been, turned on.
+if [ "$mode" != off ] && ! grep -Eq '"mode"[[:space:]]*:[[:space:]]*"(off|shadow)"' "$cfg"; then
+  echo "WORK_REFUSED 문지기를 실행하지 못함: $cfg 와 runtime/work-gate 를 확인" >&2; exit 75
+fi
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+shift
+[ $# -gt 0 ] || { echo 'usage: work-gate merge|deploy ... -- <command>' >&2; exit 2; }
+exec "$@"
