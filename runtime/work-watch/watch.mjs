@@ -16,7 +16,7 @@ const COMPLETION=new Set(['run_ended_open','ready_to_merge']);
 const LEND_MS=60000;
 const MAX_UNSURE=3,CHUNK=3000,KEEP_MS=14*86400000;
 
-const LABEL={node_silent:'모름',not_handed:'글이 안 들어감',not_started:'시작 안 함',overdue:'기한 지남',overdue_up:'기한 30분 넘김',run_ended_open:'끝났는데 일이 남음',
+const LABEL={node_silent:'모름',not_handed:'글이 안 들어감',not_started:'시작 안 함',overdue:'기한 지남',overdue_up:'기한 30분 넘김',run_ended_open:'끝났는데 일이 남음',run_handed_open:'넘긴 일이 멈춤',
  run_silent:'신호 끊김',run_no_progress:'진전 없음',service_down:'꺼짐',lease_long:'자리 오래 씀',wait_missing:'없는 것을 기다림',wait_cycle:'서로 기다림',wait_overdue:'오래 기다림',
  ci_stuck:'검사 멈춤',schedule_missed:'예약 안 돎',schedule_failed:'예약 실패',effect_unknown:'보냈는지 모름',effect_failed:'못 보냄',decision_not_sent:'여쭌 글 없음',
  decision_unapplied:'답 적용 안 됨',ticket_without_next:'다음 담당 없음',ready_to_merge:'병합 기다림',record_conflict:'기록 어긋남',record_invalid:'기록 틀림',record_parked:'기록 기다림',record_gap:'기록 빈틈',key_clash:'키 겹침'};

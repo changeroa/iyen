@@ -1,4 +1,4 @@
-"""설계 시험 59개. 임시 DB에서만 돈다: test/run.sh schema"""
+"""설계 시험 62개. 임시 DB에서만 돈다: test/run.sh schema"""
 import json,random,subprocess,concurrent.futures as F,os,time,tempfile,sys
 from db import *
 from spool import Spool
@@ -179,4 +179,16 @@ reset(); sync('node-a',[E(1,'ob.open','ob:t',OB())]); one("SELECT work.lease_tak
 D(f"pg_dump -Fc aw > {SOCK}/b.dump"); n_=__import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat(); h=[E(2,'ob.change','ob:t',dict(holder='po',base_rev=1,why='옮김'),at=n_)]; sync('node-a',h); tk=int(one("SELECT work.claim('ob:t','run:new')")); h+=[E(3,'ob.claimed','ob:t',dict(run='run:new',epoch=tk,until='2027-01-01T00:00:00Z'))]; sync('node-a',h[1:]); one("SELECT work.watch(now()+interval '3 days')")
 D(f"dropdb --force aw && createdb aw && pg_restore -d aw {SOCK}/b.dump"); one("SELECT count(*) FROM work.after_restore()"); one("SELECT work.watch(now()+interval '3 days')"); q0=one("SELECT count(*) FROM work.alert_take('w')"); sync('node-a',h); r=sync('node-a',[E(4,'ob.done','ob:t',dict(evidence='ok',terminal='끝',epoch=tk),actor='po')]); ok('담당을 바꾼 뒤 잡은 일도 되살린 뒤 정상 완료되고, 되살리는 동안에는 알림을 보내지 않는다','applied' in r and q0=='0',(r.strip(),q0))
 reset(); T=lambda h,m=0:f'2026-12-29T{h:02d}:{m:02d}:00Z'; sync('node-a',[E(1,'decision.asked','dec:q',dict(title='Q'),at=T(1)),E(2,'decision.answered','dec:q',dict(answer='a',ref='a'),actor='owner',at=T(2)),E(3,'decision.answered','dec:q',dict(answer='b',ref='b',revision=2),actor='owner',at=T(4)),E(4,'ob.open','ob:old',dict(OB(),decision_id='dec:q'),at=T(3))]); a=one("SELECT count(*) FROM work.problems() WHERE rule='decision_unapplied'"); sync('node-a',[E(5,'schedule.set','sch:y',dict(title='old',holder='dev',next_due_at=T(1)),at=T(0)),E(6,'schedule.set','sch:y',dict(title='new',holder='dev',next_due_at=T(9)),at=T(5)),E(7,'schedule.ok','sch:y',{},at=T(1))]); ok('늦게 온 옛 후속 일이나 옛 예약의 성공이 새 것의 감시를 끄지 않는다',a=='1' and one("SELECT disabled_at IS NULL FROM work.schedule")=='t')
+# 13 기다림과 이어받기 (IYEN-352, IYEN-354)
+PR=lambda rule,at,cols="subject||'|'||notify||'|'||message":one(f"SELECT {cols} FROM work.problems('{at}') WHERE rule='{rule}' ORDER BY subject").splitlines()
+reset(); sync('node-a',[E(1,'decision.asked','dec:w',dict(title='고를 것')),E(2,'decision.asked','dec:z',dict(title='다른 것'))]+[E(i,'ob.open',f'ob:w{i}',dict(OB(f'막힌 일{i}'),wait_decision='dec:w')) for i in (3,4,5)]+[E(6,'ob.open','ob:z',dict(OB(),wait_decision='dec:z',due_in='9 days'))])
+a=PR('wait_overdue','2026-12-30T00:59:00Z'); b=PR('wait_overdue','2026-12-31T01:00:00Z')
+ok('답을 기다리다 기한을 이틀 넘긴 일 3건은 질문 하나에 알림 하나로 이연이에게 가고, 기한 전이면 울리지 않는다',a==[] and len(b)==1 and b[0].startswith('dec:w|iyen|') and '3건' in b[0],(a,b))
+one("SELECT work.watch('2026-12-31T01:00Z')"); sync('node-a',[E(7,'ob.cancelled','ob:w3',dict(why='그만'))]); one("SELECT work.watch('2027-01-03T01:00Z')"); c=one("SELECT count(*)||'/'||count(cleared_at) FROM work.alert WHERE rule='wait_overdue'")
+sync('node-a',[E(8,'decision.answered','dec:w',dict(answer='가',ref='r'),actor='owner')]); ok('막힌 일이 줄거나 날이 지나도 같은 질문으로 다시 알리지 않고, 답이 오면 풀린다',c=='1/0' and PR('wait_overdue','2027-01-03T01:00:00Z')==[],c)
+reset(); T=lambda m:f'2026-12-29T00:{m:02d}:00Z'
+sync('node-a',[x for i,k in enumerate(('none','run','holder','before','due','killed')) for x in (E(3*i+1,'ob.open',f'ob:{k}',OB(k,h='dev')),E(3*i+2,'run.started',f'run:{k}',dict(kind='lane',ob_id=f'ob:{k}'),actor='dev',at=T(1)),E(3*i+3,'run.ended',f'run:{k}',dict(outcome='killed' if k=='killed' else 'handed'),actor='dev',at=T(10)))])
+sync('node-b',[E(1,'run.started','run:next',dict(kind='lane',ob_id='ob:run'),actor='dev',at=T(19)),E(2,'ob.change','ob:holder',dict(base_rev=1,holder='po',why='넘김'),at=T(19)),E(3,'ob.change','ob:before',dict(base_rev=1,holder='po',why='넘김'),at=T(5)),E(4,'ob.change','ob:due',dict(base_rev=1,due_at=T(59),why='기한만'),at=T(12)),E(5,'ob.change','ob:none',dict(base_rev=9,holder='po',why='반영 안 됨'),at=T(12))])
+a=PR('run_handed_open',T(20),'subject'); b=PR('run_handed_open','2026-12-29T00:20:01Z',"subject||'|'||notify"); k=PR('run_ended_open',T(20),'subject')
+ok('handed로 끝난 뒤 10분 동안 새 실행도 담당 변경도 없으면 알린다(기한만 바꾼 것, 끝나기 전의 변경, 반영 안 된 변경은 이어받은 것이 아니다)',a==[] and b==['run:before|iyen','run:due|iyen','run:none|iyen'] and k==['run:killed'],(a,b,k))
 print(sum(o for _,o,_ in R),'/',len(R)); sys.exit(any(not o for _,o,_ in R))

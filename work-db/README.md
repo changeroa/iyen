@@ -162,7 +162,7 @@ started | diff /root/langfuse-before.txt - && echo 'Langfuse는 그대로'
 
 ```sh
 backup/bin/get-pg18.sh /tmp/pg18
-WORK_DB_PG=/tmp/pg18 test/run.sh           # schema(설계 시험 59개)와 deploy(설치·접속·백업·되살리기)
+WORK_DB_PG=/tmp/pg18 test/run.sh           # schema(설계 시험 62개)와 deploy(설치·접속·백업·되살리기)
 ```
 
 서버와 같은 18.7을 임시 폴더에 띄우고(메모리 128MB 설정) 끝나면 지워요. Docker는 쓰지 않아요.

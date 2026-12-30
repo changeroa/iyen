@@ -8,9 +8,10 @@ const SILENT=`(SELECT node_id FROM work.node WHERE coalesce(last_sync_at,registe
 // rules still judge it by records that may be waiting on that node, so they are held until it reports again.
 const UNKNOWN=`EXISTS (
   SELECT FROM work.run r LEFT JOIN work.obligation o ON o.ob_id=r.ob_id LEFT JOIN work.actor h ON h.actor_id=o.holder
-   WHERE r.run_id=CASE WHEN a.rule='service_down' THEN a.episode ELSE a.subject END AND a.rule IN ('run_no_progress','run_ended_open','service_down')
-    AND (r.node_id IN ${SILENT} OR (a.rule='run_ended_open' AND h.node_id IN ${SILENT}))
- ) OR (a.rule IN ('effect_unknown','decision_not_sent','decision_unapplied','ticket_without_next','ci_stuck','ready_to_merge')
+   WHERE r.run_id=CASE WHEN a.rule='service_down' THEN a.episode ELSE a.subject END AND a.rule IN ('run_no_progress','run_ended_open','run_handed_open','service_down')
+    AND (r.node_id IN ${SILENT} OR (a.rule IN ('run_ended_open','run_handed_open') AND h.node_id IN ${SILENT}))
+ ) OR ((a.rule IN ('effect_unknown','decision_not_sent','decision_unapplied','ticket_without_next','ci_stuck','ready_to_merge')
+   OR (a.rule='wait_overdue' AND EXISTS (SELECT FROM work.decision d WHERE d.decision_id=a.subject)))
   AND (SELECT e.node_id FROM work.event e WHERE e.subject=a.subject ORDER BY e.event_id DESC LIMIT 1) IN ${SILENT})`;
 // A silent spell clears these alerts and brings the very same stop back afterwards (the episode holds its time).
 const AGAIN=`CASE WHEN a.rule IN ('overdue','overdue_up','schedule_missed','run_silent','run_no_progress') THEN (SELECT b.delivered_ref FROM work.alert b

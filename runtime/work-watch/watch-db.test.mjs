@@ -67,6 +67,7 @@ const RULES={
  overdue:['기한 지남',30,31,h=>h.put('node-a',['ob.open','ob:x','iyen',ob('dev',{due_in:'30 min'})]),h=>h.put('node-b',['ob.done','ob:x','dev',{evidence:'링크',terminal:'끝'}])],
  overdue_up:['기한 30분 넘김',60,61,h=>h.put('node-a',['ob.open','ob:x','iyen',ob('dev',{due_in:'30 min'})]),h=>h.put('node-b',['ob.done','ob:x','dev',{evidence:'링크',terminal:'끝'}])],
  run_ended_open:['끝났는데 일이 남음',16,18,h=>h.put('node-b',['ob.open','ob:x','dev',ob('dev')],['run.started','run:1','dev',{...lane,ob_id:'ob:x'}],['run.ended','run:1','dev',{outcome:'failed'}]),h=>h.put('node-b',['run.started','run:2','dev',{...lane,ob_id:'ob:x'}])],
+ run_handed_open:['넘긴 일이 멈춤',10,11,h=>h.put('node-b',['ob.open','ob:x','dev',ob('dev')],['run.started','run:1','dev',{...lane,ob_id:'ob:x'}],['run.ended','run:1','dev',{outcome:'handed'}]),h=>h.put('node-a',['ob.change','ob:x','iyen',{base_rev:1,holder:'po',why:'넘김'}])],
  run_silent:['신호 끊김',10,11,h=>h.put('node-b',['run.started','run:1','dev',lane]),h=>{h.beats['node-b']=[{run:'run:1'}];}],
  run_no_progress:['진전 없음',20,21,h=>{h.beats['node-b']=[{run:'run:1'}];return h.put('node-b',['run.started','run:1','dev',lane]);},h=>{h.beats['node-b']=[{run:'run:1',progress_at:h.iso()}];}],
  service_down:['꺼짐',2,3,h=>h.put('node-a',['run.started','run:s1','iyen',{kind:'service',service:'svc'}],['run.ended','run:s1','iyen',{outcome:'failed'}]),h=>h.put('node-a',['run.started','run:s2','iyen',{kind:'service',service:'svc'}])],
@@ -114,14 +115,40 @@ for(const [rule,[label,quiet,at,raise,end]] of Object.entries(RULES))test(`${rul
  assert.equal(h.lines(label).length,n);
 });
 
-test('a decision that waits for its answer, and work that waits for it, never ring (1)',{skip},async t=>{
+test('a decision that waits for its answer, and work that waits for it within its deadline, never ring (1)',{skip},async t=>{
  const h=await world(t);
- await h.put('node-a',...asked('dec:x'),['ob.open','ob:x','iyen',ob('dev',{due_in:'10 min',wait_decision:'dec:x',ticket:'AB-1'})],['ticket.seen','AB-1','iyen',{state:'In Progress',title:'티켓',updated_at:h.iso()}]);
+ await h.put('node-a',...asked('dec:x'),['ob.open','ob:x','iyen',ob('dev',{due_in:'73 hours',wait_decision:'dec:x',ticket:'AB-1'})],['ticket.seen','AB-1','iyen',{state:'In Progress',title:'티켓',updated_at:h.iso()}]);
  await h.until(4*1440,97);
  assert.deepEqual(h.sent,[]);
  await h.put('node-a',['decision.answered','dec:x','owner',{answer:'가',ref:'r',revision:1}]);
  await h.until(h.minute+32,8);
  assert.equal(h.lines('기한 지남').length,1);
+});
+
+test('works that wait for one answer past their deadlines ring once for the question, for the lead (9)',{skip},async t=>{
+ const h=await world(t);
+ await h.put('node-a',...asked('dec:x'),...[10,20,30].map(n=>['ob.open','ob:'+n,'iyen',ob('dev',{due_in:n+' min',wait_decision:'dec:x'})]));
+ h.minute=1449;await h.until(1450);assert.deepEqual(h.sent,[]);
+ await h.until(1451);
+ assert.equal(h.lines().length,1);assert.match(h.lines('오래 기다림')[0],/고르기.*dec:x/);
+ await h.put('node-a',['ob.cancelled','ob:10','iyen',{why:'그만'}]);
+ await h.until(5*1440,97);assert.equal(h.lines().length,1);
+ const [a]=await h.alerts('wait_overdue');assert.deepEqual([a.subject,a.notify,a.cleared_at],['dec:x','iyen',null]);
+ await h.put('node-a',['decision.answered','dec:x','owner',{answer:'가',ref:'r',revision:1}]);
+ await h.until(h.minute+1);assert.ok((await h.alerts('wait_overdue'))[0].cleared_at);
+});
+
+test('an answer that may be waiting on a silent machine, or a next run there, does not ring as missing (3)',{skip},async t=>{
+ const h=await world(t);
+ await h.put('node-a',...asked('dec:x'),['ob.open','ob:q','iyen',ob('dev',{due_in:'10 min',wait_decision:'dec:x'})]);
+ h.minute=1445;await h.alive();
+ await h.put('node-b',['ob.open','ob:x','dev',ob('dev')],['run.started','run:1','dev',{...lane,ob_id:'ob:x'}],['run.ended','run:1','dev',{outcome:'handed'}]);
+ h.dead.add('node-a').add('node-b');
+ await h.until(1475);
+ assert.ok((await h.alerts('wait_overdue')).length&&(await h.alerts('run_handed_open')).length);
+ assert.deepEqual([...h.lines('오래 기다림'),...h.lines('넘긴 일이 멈춤')],[]);
+ h.dead.clear();await h.until(1480);
+ assert.deepEqual([h.lines('오래 기다림').length,h.lines('넘긴 일이 멈춤').length],[1,1]);
 });
 
 test('run.quiet holds "no progress" until its time and no longer (1)',{skip},async t=>{

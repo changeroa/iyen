@@ -853,9 +853,16 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = work, pg_temp AS $$
     WITH RECURSIVE w(id, n) AS (SELECT c.wait_ob, 1 UNION ALL SELECT o.wait_ob, n + 1 FROM w JOIN live o ON o.ob_id = w.id WHERE o.wait_ob IS NOT NULL AND n < 30 AND w.id <> c.ob_id) SELECT FROM w WHERE id = c.ob_id)
   UNION ALL  -- 다른 일을 기다리며 기한을 하루 넘김(서로 기다리는 고리도 여기서 드러난다)
   SELECT 'wait_overdue', ob_id, ep(due_at), 'iyen', k.due_at, '하루 넘게 다른 일을 기다려요: ' || k.title || ' ← ' || k.wait_ob FROM known k WHERE k.wait_ob IS NOT NULL AND k.due_at < p_now - interval '1 day'
+  UNION ALL  -- 답을 기다리는 일이 기한을 하루 넘김. 질문 하나에 알림 하나로 묶고, 여쭌 이연이에게만 알린다
+  SELECT 'wait_overdue', d.decision_id, '1', 'iyen', min(l.due_at), '답을 기다리다 기한을 하루 넘긴 일 ' || count(*) || '건: ' || d.title || ' (' || d.decision_id || '). 가장 오래된 것: ' || (array_agg(l.title || ' (' || l.ob_id || ')' ORDER BY l.due_at))[1]
+    FROM live l JOIN decision d ON d.decision_id = l.wait_decision WHERE l.due_at < p_now - interval '1 day' GROUP BY d.decision_id, d.title
   UNION ALL  -- 실행이 끝났는데 일은 열려 있고 이어받은 실행이 없음
   SELECT 'run_ended_open', r.run_id, '1', 'iyen', r.ended_at, r.run_id || ' 이(가) ' || r.outcome || '(으)로 끝났는데 일이 열려 있어요: ' || o.title FROM run r JOIN live o ON o.ob_id = r.ob_id
     WHERE r.ended_at < p_now - interval '1 min' AND r.outcome <> 'handed' AND o.state = 'open' AND NOT EXISTS (SELECT FROM run n WHERE n.ob_id = r.ob_id AND n.started_at > r.started_at)
+  UNION ALL  -- 넘기고 끝났는데(handed) 10분 동안 새 실행도 담당 변경도 없음
+  SELECT 'run_handed_open', r.run_id, '1', 'iyen', r.ended_at, r.run_id || ' 이(가) 넘기고 끝났는데 10분 넘게 이어받은 이가 없어요: ' || o.title FROM run r JOIN live o ON o.ob_id = r.ob_id
+    WHERE r.ended_at < p_now - interval '10 min' AND r.outcome = 'handed' AND o.state = 'open' AND NOT EXISTS (SELECT FROM run n WHERE n.ob_id = r.ob_id AND n.started_at > r.started_at)
+      AND NOT EXISTS (SELECT FROM event e JOIN event_result x USING (event_id) WHERE e.subject = r.ob_id AND e.kind = 'ob.change' AND e.body->>'holder' IS NOT NULL AND e.occurred_at >= r.ended_at AND x.result = 'applied')
   UNION ALL  -- 늘 떠 있어야 하는 것이 끝난 채로 새 실행이 없음
   SELECT 'service_down', r.service, r.run_id, CASE WHEN r.actor_id = 'iyen' THEN 'owner' ELSE 'iyen' END, r.ended_at, r.service || ' 이(가) 꺼진 채예요 (' || r.outcome || ')' FROM run r
     WHERE r.service IS NOT NULL AND r.ended_at < p_now - interval '2 min' AND r.outcome <> 'retired' AND NOT EXISTS (SELECT FROM run n WHERE n.service = r.service AND n.started_at > r.started_at)
