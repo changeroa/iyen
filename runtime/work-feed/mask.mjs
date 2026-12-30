@@ -12,8 +12,12 @@ const TOKENS=new RegExp(START+'(?:'+[
  'sk-[\\w-]{4,}','gh[pousr]_\\w{4,}','github_pat_\\w{4,}','xox[a-z]-[\\w-]{4,}','lin_api_\\w{4,}','AKIA[0-9A-Z]{4,}','dui_\\w{4,}',
  'eyJ[\\w-]{4,}\\.[\\w-]{4,}(?:\\.[\\w-]*)?',
 ].join('|')+')','g');
+// Titles here are mostly Korean, so the Korean names count too.
+const NAMES='password|token|secret|key|비밀\\s?번호|비번|암호|패스워드|토큰|열쇠';
 // A title is cut at 200 in the DB, so a quote may never close.
-const NAMED=/(password|token|secret|key)(s?[\\"']*\s*[=:]\s*)(?:(?:Bearer|Basic)\s+)?(?:\\?"[^"]*(?:"|$)|'[^']*(?:'|$)|\S+)/gi;
+const NAMED=new RegExp(`(${NAMES})(s?[은는]?[\\\\"']*\\s*[=:：]\\s*)(?:(?:Bearer|Basic)\\s+)?(?:\\\\?"[^"]*(?:"|$)|'[^']*(?:'|$)|\\S+)`,'gi');
+// "비번은 x" has no sign. Only a value written in Latin letters, digits or signs is taken, so "비번은 바꿨음" stays.
+const SPOKEN=new RegExp(`(${NAMES})([은는]\\s+)[!-~]{4,}`,'gi');
 const LOGIN_URL=/[a-z][a-z0-9+.-]*:\/\/[^\s/@:]*:[^\s]*@[^\s]*/gi;
 const HEX=/[0-9a-f]{32,}/gi;
 const BASE64=/[A-Za-z0-9+/_-]{32,}={0,2}/g;
@@ -33,7 +37,7 @@ function internal(ip){
 export function masker(names=[]){
  const own=names.length&&new RegExp('(?<![\\w-])(?:[\\w-]+\\.)*(?:'+[...names].sort((a,b)=>b.length-a.length).map(n=>n.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')(?![\\w-])','gi');
  const text=value=>{
-  let out=value.replace(LOGIN_URL,MASK).replace(NAMED,(_,name,sep)=>name+sep+MASK).replace(TOKENS,MASK).replace(HEX,MASK)
+  let out=value.replace(LOGIN_URL,MASK).replace(NAMED,(_,name,sep)=>name+sep+MASK).replace(SPOKEN,(_,name,sep)=>name+sep+MASK).replace(TOKENS,MASK).replace(HEX,MASK)
    .replace(BASE64,run=>slug(run)?run:MASK).replace(IPV4,ip=>internal(ip)?MASK:ip).replace(IPV6,MASK).replace(HOSTS,MASK);
   if(own)out=out.replace(own,MASK);
   return out;
