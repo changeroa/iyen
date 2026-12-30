@@ -49,12 +49,12 @@
    ```json
    "send": ["<slack-post 경로>", "--channel", "<채널>", "--text", "<@이연이> {text}"]
    ```
-4. 맥미니는 launchd에 두 개를 등록합니다.
+4. 맥미니는 체크아웃(`~/work/iyen-live`)에서 launchd에 두 개를 등록합니다.
 
    ```sh
    for name in work-watch work-watch-daily; do
      agent=~/Library/LaunchAgents/com.iyen.dori.$name.plist
-     sed "s|__HOME__|$HOME|g" ~/.dori/runtime/work-watch/com.iyen.dori.$name.plist > "$agent"
+     node runtime/plist.mjs runtime/work-watch/com.iyen.dori.$name.plist > "$agent"
      plutil -lint "$agent" && launchctl bootstrap "gui/$(id -u)" "$agent"
    done
    ```
