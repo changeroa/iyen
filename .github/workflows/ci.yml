@@ -64,3 +64,6 @@ jobs:
       - run: bun test test/engine.test.mjs
         if: always()
         working-directory: cron
+      # The move to ~/.iyen runs on a Mac, where its copies are APFS clones.
+      - run: node --test runtime/home-move.test.mjs
+        if: always()

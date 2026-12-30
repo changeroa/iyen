@@ -1,7 +1,7 @@
 // A rehearsal of the move and the way back on a made-up home, with a stand-in for launchctl.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, statfs, truncate, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -12,7 +12,7 @@ const exec = promisify(execFile);
 const script = fileURLToPath(new URL('./home-move.mjs', import.meta.url));
 
 async function world(t) {
-  const home = await mkdtemp(join(tmpdir(), 'iyen-move-'));
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'iyen-move-')));
   t.after(() => rm(home, { recursive: true, force: true }));
   const checkout = join(home, 'work/iyen-live');
   const put = async (path, text, mode = 0o644) => {
@@ -46,9 +46,10 @@ bootstrap) l=$(basename "$3" .plist); if [ -f "$HOME/refuse" ] && grep -q '\\.iy
 esac
 `, 0o755);
   await put('loaded', 'com.iyen.dori.lead-dispatcher\n');
-  const run = (...args) => exec(process.execPath, [script, ...args], { env: { ...process.env, HOME: home, IYEN_CHECKOUT: checkout, IYEN_LAUNCHCTL: join(home, 'launchctl') } });
+  const env = { ...process.env, HOME: home, IYEN_CHECKOUT: checkout, IYEN_LAUNCHCTL: join(home, 'launchctl') };
+  const run = (...args) => exec(process.execPath, [script, ...args], { env });
   const read = (path) => readFile(join(home, path), 'utf8');
-  return { home, checkout, plist, put, run, read };
+  return { home, checkout, plist, env, put, run, read };
 }
 
 test('move copies, points at ~/.iyen and the checkout, and leaves ~/.dori as it was', async (t) => {
@@ -161,4 +162,27 @@ test('git worktrees follow the move and the way back', async (t) => {
   await run('back');
   assert.ok((await listed()).some((path) => path.endsWith('/.dori/worktrees/b')));
   assert.equal(await git('.dori/worktrees/b', 'branch', '--show-current'), 'b');
+});
+
+test('a way back with nothing new copies nothing, so copies keep their times', async (t) => {
+  const { home, run } = await world(t);
+  const then = new Date('2026-01-02T03:04:05.678Z');
+  await utimes(join(home, '.dori/state/unified-inbox/two.json'), then, then);
+  await run('move');
+  assert.equal(Math.floor((await stat(join(home, '.iyen/state/unified-inbox/two.json'))).mtimeMs / 1000), Math.floor(then / 1000));
+  assert.match((await run('back')).stdout, / 0 changed files copied back/);
+});
+
+test('less space than the files is enough only when a trial copy took none', async (t) => {
+  const { home, env, put } = await world(t);
+  // A sparse file larger than the free space: copying it in full could not fit.
+  const { bavail, bsize } = await statfs(home);
+  await put('.dori/worktrees/a/huge', '');
+  await truncate(join(home, '.dori/worktrees/a/huge'), bavail * bsize * 2);
+  const plan = async (cp) => (await exec(process.execPath, [script, 'plan'], { env: { ...env, IYEN_CP: join(home, cp) } })).stdout;
+  // Stand-ins for `cp -c`: one shares the contents, the other quietly copies them.
+  await put('cloning', '#!/bin/sh\nln "$3" "$4"\n', 0o755);
+  await put('copying', '#!/bin/sh\nshift\nexec cp "$@"\n', 0o755);
+  assert.match(await plan('cloning'), /copies are clones[\s\S]*\nready/);
+  assert.match(await plan('copying'), /full size[\s\S]*not enough disk space/);
 });

@@ -4,10 +4,10 @@
 //   node runtime/home-move.mjs back   stop them, copy what changed since the move back to ~/.dori, start them on it
 // Run it from the checkout, with the lead stopped (`iyen lead stop`).
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync,
-  statfsSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync,
+  chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync,
+  readlinkSync, readSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -30,6 +30,13 @@ const SKIP = new Set(['archive', 'backups', 'scratch', 'disabled']);
 const VERBATIM = /^(pi-lead\/sessions|worktrees|memory|secrets|src|tools|pi-1\.11\.0|state\/home-move|state\/runtime-drift-repo)(\/|$)|(^|\/)(node_modules|\.git)(\/|$)/;
 const OUTSIDE = () => [join(HOME, '.omo/agent/mcp.json'), join(HOME, '.config/iyen/lane-pi.env')].filter(existsSync);
 const MESSENGER = /\.(slack|slack-dat|telegram|discord|kakao)$/;
+const CP = process.env.IYEN_CP ?? 'cp';
+// macOS clones on APFS: a copy takes no space until one side is written.
+const CLONE = process.platform === 'darwin' || process.env.IYEN_CP ? ['-c'] : [];
+const REWRITE_MAX = 8 * 1024 * 1024;
+const PROBE = 64 * 1024 * 1024;
+// Left free beside the clones: their directory entries, and records written while both folders are in use.
+const RESERVE = 1024 * 1024 * 1024;
 
 const inCode = (rel) => CODE.some((dir) => rel === dir || rel.startsWith(`${dir}/`));
 const replaced = (rel) => inCode(rel) && !LIVE(rel) && existsSync(join(CHECKOUT, rel));
@@ -62,23 +69,64 @@ function* walk(base, dir = '') {
   }
 }
 
-const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+// In pieces: a file can be larger than one buffer.
+function sha(file) {
+  const hash = createHash('sha256'), piece = Buffer.allocUnsafe(1024 * 1024), fd = openSync(file, 'r');
+  try {
+    for (let n; (n = readSync(fd, piece, 0, piece.length, null)) > 0;) hash.update(piece.subarray(0, n));
+  } finally { closeSync(fd); }
+  return hash.digest('hex');
+}
+
+const cp = (from, to) => execFileSync(CP, [...CLONE, '-p', from, to]);
+const free = () => { const fs = statfsSync(HOME); return fs.bavail * fs.bsize; };
+
+/** `cp -c` can copy the ordinary way without a word where it cannot clone, so a trial copy is measured. */
+function clones() {
+  if (!CLONE.length || !existsSync(OLD) || statSync(OLD).dev !== statSync(HOME).dev) return false;
+  const dir = mkdtempSync(join(HOME, '.iyen-clone-'));
+  try {
+    const source = join(dir, 'source');
+    const fd = openSync(source, 'w');
+    try { writeFileSync(fd, randomBytes(PROBE)); fsyncSync(fd); } finally { closeSync(fd); }
+    const before = free();
+    cp(source, join(dir, 'copy'));
+    execFileSync('sync');
+    return before - free() < PROBE / 8;
+  } catch { return false; } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** The space the move needs. Clones need it only for what is written again afterwards. */
+function needed({ files, bytes }, cloned) {
+  if (!cloned) return Math.ceil(bytes * 1.1);
+  let written = 0;
+  for (const { rel, type } of files) {
+    if (type !== 'file') continue;
+    const { size } = statSync(join(OLD, rel));
+    const session = rel.startsWith('pi-lead/sessions/') && rel.endsWith('.jsonl');
+    if (session || !VERBATIM.test(rel) && size <= REWRITE_MAX) written += size;
+  }
+  return written + RESERVE;
+}
 
 function copy(from, to) {
   mkdirSync(dirname(to), { recursive: true });
   const stat = statSync(from);
   // cp keeps the contents out of this process: some state files are large.
-  execFileSync('cp', ['-p', from, to]);
+  cp(from, to);
   chmodSync(to, stat.mode & 0o7777);
 }
 
 function textOf(file) {
-  if (statSync(file).size > 8 * 1024 * 1024) return null;
+  if (statSync(file).size > REWRITE_MAX) return null;
   const bytes = readFileSync(file);
   if (bytes.includes(0)) return null;
   const text = bytes.toString('utf8');
   return Buffer.from(text).equals(bytes) ? text : null;
 }
+
+// A Date rounds to the nearest millisecond, which can be later than the source: `back` would take the file for new.
+const keepTime = (file, { atime, mtimeMs }) => utimesSync(file, atime, (Math.floor(mtimeMs) - 1) / 1000);
 
 /** Writes new contents and keeps the time, so `back` can tell what changed after the move from what the move changed. */
 function edit(file, change) {
@@ -86,10 +134,10 @@ function edit(file, change) {
   if (text === null) return false;
   const next = change(text);
   if (next === text) return false;
-  const { atime, mtime, mode } = statSync(file);
+  const stat = statSync(file);
   writeFileSync(file, next);
-  chmodSync(file, mode & 0o7777);
-  utimesSync(file, atime, mtime);
+  chmodSync(file, stat.mode & 0o7777);
+  keepTime(file, stat);
   return true;
 }
 
@@ -103,9 +151,9 @@ function moveSessions(dir, from, to) {
     const head = bytes.subarray(0, end < 0 ? bytes.length : end).toString('utf8');
     const next = head.replace(`"cwd":${JSON.stringify(from)}`, `"cwd":${JSON.stringify(to)}`);
     if (next === head) continue;
-    const { atime, mtime, mode } = statSync(file);
-    writeFileSync(file, Buffer.concat([Buffer.from(next), bytes.subarray(head ? Buffer.byteLength(head) : 0)]), { mode: mode & 0o7777 });
-    utimesSync(file, atime, mtime);
+    const stat = statSync(file);
+    writeFileSync(file, Buffer.concat([Buffer.from(next), bytes.subarray(head ? Buffer.byteLength(head) : 0)]), { mode: stat.mode & 0o7777 });
+    keepTime(file, stat);
   }
 }
 
@@ -241,31 +289,33 @@ function survey() {
   return { files, bytes };
 }
 
-function moveProblems(bytes) {
+function moveProblems(found, cloned) {
   const problems = preconditions(OLD, services().filter((s) => loaded(s.label)));
   if (!existsSync(OLD)) problems.push(`${OLD} is missing`);
   if (existsSync(NEW)) problems.push(`${NEW} is already there; move it aside first`);
   if (CHECKOUT === OLD) problems.push('run this from the checkout, not from the copy in ~/.dori');
-  const fs = statfsSync(HOME);
-  if (fs.bavail * fs.bsize < bytes * 1.1) problems.push(`not enough disk space for ${bytes} bytes`);
+  const need = needed(found, cloned), have = free();
+  if (have < need) problems.push(`not enough disk space: ${need} bytes needed, ${have} free`);
   return problems;
 }
 
 function plan(allowLanes) {
-  const { files, bytes } = survey();
+  const found = survey(), { files, bytes } = found;
+  const cloned = clones();
   const own = files.filter((f) => f.type !== 'dir' && inCode(f.rel) && !LIVE(f.rel)).map((f) => f.rel);
   console.log(`copy ${files.filter((f) => f.type === 'file').length} files, ${bytes} bytes, ${OLD} -> ${NEW}`);
+  console.log(cloned ? 'copies are clones: space is needed only for what is written again' : 'copies take their full size');
   console.log(`code the checkout does not hold (copied): ${own.join(', ') || 'none'}`);
   console.log(`services: ${services().map((s) => `${s.label}${loaded(s.label) ? '' : ' (off)'}`).join(', ') || 'none'}`);
   console.log(`other files to edit: ${OUTSIDE().join(', ') || 'none'}`);
   const lanes = openLanes();
   console.log(`open lanes: ${lanes.join(', ') || 'none'}${lanes.length && !allowLanes ? ' (close them, or pass --with-open-lanes)' : ''}`);
-  const problems = moveProblems(bytes);
+  const problems = moveProblems(found, cloned);
   console.log(problems.length ? `not ready:\n${problems.join('\n')}` : 'ready');
 }
 
 function move(allowLanes) {
-  const problems = moveProblems(survey().bytes);
+  const problems = moveProblems(survey(), clones());
   const lanes = openLanes();
   // A lane that is already running has the old paths in its brief.
   if (lanes.length && !allowLanes) problems.push(`lanes are open: ${lanes.join(', ')}; close them, or pass --with-open-lanes`);
