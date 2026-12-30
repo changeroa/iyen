@@ -21,7 +21,7 @@ export function eventText(a){
 }
 
 export const linearTarget=id=>{const m=/^([A-Z]+-\d+):q-([0-9a-f-]{36})$/.exec(id??'');return m&&{key:m[1],questionId:m[2]};};
-export const decisionText=a=>`${a.label}${a.memo?` (메모: ${a.memo})`:''}`;
+export const decisionText=a=>a.label?`${a.label}${a.memo?` (메모: ${a.memo})`:''}`:`직접 적은 답: ${a.memo??''}`;
 
 // http(path, init) returns a fetch Response for BASE+path. An inbox file that already exists is not rewritten, so a
 // failed ack or Linear write only causes a repeat on the next run, never a second event.
@@ -33,7 +33,8 @@ export async function deliver({http,inboxDir,external=false,dryRun=false,now=Dat
   const id=eventId(a),path=`${inboxDir}/${external?'dui-':''}${id}.json`,fresh=!(await json(path,null));
   if(dryRun){out.push({id,fresh,acked:false});continue;}
   const entry={id,source:'dori-watch',owner:true,status:'pending',ts:String(now/1000),receivedAt:new Date(now).toISOString(),text:eventText(a)};
-  if(fresh){if(external)enqueue({...entry,source:'dui',config:selectedConfigPath()},inboxDir);else await atomic(path,entry);}
+  // agentQuestion (IYEN-240): the asking agent collects this answer itself, so only Linear is written before the ack.
+  if(fresh&&!a.agentQuestion){if(external)enqueue({...entry,source:'dui',config:selectedConfigPath()},inboxDir);else await atomic(path,entry);}
   const target=linearTarget(a.decisionId);let linear=null;
   if(target)linear=await record({...target,decision:decisionText(a),decidedAt:a.answeredAt,source:'decision-inbox'}).catch(e=>({error:e.message}));
   if(linear?.error){out.push({id,fresh,acked:false,linear});continue;}

@@ -1,3 +1,5 @@
+import {mayReply} from './telegram-policy.mjs';
+import {sendRetrying} from './telegram-send.mjs';
 import {outbound} from './outbound.mjs';
 import {assertLeadMay} from './lead-mode.mjs';
 import {activeContext} from './inbox.mjs';
@@ -18,15 +20,15 @@ try{
   console.log((command==='accept'?'ACCEPTED ':'HANDLED ')+id);
  }else if(command==='send'){
   const to=opt('to'),text=opt('text');
-  if(!/^\d+$/.test(to??'')||!text)throw new Error('invalid_send_arguments');
+  if(!/^-?\d+$/.test(to??'')||!text)throw new Error('invalid_send_arguments');
   if(cfg.enabled!==true)throw new Error('runtime_not_active');
-  if(!(cfg.ownerUserIds??[]).includes(to))throw new Error('recipient_not_allowed');
   const external=cfg.dispatch==='external',active=external?null:await json(cfg.stateDir+'/active-event.json',{});
   const event=external?activeContext('telegram',configPath(),opt('event')):active.id?await json(cfg.stateDir+'/inbox/'+active.id+'.json',null):null;
   if(!event||event.status==='handled'||(!external&&await json(cfg.stateDir+'/receipts/'+event.id+'.finish.json',null)))throw new Error('event_context_required');
+  if(!mayReply(cfg,event,to))throw new Error('recipient_not_allowed');
   await outbound({stateDir:cfg.stateDir,service:'telegram',fields:{eventId:event.id,chat:to},text,again:args.includes('--again'),send:async()=>{
-   const r=await run(['/Users/iyen/.bun/bin/dori','send','telegram','--to',to,'--text',text],{DORI_TELEGRAM_TOKEN:await token(cfg)});
-   if(r.code!==0)throw new Error('telegram_send_unconfirmed');
+   const once=async()=>run(['/Users/iyen/.bun/bin/dori','send','telegram','--to',to,'--text',text],{DORI_TELEGRAM_TOKEN:await token(cfg)});
+   const r=await sendRetrying(once);
    return {result:r.out.trim()};
   },after:({result})=>console.log(result)});
  }else if(command==='pair'){

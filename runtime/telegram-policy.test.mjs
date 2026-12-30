@@ -19,7 +19,8 @@ test('group message that calls the bot becomes an event for any member',()=>{
  const room={chat:{id:-100,type:'supergroup',title:'vyv'},from:{id:222,first_name:'입주자',is_bot:false}};
  const e=route(msg({...room,text:'@iyen_ai_bot 안녕'}),cfg);
  assert.deepEqual([e.id,e.owner,e.group],['telegram--100-7',false,'vyv']);
- assert.equal(route(msg({...room,text:'답장',reply_to_message:{message_id:3,from:{id:900}}}),cfg).owner,false);
+ // A reply without an @mention is not a call (owner, 2026-12-29).
+ assert.equal(route(msg({...room,text:'답장',reply_to_message:{message_id:3,from:{id:900}}}),cfg),null);
  assert.equal(route(msg({...room,text:'그냥 대화'}),cfg),null);
 });
 test('every human group message is logged, private and bot messages are not',()=>{
