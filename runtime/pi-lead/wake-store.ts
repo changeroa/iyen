@@ -21,6 +21,23 @@ export type WakeEvent = { source: "wake"; id: string; text: string; at: string }
 export const enqueueWake = (event: Omit<WakeEvent, "source" | "at"> & { at?: string; log?: string }, dir: string): boolean =>
   enqueue({ ...event, source: "wake", owner: true, config: selectedConfigPath() }, dir);
 
+export type Unreadable = { file: string; reason: string };
+
+export async function readRecords<T>(dir: string): Promise<{ records: T[]; unreadable: Unreadable[] }> {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const records: T[] = [];
+  const unreadable: Unreadable[] = [];
+  for (const name of (await readdir(dir)).filter((name) => name.endsWith(".json"))) {
+    try {
+      const record = await json(join(dir, name), null);
+      if (record) records.push(record as T);
+    } catch (error) {
+      unreadable.push({ file: join(dir, name), reason: (error as NodeJS.ErrnoException).code ?? "JSON이 깨져 있어요" });
+    }
+  }
+  return { records, unreadable };
+}
+
 /** Alarms on disk. `enqueue` must refuse an id it already holds: that is what makes a repeated fire harmless. */
 export class WakeStore {
   readonly dir: string;
@@ -51,11 +68,9 @@ export class WakeStore {
     return alarm;
   }
 
+  /** A damaged record is left out, so it cannot hold back the others; `unreadable` names it. */
   async list(): Promise<Alarm[]> {
-    await mkdir(this.dir, { recursive: true, mode: 0o700 });
-    const names = (await readdir(this.dir)).filter((name) => name.endsWith(".json"));
-    const alarms: Alarm[] = await Promise.all(names.map((name) => json(join(this.dir, name))));
-    return alarms.sort((a, b) => a.due.localeCompare(b.due));
+    return (await readRecords<Alarm>(this.dir)).records.sort((a, b) => a.due.localeCompare(b.due));
   }
 
   cancel(id: string): Promise<boolean> {

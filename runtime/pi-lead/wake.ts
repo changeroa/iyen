@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { inboxDir } from "../inbox.mjs";
-import { JobStore } from "./jobs.ts";
-import { enqueueWake, WakeStore } from "./wake-store.ts";
+import { type Job, JobStore } from "./jobs.ts";
+import { type Alarm, enqueueWake, readRecords, WakeStore } from "./wake-store.ts";
 
 const alarms = (dir: string, now?: () => number): WakeStore =>
   new WakeStore({ dir: join(dir, "alarms"), enqueue: (event) => enqueueWake(event, dir), now });
@@ -11,6 +11,17 @@ const alarms = (dir: string, now?: () => number): WakeStore =>
 export async function tickWakes(dir: string, now: () => number): Promise<void> {
   await alarms(dir, now).tick();
   await new JobStore(dir).sweep(now());
+}
+
+/** What is still to come. A record that cannot be read is named, so that it is not taken for none. */
+export async function armed(dir: string) {
+  const [reminders, background] = [await readRecords<Alarm>(join(dir, "alarms")), await readRecords<Job>(join(dir, "jobs"))];
+  const unreadable = [...reminders.unreadable, ...background.unreadable];
+  return {
+    reminders: reminders.records.filter(({ state }) => state === "armed"),
+    background: background.records.filter(({ state }) => state === "running"),
+    ...(unreadable.length ? { unconfirmed: unreadable } : {}),
+  };
 }
 
 const string = (description: string) => ({ type: "string", description });
@@ -72,10 +83,7 @@ export default function wake(pi: Pick<ExtensionAPI, "registerTool">): void {
     parameters: object({ cancel: string("Id to cancel") }),
     async execute(_id, { cancel }: { cancel?: string }) {
       if (cancel) return answer({ cancelled: (await alarms(dir).cancel(cancel)) || (await jobs.cancel(cancel)) });
-      return answer({
-        reminders: (await alarms(dir).list()).filter(({ state }) => state === "armed"),
-        background: (await jobs.list()).filter(({ state }) => state === "running"),
-      });
+      return answer(await armed(dir));
     },
   });
 }

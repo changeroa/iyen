@@ -1,4 +1,4 @@
-// `iyen lead restart` against a real hc core of its own, the real start.ts, inbox and dispatcher. pi, claude and
+// `iyen lead restart` against a real hc core of its own, the real start.ts, inbox and dispatcher. pi and
 // launchctl are stand-ins, and everything lives in a temporary home.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -51,10 +51,6 @@ async function setup(t: TestContext, { turnWait = 30 } = {}) {
   put(".dori/config.json", JSON.stringify({ leadTransport: "pi", leadPi: at("bin/pi"), leadPane: "lead", leadMemory: at("memory"), telegramAlertDryRun: true, agentCommand: ["omo", "{prompt}"] }));
   for (const name of ["IDENTITY", "SOUL", "USER"]) put(`.dori/memory/core/${name}.md`, name);
   put("memory/system/persona.md", "persona");
-  const limits = { type: "rate_limit_event", rate_limit_info: { overageStatus: "rejected" } };
-  put("call.jsonl", `${JSON.stringify(limits)}\n${JSON.stringify({ type: "result", is_error: false, result: "OK" })}`);
-  put("status.json", JSON.stringify({ loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" }));
-  program("claude", 'if [ "$1" = auth ]; then cat "$HOME/status.json"; else cat "$HOME/call.jsonl"; fi');
   program("pi", `exec "${process.execPath}" "${join(FIXTURES, "fake-pi.ts")}" "$@"`);
   program("omo", 'echo omo >> "$HOME/trace"; exec sleep 60');
   program("node", `exec "${process.execPath}" "$@"`);
@@ -80,15 +76,23 @@ async function setup(t: TestContext, { turnWait = 30 } = {}) {
   const alerts: { id: string; reason: string }[] = [];
   let ahead = 0;
   let ticking = true;
-  const tick = createDispatcher({
-    dir: inbox,
-    cfg: { leadPane: "lead", leadTransport: "pi" },
-    clock: () => Date.now() + ahead,
-    alert: async (info: { id: string; reason: string }) => void alerts.push(info),
-  });
+  // Like the real one, it reads the config when it starts; a registration makes a new one here.
+  const dispatch = (leadPane: string) =>
+    createDispatcher({
+      dir: inbox,
+      cfg: { leadPane, leadTransport: "pi" },
+      clock: () => Date.now() + ahead,
+      alert: async (info: { id: string; reason: string }) => void alerts.push(info),
+    });
+  let pane = "lead";
+  let tick = dispatch(pane);
   const dispatcher = (async () => {
     while (ticking) {
-      if (existsSync(at("loaded"))) await tick();
+      if (existsSync(at("loaded"))) {
+        const registered = readJson(at(".dori/config.json")).leadPane;
+        if (registered !== pane) tick = dispatch((pane = registered));
+        await tick();
+      }
       await new Promise((done) => setTimeout(done, 100));
     }
   })();
@@ -108,7 +112,7 @@ async function setup(t: TestContext, { turnWait = 30 } = {}) {
     rmSync(home, { recursive: true, force: true });
   });
 
-  assert.equal(ctl("start-pi").status, 0, "the first lead starts");
+  assert.equal(ctl("start").status, 0, "the first lead starts");
   const first = { lease: lease(), terminal: terminal() };
   return {
     ...{ put, read, ctl, terminal, lease, worker, trace, log, alerts, first, home },
@@ -123,6 +127,7 @@ async function setup(t: TestContext, { turnWait = 30 } = {}) {
         child.stderr.on("data", (data) => (err += data));
         child.on("close", (code) => resolve({ code, out, err }));
       }),
+    sh,
     hc: (...args: string[]) => sh(programs.hc, ...args),
     /** The app's spaces, as the Herdr app reads them from this core. */
     spaces(): { id: string; name: string }[] {
@@ -203,6 +208,8 @@ test("work in progress reaches the new lead once, finished work does not, and on
   await h.ended();
   const given = (start: string) => h.messages().filter((text) => text.startsWith(start)).length;
   await until("the open item comes back", () => given("[inbox-reminder slack-open 2.") === 1);
+  // The fake Pi logs the reminder before the dispatcher records the delivery receipt.
+  await until("the new delivery is submitted", () => h.status("open") === "submitted");
   await h.inbox("accept", "open");
   await h.inbox("finish", "open");
   const [wake, ...more] = h.items().filter(({ source }) => source === "wake");
@@ -272,7 +279,7 @@ test("when the lead does not come back the owner is told and messages wait for t
   h.later(11);
   await until("the dispatcher reports the missing lead", () => h.alerts.some(({ reason }) => reason === "lead_missing"));
 
-  assert.equal(h.iyen("start-pi").status, 0);
+  assert.equal(h.iyen("start").status, 0);
   await until("the waiting message arrives", () => h.status("later") === "submitted");
   assert.equal(h.items().filter(({ source }) => source === "wake").length, 1);
 });
@@ -330,11 +337,11 @@ test("iyen with no lead starts the pi lead, never agentCommand, and only one whe
   assert.equal(h.items().filter(({ source }) => source === "wake").length, 1);
 });
 
-test("iyen waits for a lead that start-pi is still bringing up", { skip }, async (t) => {
+test("iyen waits for a lead that start is still bringing up", { skip }, async (t) => {
   const h = await setup(t);
   h.ctl("stop");
-  h.put("bin/claude", `#!/bin/sh\nsleep 1\n${h.read("bin/claude").replace("#!/bin/sh\n", "")}`);
-  const starting = h.open("lead", "start-pi");
+  h.put("bin/pi", `#!/bin/sh\nsleep 1\n${h.read("bin/pi").replace("#!/bin/sh\n", "")}`);
+  const starting = h.open("lead", "start");
   await until("the new terminal is there", () => h.terminal()?.state === "live");
   const { code, out, err } = await h.open();
   assert.equal(code, 0, err + h.log());
@@ -401,4 +408,132 @@ test("restart refuses to stop a lead it could not start again", { skip }, async 
   assert.match(stderr, /leadTransport/);
   assert.equal(h.iyen("restart", "--because", "x").status, 2);
   assert.ok(alive(h.first.lease.pid));
+});
+
+const ATTACH = (home: string, more = "") =>
+  `env IYEN_LEAD_START=${join(import.meta.dirname, "start.ts")} ${IYEN} lead attach ${more}`;
+
+/** A new hc terminal with no name, as a person opens one. Its shell stays, so what the command printed can be read. */
+function newTerminal(h: Awaited<ReturnType<typeof setup>>, line: string) {
+  const { stdout, status } = h.hc("run", "--bg", "--keep", "--no-parent", "--cwd", h.home, "--json", "--", "/bin/sh", "-c", `${line}; echo ENDED $?; exec sleep 60`);
+  assert.equal(status, 0, stdout);
+  const address: string = JSON.parse(stdout).address;
+  return { address, screen: () => h.hc("read", address).stdout };
+}
+
+test("attach from a new terminal registers it everywhere, starts the lead there and hands over what waited", { skip }, async (t) => {
+  const h = await setup(t);
+  h.put(".dori/slack-runtime.json", JSON.stringify({ leadPane: "hc:lead", dispatch: "external" }));
+  h.add("open");
+  await until("the first lead has it", () => h.status("open") === "submitted");
+  await h.inbox("accept", "open");
+  // The old lead dies; hc leaves a shell in its terminal.
+  process.kill(h.first.lease.pid);
+  await until("the old lead ends", () => !alive(h.first.lease.pid));
+  h.add("while-gone");
+  // One lane of each kind, one report the lead has not taken and one open worklog item.
+  const lane = (key: string, id: string) =>
+    h.put(`.dori/state/lanes/${key}.json`, JSON.stringify({ key, title: key, thread: "C1/1", brief: "b.md", done: "done", openedAt: new Date().toISOString(), sessionRef: { runtime: "hc", id } }));
+  const worker = h.hc("run", "--bg", "--no-parent", "--json", "--", "sleep", "60");
+  lane("alive-lane", JSON.parse(worker.stdout).address);
+  lane("gone-lane", "t999");
+  const cli = join(import.meta.dirname, "../../harness/skills/dori-mode/scripts/src/cli.ts");
+  h.put("report.sh", `HOME='${h.home}' '${programs.bun}' '${cli}' "$@"`);
+  const report = (key: string, text: string) => h.sh("/bin/sh", join(h.home, "report.sh"), "report", key, "--kind", "milestone", "--text", text);
+  const shell = h.hc("run", "--bg", "--keep", "--no-parent", "--json", "--", "/bin/sh", "-i");
+  lane("shell-lane", JSON.parse(shell.stdout).address);
+  const resting = h.hc("run", "--bg", "--no-parent", "--json", "--", "sleep", "60");
+  h.put(".dori/state/lanes/paused-lane.json", JSON.stringify({ key: "paused-lane", title: "paused", thread: "C1/1", brief: "b.md", done: "done", openedAt: new Date().toISOString(), sessionRef: { runtime: "hc", id: JSON.parse(resting.stdout).address }, status: "paused", history: [{ at: new Date().toISOString(), status: "paused", note: "주간 한도" }] }));
+  h.put(".dori/state/worklog.jsonl", `${JSON.stringify({ op: "add", id: "0123abcd", at: new Date().toISOString(), title: "open work", source: "test" })}\n`);
+  // Without an inbox dir this one was only pasted to the old lead.
+  assert.equal(report("gone-lane", "before attach").status, 0);
+  h.put(".dori/state/unified-inbox/alarms/00000000-0000-0000-0000-000000000000.json", "{");
+
+  const { address, screen } = newTerminal(h, ATTACH(h.home));
+  await until(`a lead in the new terminal\n${screen()}`, () => h.lease().epoch > h.first.lease.epoch && alive(h.lease().pid));
+  const registered = `hc:${address}`;
+  assert.notEqual(h.terminal()?.state, "live", "the dead lead's terminal is closed");
+  assert.equal(readJson(join(h.home, ".dori/config.json")).leadPane, registered);
+  assert.equal(readJson(join(h.home, ".dori/slack-runtime.json")).leadPane, registered);
+  assert.equal(readJson(join(h.home, ".dori/state/unified-inbox/dispatcher-health.json")).leadPane, registered);
+  await until("both items reach the new lead", () => h.status("open") === "submitted" && h.status("while-gone") === "submitted");
+  const out = screen();
+  for (const part of ["살아 있는 레인 1", "alive-lane: working", "멈춘 레인 3", "gone-lane: 터미널이 없어요", "shell-lane: 에이전트가 없고 셸만 남았어요", "paused-lane: paused, 주간 한도", "받지 못한 레인 보고 1", "before attach", "열린 worklog 1", "open work", "확인 못 함"]) assert.ok(out.includes(part), `${part}\n${out}`);
+
+  // A lane launched before reports afterwards: the command it runs reads the inbox dir that attach wrote.
+  const later = report("alive-lane", "after attach");
+  assert.equal(later.status, 0, later.stderr);
+  // A notice waits until the owner's items are done.
+  for (const id of ["open", "while-gone"]) {
+    await h.inbox("accept", id);
+    await h.inbox("finish", id);
+  }
+  await until("the later report reaches the new lead", () => h.messages().some((text) => text.includes("digest-")), 60);
+
+  // Again, from inside the new lead: nothing is stopped, started or handed over a second time.
+  const epoch = h.lease().epoch;
+  const given = h.messages().length;
+  const again = await h.byLead(`HC_TERMINAL_ID=${address} ${ATTACH(h.home)}`);
+  assert.equal(again.code, 0, again.output);
+  assert.match(again.output, /이미 리드예요/);
+  assert.equal(h.lease().epoch, epoch);
+  assert.equal(h.messages().length, given);
+
+  // Lanes may write to an inbox of their own; a report waiting there is listed.
+  h.put("own-inbox/r.json", JSON.stringify({ source: "lane", status: "pending", key: "alive-lane", kind: "milestone", text: "waiting elsewhere" }));
+  const config = JSON.parse(h.read(".dori/config.json"));
+  h.put(".dori/config.json", JSON.stringify({ ...config, inboxDir: join(h.home, "own-inbox") }));
+  const overview = join(import.meta.dirname, "../../harness/skills/dori-mode/scripts/src/iyen-ops/overview.ts");
+  h.put("overview.ts", `import { overview } from ${JSON.stringify(overview)};\nconsole.log(await overview());\n`);
+  assert.match(h.sh(programs.bun, join(h.home, "overview.ts")).stdout, /waiting elsewhere/);
+  h.put(".dori/config.json", JSON.stringify(config));
+
+  // The attached terminal has no name: `stop` must still end its lead.
+  const lead = h.lease().pid;
+  const stopped = h.iyen("stop");
+  assert.equal(stopped.status, 0, `${stopped.stdout}${stopped.stderr}`);
+  assert.match(stopped.stdout, new RegExp(`hc:${address}`));
+  await until("the attached lead ends", () => !alive(lead));
+});
+
+test("attach leaves a living lead alone, and takes over only when told", { skip }, async (t) => {
+  const h = await setup(t);
+  const before = h.read(".dori/config.json");
+  const refused = newTerminal(h, ATTACH(h.home));
+  await until("the command ends", () => refused.screen().includes("ENDED"));
+  assert.match(refused.screen(), /--take-over/);
+  assert.match(refused.screen(), /ENDED 1/);
+  assert.equal(h.read(".dori/config.json"), before);
+  assert.ok(alive(h.first.lease.pid));
+
+  const taking = newTerminal(h, ATTACH(h.home, "--take-over"));
+  await until(`a lead in the new terminal\n${taking.screen()}`, () => h.lease().epoch > h.first.lease.epoch && alive(h.lease().pid));
+  assert.ok(!alive(h.first.lease.pid));
+  assert.equal(readJson(join(h.home, ".dori/config.json")).leadPane, `hc:${taking.address}`);
+
+  // `restart` stops the lead in that terminal and the new one is `lead` again.
+  // The attach is recorded like a restart until its lead has the lease.
+  await until("the attach is over", () => !h.worker());
+  const restarted = await h.byLead(RESTART("--reason 'back'"));
+  assert.equal(restarted.code, 0, restarted.output);
+  await h.ended();
+  assert.equal(h.terminal().name, "lead", h.log());
+  assert.equal(readJson(join(h.home, ".dori/config.json")).leadPane, "hc:lead", h.log());
+});
+
+test("start names another pi window, leaves lanes and helpers out, and stops none", { skip }, async (t) => {
+  const h = await setup(t);
+  // hc tells the agent from the program's name.
+  h.put("other/pi", "#!/bin/sh\nsleep 60\n");
+  chmodSync(join(h.home, "other/pi"), 0o755);
+  const open = () => JSON.parse(h.hc("run", "--bg", "--no-parent", "--cwd", h.home, "--json", "--", join(h.home, "other/pi")).stdout).address as string;
+  const [stray, lane] = [open(), open()];
+  h.put(".dori/state/lanes/a-lane.json", JSON.stringify({ key: "a-lane", sessionRef: { runtime: "hc", id: lane } }));
+  await until("hc sees the pi windows", () => JSON.parse(h.hc("ls", "--json").stdout).terminals.filter((one: { agent?: string }) => one.agent === "pi").length >= 2);
+  h.ctl("stop");
+  const { stdout } = h.iyen("start");
+  assert.match(stdout, /다른 pi 창/);
+  assert.match(stdout, new RegExp(`hc:${stray} `));
+  assert.doesNotMatch(stdout, new RegExp(`hc:${lane} `));
+  assert.equal(JSON.parse(h.hc("get", stray, "--json").stdout).state, "live");
 });
