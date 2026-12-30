@@ -6,7 +6,7 @@ import {route} from './slack-policy.mjs';
 const slack={source:'slack',eventId:'slack-1',owner:true,principal:true,channel:'C1',ts:'1',text:'새 일이에요'};
 const count=item=>instructions(item,'/item').split('`search_skills`').length-1;
 
-test('IYEN-338 the line reads as agreed and ends the instructions once',()=>{
+test('IYEN-338 the line reads as agreed and is once in the instructions, before only the owner words',()=>{
  assert.equal(skillLine,' 새로운 종류의 일이면 시작하기 전에 `search_skills`로 찾고, 맞는 것이 있으면 본문까지 읽어요. 인사, 짧은 답, 하던 일 이어 하기면 건너뛰어요.');
  for(const item of [slack,{...slack,source:'slack-dat'},{...slack,dm:true},{...slack,ambient:true},
   {source:'telegram',eventId:'telegram-1',owner:true,chat:'1',text:'x'},
@@ -14,7 +14,9 @@ test('IYEN-338 the line reads as agreed and ends the instructions once',()=>{
   {source:'discord',eventId:'discord-1',owner:true,channel:'1',text:'x'},
   {source:'dui',eventId:'dui-1',owner:true,message:{id:'m'},text:'x'}]){
   const text=instructions(item,'/item');
-  assert.ok(text.endsWith(skillLine),item.source);
+  // The owner's words follow, whole and last (IYEN-345).
+  const tail=text.slice(text.indexOf(skillLine)+skillLine.length);
+  assert.match(tail,/^(\n\n(회장님 글|음성 받아쓰기) 전문[\s\S]*)?\n\n\(전문 끝\. 첨부와 답장 대상은 위 JSON에 있어요\.\)$/,item.source);
   assert.equal(count(item),1,item.source);
  }
 });

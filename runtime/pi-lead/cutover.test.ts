@@ -105,7 +105,7 @@ test("rolling back hands every item the pi lead held to OmO, and says what was a
   await h.ticks(2);
   h.add("waiting");
   await h.ticks();
-  assert.deepEqual([h.status("working"), h.status("steered"), h.status("waiting")], ["processing", "dispatching", "pending"]);
+  assert.deepEqual([h.status("working"), h.status("steered"), h.status("waiting")], ["processing", "dispatching", "dispatching"]);
 
   await h.toOmo();
   h.busy(false);
@@ -119,7 +119,8 @@ test("rolling back hands every item the pi lead held to OmO, and says what was a
   for (const id of ["steered", "waiting", "working"]) assert.equal(h.status(id), "handled", id);
   assert.match(h.got.omo("working")[0], /이미 보낸 글[\s\S]*확인했어요\. 처리 중이에요\./);
   assert.match(h.got.omo("steered")[0], /보낸 기록은 없어요/);
-  assert.doesNotMatch(h.got.omo("waiting")[0], /보낸 (글|기록)/);
+  // The owner's later message was handed to the pi lead too.
+  assert.match(h.got.omo("waiting")[0], /보낸 기록은 없어요/);
 });
 
 test("an item the pi lead never accepted reaches OmO once after a rollback", async (t) => {

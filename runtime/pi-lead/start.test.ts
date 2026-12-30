@@ -113,7 +113,7 @@ test("compaction defers to senpi defaults, with retry disabled", async (t) => {
   const h = await setup(t, SUBSCRIBED);
   await h.run();
   const settings = JSON.parse(await h.read(".dori/pi-lead/agent/settings.json"));
-  assert.deepEqual(settings, { retry: { enabled: false } });
+  assert.deepEqual(settings, { retry: { enabled: false }, steeringMode: "all", });
 });
 
 test("the staged compaction is loaded only when the configuration turns it on", async (t) => {
