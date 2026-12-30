@@ -5,6 +5,7 @@ import {recheckHeldHandoff, reportHandoffs, unresolvedHandoff} from '../runtime/
 import {canCheckHandoff, parseTurnStates, turnStateCommand} from '../runtime/bridge-turn-state.mjs';
 import {readOracle} from '../runtime/oracle-read.mjs';
 import {enqueueFindings} from '../runtime/bot-overdue-event.mjs';
+import {recordOld} from '../runtime/work-watch/old-watch.mjs';
 const users=Object.fromEntries(["po","pm","plan","design","dev"].map(role=>[role,idOf(`bot-${role}`,"slack")]).filter(([,id])=>id));
 const p=await readOracle("cat ~/roles/metrics/running-*.json 2>/dev/null | sed 's/}{/}\\n{/g'; echo");
 const rows=p.stdout.split("\n").filter(Boolean).map(l=>JSON.parse(l));
@@ -78,5 +79,5 @@ if(tq.ok&&(candidates.size||heldKeys.size)){
  catch(e){console.error('bot-overdue handoff lookup failed:',e.message);}
 }
 // --enqueue: 서비스로 돌 때 결과를 통합 수신함에 넣는다. 없으면 출력만 한다.
-if(!dry&&process.argv.includes('--enqueue'))enqueueFindings(findings,{config:S.selectedConfigPath()});
+if(!dry&&process.argv.includes('--enqueue')&&!recordOld('bot-overdue',findings.map(({key,line})=>({key,text:line}))))enqueueFindings(findings,{config:S.selectedConfigPath()});
 if(!dry)await Bun.write(seenF,JSON.stringify(seen));

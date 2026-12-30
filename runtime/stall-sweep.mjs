@@ -13,6 +13,7 @@ import {holdDeadline,threadOf,threadsOf} from './ticket-thread.mjs';
 import {idOf} from './aspects/personal.mjs';
 import {threadStatus,turnStateCommand} from './bridge-turn-state.mjs';
 import {readOracle} from './oracle-read.mjs';
+import {recordOld} from './work-watch/old-watch.mjs';
 
 export const QUIET_MIN=30,DEDUPE_MIN=60;
 const ACTIVE_STATES=new Set(['To Do','Ready','In Progress']);
@@ -169,6 +170,10 @@ export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues
  }
  const fresh=flags.filter(f=>!f.deduped);
  if(dryRun||!fresh.length)return {flags,delivered:null};
+ if(recordOld('stall-sweep',fresh.map(f=>({key:f.stop,text:`${f.id} ${f.url} ${f.reason}`})),{now})){
+  for(const f of fresh)seen[f.stop]=f.at;await atomic(statePath,seen);
+  return {flags,delivered:null};
+ }
  const id='stall-'+now;const text=stallLine(fresh);
  const entry={id,source:'dori-watch',owner:true,status:'pending',ts:String(now/1000),receivedAt:new Date(now).toISOString(),text};
  if(cfg.dispatch==='external')enqueue({...entry,source:'stall',config:selectedConfigPath()});else await atomic(cfg.stateDir+'/inbox/'+id+'.json',entry);
