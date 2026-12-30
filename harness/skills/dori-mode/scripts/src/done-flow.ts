@@ -26,7 +26,7 @@ export type FlowDeps = {
   readonly env?: Readonly<Record<string, string | undefined>>;
 };
 
-const signalIo = (deps: FlowDeps, lane: Lane): SignalIo => {
+export const signalIo = (deps: FlowDeps, lane: Lane): SignalIo => {
   const cwd = lane.cwd ?? deps.config.defaultCwd;
   return { cwd, ...(lane.outbox ? { host: remoteHost(deps, lane.outbox, cwd) } : {}), ...deps.signalIo };
 };

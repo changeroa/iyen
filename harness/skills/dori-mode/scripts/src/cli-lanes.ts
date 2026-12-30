@@ -1,6 +1,7 @@
-/** dori launch, adopt, attach, claim-done, object-done, close, pause and resume. */
+/** dori launch, adopt, attach, set-done, claim-done, object-done, close, pause and resume. */
 import { OmoHostRuntime } from "../../../../src/runtime/omo-host/index.ts";
 import { type Command, die } from "./cli-context.ts";
+import { changeDone, DoneChangeError } from "./done-change.ts";
 import { claimDone, closeLane, objectDone } from "./done-flow.ts";
 import { adoptLane } from "./launch-adopt.ts";
 import { type LaunchInput, launchLane, prepareLaunch } from "./launch.ts";
@@ -105,6 +106,18 @@ export const laneCommands: Readonly<Record<string, Command>> = {
   launch,
   adopt,
   attach,
+  "set-done": async ({ key, opt, strings, lane, deps }) => {
+    const target = await lane(key ?? die("set-done needs a lane key"));
+    const done = opt("done"),
+      add = strings("add");
+    if (!done === !add.length) die("set-done needs exactly one of --done or --add");
+    try {
+      console.log(await changeDone(deps, target, done ? { done } : { add }));
+    } catch (error) {
+      if (error instanceof DoneChangeError) die(error.message);
+      throw error;
+    }
+  },
   "claim-done": async ({ key, need, lane, deps }) => {
     console.log(await claimDone(deps, await lane(key), need("evidence")));
   },
