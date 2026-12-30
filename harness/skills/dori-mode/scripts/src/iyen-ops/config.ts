@@ -14,7 +14,10 @@ export const LEAD_LEASE = join(INBOX_DIR, "lead-lease.json");
 export const LEAD_HALT = join(INBOX_DIR, "lead-halt.json");
 
 // After the move the state folder holds no code, so the checkout's copy is run.
-export const INBOX_BIN = DORI === join(HOME, ".iyen") ? fileURLToPath(new URL("../../../../../../bin/inbox", import.meta.url)) : join(HOME, ".dori/bin/inbox");
+export const INBOX_BIN =
+  DORI === join(HOME, ".iyen")
+    ? fileURLToPath(new URL("../../../../../../bin/inbox", import.meta.url))
+    : join(HOME, ".dori/bin/inbox");
 
 const PI_LEAD = new URL("../../../../../../runtime/pi-lead/", import.meta.url);
 const piLead = (name: string) => fileURLToPath(new URL(name, PI_LEAD));
