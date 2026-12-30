@@ -18,10 +18,11 @@ layer and render `LEAD.md` as described in [ASPECTS.md](ASPECTS.md). No addition
 4. From the checkout, install the launch agent as the logged-in user. launchd needs absolute paths.
 
 ```sh
-mkdir -p "$HOME/.dori/state" "$HOME/Library/LaunchAgents"
+state="$HOME/.dori"; [ -e "$HOME/.iyen/.home" ] && state="$HOME/.iyen"
+mkdir -p "$state/state" "$HOME/Library/LaunchAgents"
 name=com.iyen.dori.lead-dispatcher.plist
 agent="$HOME/Library/LaunchAgents/$name"
-sed "s|__HOME__|$HOME|g" "runtime/launchd/$name" > "$agent"
+node runtime/plist.mjs "runtime/launchd/$name" > "$agent"
 plutil -lint "$agent" && launchctl bootstrap "gui/$(id -u)" "$agent"
 ```
 

@@ -11,9 +11,9 @@
 - 자격증명 파일은 경로로만 다룬다. 값은 출력·기록·메시지에 넣지 않는다(`$(cat 파일)`로 명령에 바로 넘기고 echo하지 않는다).
 - Hent 서비스(ai.hent-ai.service, ai.hent.bridge)는 건드리지 않는다. 리드 pane(wZ:p1)에 입력하지 않는다.
 - 공용 도구:
-  - 최근 대화 읽기: `/Users/iyen/.dori/cron/bin/node /Users/iyen/.dori/cron/lib/recent-messages.mjs --hours 48 slack:CHANNEL_ID discord:CHANNEL_ID slack-dm:USER_ID discord-dm:USER_ID` (JSON 줄 출력, owner 표시 포함)
-  - MCP 호출: `/Users/iyen/.dori/cron/bin/node /Users/iyen/.dori/cron/lib/mcp.mjs langfuse list` / `... call <tool> '<json args>'`
+  - 최근 대화 읽기: `"$IYEN_NODE" "$IYEN_CODE/cron/lib/recent-messages.mjs" --hours 48 slack:CHANNEL_ID discord:CHANNEL_ID slack-dm:USER_ID discord-dm:USER_ID` (JSON 줄 출력, owner 표시 포함)
+  - MCP 호출: `"$IYEN_NODE" "$IYEN_CODE/cron/lib/mcp.mjs" langfuse list` / `... call <tool> '<json args>'`
   - 스킬은 skillar에서 찾는다 (gisul은 2026-11-17 완전 제거).
-- 파일을 찾을 때 홈(`~`) 전체를 훑지 말고, 지시에 적힌 경로와 `~/.dori`, `~/work` 안에서만 찾는다.
+- 파일을 찾을 때 홈(`~`) 전체를 훑지 말고, 지시에 적힌 경로와 `$IYEN_DIR`, `~/work` 안에서만 찾는다.
 - 시간대는 Asia/Seoul(KST)이다.
 - 셸 명령은 `bash` 도구로 실행한다. `bash`가 보이지 않고 `eval`이 있으면 그 안에서 `tool.bash({ command })`로 실행한다. 실행해 보지 않고 "실행 도구가 없다"고 보고하지 않는다.

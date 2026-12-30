@@ -8,5 +8,5 @@ export async function setup(g){
  g.eyes=(ch,ts)=>api(g.tok,'reactions.add',{channel:ch,timestamp:ts,name:'eyes'}).then(()=>true,()=>false);
  g.inbox=async(...a)=>{const p=await Bun.$`${code+'/bin/inbox'} ${a}`.nothrow(); return p.stdout.toString()+p.stderr.toString();};
  // Unified events (any source) are accepted through bin/inbox; eyes only on iyen-workspace Slack messages.
- g.take=async(id)=>{const u=`${iyenHome()}/state/unified-inbox/${id}.json`,unified=await Bun.file(u).exists(); const a=unified?await g.inbox('accept','--event',id):await g.run('accept','--event',id); const j=JSON.parse(await Bun.file(unified?u:`/Users/iyen/.dori/state/inbox/${id}.json`).text()); let e=null; if(j.owner&&j.channel&&(j.source??'slack')==='slack') e=await g.eyes(j.channel,j.ts); return {a:a.trim().split('\n')[0], j, e};};
+ g.take=async(id)=>{const u=`${iyenHome()}/state/unified-inbox/${id}.json`,unified=await Bun.file(u).exists(); const a=unified?await g.inbox('accept','--event',id):await g.run('accept','--event',id); const j=JSON.parse(await Bun.file(unified?u:`${iyenHome()}/state/inbox/${id}.json`).text()); let e=null; if(j.owner&&j.channel&&(j.source??'slack')==='slack') e=await g.eyes(j.channel,j.ts); return {a:a.trim().split('\n')[0], j, e};};
 }

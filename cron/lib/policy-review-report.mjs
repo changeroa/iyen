@@ -49,7 +49,7 @@ async function main([inputPath, draftPath, reportPath, outputPath, statePath, pe
     reviewStatus: incomplete ? 'incomplete' : 'complete', candidateCount: incomplete ? null : items.length});
 }
 
-main(process.argv.slice(2)).catch(() => {
-  console.error('policy report: could not finalize output');
+main(process.argv.slice(2)).catch(error => {
+  console.error(`policy report: could not finalize output: ${error.code ?? error.name}: ${error.message}`);
   process.exitCode = 1;
 });

@@ -101,7 +101,7 @@ OmO와 pi를 동시에 리드로 켜지 않습니다. 순서를 지키면 그 �
    for n in lead-memory-extract lead-memory-nightly; do
      echo pi > ~/.dori/cron/state/$n.engine
      agent=~/Library/LaunchAgents/com.iyen.dori.cron.$n.plist
-     sed "s|__HOME__|$HOME|g" ~/.dori/runtime/launchd/com.iyen.dori.cron.$n.plist > "$agent"
+     node ~/work/iyen-live/runtime/plist.mjs ~/work/iyen-live/runtime/launchd/com.iyen.dori.cron.$n.plist > "$agent"
      plutil -lint "$agent" && launchctl bootstrap "gui/$(id -u)" "$agent"
    done
    ```

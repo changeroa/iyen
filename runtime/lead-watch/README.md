@@ -111,7 +111,7 @@ chmod 600 ~/.dori/lead-watch.json
 /opt/homebrew/opt/node@24/bin/node ~/.dori/runtime/lead-watch/send.mjs && echo sent
 
 agent=~/Library/LaunchAgents/com.iyen.dori.lead-watch.plist
-sed "s|__HOME__|$HOME|g" ~/.dori/runtime/lead-watch/com.iyen.dori.lead-watch.plist > "$agent"
+node ~/work/iyen-live/runtime/plist.mjs ~/work/iyen-live/runtime/lead-watch/com.iyen.dori.lead-watch.plist > "$agent"
 plutil -lint "$agent" && launchctl bootstrap "gui/$(id -u)" "$agent"
 ```
 
