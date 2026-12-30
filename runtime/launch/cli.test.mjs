@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -566,4 +566,18 @@ test('iyen launch --help lists the work that must not go to oracle-1', () => {
   assert.equal(status, 0);
   for (const text of ['[--machine MACHINE | --jomarchy-only]', 'heavy tests', 'x86-only', 'large repositories', 'secret only one machine has',
     't4, t4b, gate-regression', 'code or documents that came from outside']) assert.ok(stdout.includes(text), text);
+});
+
+test('iyen launch keeps what the lane is for in its record, where workd reads it, and records nothing itself', t => {
+  const c = core(t, { value: { spaces: [] }, version: 1 }), brief = join(c.dir, 'b.md'), policy = join(c.dir, 'policy.json'), work = join(c.dir, 'work');
+  writeFileSync(brief, 'private brief\n');
+  writeFileSync(policy, JSON.stringify({ version: 1, tasks: { coding: { jomarchy: ['pi'] } }, machines: {
+    jomarchy: { minMemoryBytes: 1, minDiskBytes: 2 ** 30, maxLoad1: 4, maxSessions: 4, memoryMetric: 'linux-available', diskChart: 'disk_space./' } } }));
+  mkdirSync(work);
+  writeFileSync(join(work, 'config.json'), '{"node":"test-node"}');
+  const result = spawnSync(cli, ['launch', 'on-a', '--task', 'coding', '--machine', 'jomarchy', '--agent', 'pi', '--title', 'IYEN-9 check', '--brief', brief, '--done', 'merged o/r#1', '--cwd', '/tmp'],
+    { encoding: 'utf8', timeout: 12000, env: { ...c.env, IYEN_HC_BIN: join(c.dir, 'hc'), IYEN_LAUNCH_HUB: 'oracle-1', IYEN_SPAWN_POLICY: policy, WORK_DIR: work } });
+  assert.equal(result.stderr, '');
+  assert.deepEqual([c.lane('on-a').task, c.lane('on-a').sessionRef.runtime], ['coding', 'hc']);
+  assert.deepEqual(readdirSync(work), ['config.json']);
 });

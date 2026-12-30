@@ -173,6 +173,7 @@ async function runLaunch(rest: string[]) {
         agentBrief,
         agent,
         done,
+        task,
         rules: machineRules[machine] ?? [],
         ...(outbox ? { outbox } : {}),
         ...(thread !== undefined ? { thread } : {}),

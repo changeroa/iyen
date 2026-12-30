@@ -32,14 +32,15 @@ export function database() {
     stop() { try { pg('stop'); } catch {} for (const dir of [base, sock]) rmSync(dir, {recursive: true, force: true}); },
   };
 }
-/** A machine: its ~/.work in a temporary folder. */
+/** A machine: its ~/.work, an inbox and lane records, all in one temporary folder. */
 export function machine(t, {db, node = NODE, actor = 'iyen', ...more} = {}) {
-  const home = mkdtempSync(join(tmpdir(), 'wm-')), dir = join(home, '.work');
-  mkdirSync(dir);
-  const cfg = {node, actor, ...(db ? {db} : {}), ...more};
+  const home = mkdtempSync(join(tmpdir(), 'wm-')), dir = join(home, '.work'), inbox = join(home, 'inbox'), state = join(home, 'state'), slack = join(home, 'slack-runtime.json');
+  for (const path of [dir, inbox, join(state, 'lanes')]) mkdirSync(path, {recursive: true});
+  writeFileSync(slack, JSON.stringify({stateDir: state}));
+  const cfg = {node, actor, inboxes: [inbox], lanes: [join(state, 'lanes')], ...(db ? {db} : {}), ...more};
   writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg));
   t.after(() => rmSync(home, {recursive: true, force: true}));
-  return {home, dir, cfg, lines: name => existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8').trim().split('\n').map(line => JSON.parse(line)) : []};
+  return {home, dir, inbox, state, slack, cfg, lines: name => existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8').trim().split('\n').map(line => JSON.parse(line)) : []};
 }
 export async function until(check, what = 'condition', ms = 10_000) {
   for (const end = Date.now() + ms; Date.now() < end;) {

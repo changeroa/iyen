@@ -2,6 +2,7 @@ import {linkSync,mkdirSync,readFileSync,readdirSync,renameSync,unlinkSync,writeF
 import {homedir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {noteReceived} from './work/hooks.mjs';
 
 export const root=join(homedir(),'.dori');
 export function readJson(path,fallback=null){
@@ -58,7 +59,10 @@ function target(item){
 export function enqueue(item,dir=target(item)){
  const at=item.at??item.receivedAt??new Date().toISOString();
  const config=item.config?resolve(item.config):null;
- return save(dir,{...item,config,eventId:eventKey(item),at,receivedAt:item.receivedAt??at,class:classify(item),status:'pending'},true);
+ const entry={...item,config,eventId:eventKey(item),at,receivedAt:item.receivedAt??at,class:classify(item),status:'pending'};
+ if(!save(dir,entry,true))return false;
+ void noteReceived(entry,dir);
+ return true;
 }
 export const readEvent=(dir,key)=>readJson(itemPath(dir,key));
 export function list(dir=inboxDir()){
