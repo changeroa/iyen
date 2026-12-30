@@ -12,10 +12,17 @@ export async function openJournal(path) {
   const {DatabaseSync} = await import('node:sqlite');
   mkdirSync(dirname(path), {recursive: true, mode: 0o700});
   const db = new DatabaseSync(path);
-  db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+  // Two processes making a new journal at once: the change to WAL fails at once, without waiting for busy_timeout.
+  const setup = () => db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
     CREATE TABLE IF NOT EXISTS attempt (id INTEGER PRIMARY KEY, effect TEXT NOT NULL, resource TEXT NOT NULL, pid INTEGER, at INTEGER NOT NULL,
       state TEXT NOT NULL CHECK (state IN ('held','sent','confirmed','failed','unknown')), accepted INTEGER NOT NULL DEFAULT 0, ref TEXT,
       intended INTEGER NOT NULL DEFAULT 0, told INTEGER NOT NULL DEFAULT 0)`);
+  for (let tries = 1; ; tries++) {
+    try { setup(); break; } catch (error) {
+      if (tries >= 50 || !/locked|busy/i.test(error.message)) throw error;
+      await new Promise(done => setTimeout(done, 100));
+    }
+  }
   const atomic = work => {
     db.exec('BEGIN IMMEDIATE');
     try { const out = work(); db.exec('COMMIT'); return out; } catch (error) { db.exec('ROLLBACK'); throw error; }
