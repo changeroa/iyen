@@ -21,7 +21,7 @@ Slack·Telegram·Discord·보드·감시  →  통합 수신함  →  dispatcher
 | dispatcher 전달 방식 `pi` | 답이 없으면 다시 묻는다. 화면 읽기와 붙여넣기를 쓰지 않는다 | `runtime/lead-dispatcher.mjs` | 구현·테스트. `leadTransport`가 `pi`일 때만 켜짐 |
 | 깨우기 | 날짜·N분 뒤 알람을 디스크에 두고 수신함으로 울린다 | `runtime/pi-lead/wake-store.ts`, `wake.ts` | 구현·테스트. 파일 감시는 배경 명령 안에서 기다리는 방식으로 대신함 |
 | 배경 명령 | 리드와 따로 돌고, 끝나면 종료 코드와 마지막 출력을 알린다 | `runtime/pi-lead/jobs.ts` | 구현·테스트, 진짜 pi에서 확인. 리드가 죽어도 돌고, 실행기가 사라지면 그 사실을 알림 |
-| 구독 연결 | Claude 구독으로만 부르고, 실패하면 멈추고 이유를 남긴다 | Agent SDK provider, `subscription.ts`, `start.ts` | 구현·테스트. 시작 전에 시험 호출 한 번으로 구독 로그인과 추가 사용량 꺼짐을 확인하고, 모델 한도(1M/128K)를 설정에 적음 |
+| 구독 연결 | Claude 구독으로만 부르고, 실패하면 멈추고 이유를 남긴다 | Agent SDK provider, `subscription.ts`, `start.ts` | 구현·테스트. 리드 시작 시 Claude를 호출하지 않음. 실제 요청 실패 시 수신을 보류하고 성공하면 다시 수신함. 예약 작업의 과금 확인은 `agent.ts`에서 별도로 수행 |
 | 코드 셀 | 값과 함수가 남는 JavaScript. 파일·네트워크·타이머·여러 명령 동시 실행 | `runtime/pi-lead/cell.ts` | 구현·테스트, 진짜 pi에서 확인 |
 | 예약 작업 실행기 | `run-job`이 OmO 대신 부르는 pi | `runtime/pi-lead/agent.ts` | 구현·테스트, 진짜 pi에서 확인. 작업마다 `~/.dori/cron/state/<작업>.engine`에 `pi`를 적어 켬. `run-job <작업> --dry-run`은 보내지 않고 돌려 봄 |
 | 기억 | 시작할 때 읽기, 저장, 떠올리기. 정리는 예약 작업으로 | `runtime/pi-lead/memory.ts`, `memory-job.ts`, `cron/jobs/lead-memory-extract`, `lead-memory-nightly`, 지금의 기억 저장소 | 구현·테스트, 진짜 pi에서 확인. 뽑기와 합치기의 예약, 저장소 이동은 [전환 문서](cutover.md#기억-정리-예약과-저장소-이동)대로 하며 아직 하지 않음 |

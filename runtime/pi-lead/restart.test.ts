@@ -1,4 +1,4 @@
-// `iyen lead restart` against a real hc core of its own, the real start.ts, inbox and dispatcher. pi, claude and
+// `iyen lead restart` against a real hc core of its own, the real start.ts, inbox and dispatcher. pi and
 // launchctl are stand-ins, and everything lives in a temporary home.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -51,10 +51,6 @@ async function setup(t: TestContext, { turnWait = 30 } = {}) {
   put(".dori/config.json", JSON.stringify({ leadTransport: "pi", leadPi: at("bin/pi"), leadPane: "lead", leadMemory: at("memory"), telegramAlertDryRun: true, agentCommand: ["omo", "{prompt}"] }));
   for (const name of ["IDENTITY", "SOUL", "USER"]) put(`.dori/memory/core/${name}.md`, name);
   put("memory/system/persona.md", "persona");
-  const limits = { type: "rate_limit_event", rate_limit_info: { overageStatus: "rejected" } };
-  put("call.jsonl", `${JSON.stringify(limits)}\n${JSON.stringify({ type: "result", is_error: false, result: "OK" })}`);
-  put("status.json", JSON.stringify({ loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" }));
-  program("claude", 'if [ "$1" = auth ]; then cat "$HOME/status.json"; else cat "$HOME/call.jsonl"; fi');
   program("pi", `exec "${process.execPath}" "${join(FIXTURES, "fake-pi.ts")}" "$@"`);
   program("omo", 'echo omo >> "$HOME/trace"; exec sleep 60');
   program("node", `exec "${process.execPath}" "$@"`);
@@ -203,6 +199,8 @@ test("work in progress reaches the new lead once, finished work does not, and on
   await h.ended();
   const given = (start: string) => h.messages().filter((text) => text.startsWith(start)).length;
   await until("the open item comes back", () => given("[inbox-reminder slack-open 2.") === 1);
+  // The fake Pi logs the reminder before the dispatcher records the delivery receipt.
+  await until("the new delivery is submitted", () => h.status("open") === "submitted");
   await h.inbox("accept", "open");
   await h.inbox("finish", "open");
   const [wake, ...more] = h.items().filter(({ source }) => source === "wake");
@@ -333,7 +331,7 @@ test("iyen with no lead starts the pi lead, never agentCommand, and only one whe
 test("iyen waits for a lead that start-pi is still bringing up", { skip }, async (t) => {
   const h = await setup(t);
   h.ctl("stop");
-  h.put("bin/claude", `#!/bin/sh\nsleep 1\n${h.read("bin/claude").replace("#!/bin/sh\n", "")}`);
+  h.put("bin/pi", `#!/bin/sh\nsleep 1\n${h.read("bin/pi").replace("#!/bin/sh\n", "")}`);
   const starting = h.open("lead", "start-pi");
   await until("the new terminal is there", () => h.terminal()?.state === "live");
   const { code, out, err } = await h.open();
