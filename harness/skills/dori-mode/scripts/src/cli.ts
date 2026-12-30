@@ -28,6 +28,9 @@ const USAGE = `dori <command> [options]
   checkpoints <key>                    read completed steps before resuming remote work
   verify-pr <owner/repo> <num> [--loop N] [--cwd DIR]
                                        check every commit's author/committer email and PR-level tests; print the UI test loop (not run)
+  set-done <key> --done "..." | --add "..."
+                                       replace or extend an open lane's Done line before handing it new work; refused when
+                                       a new signal already passes or cannot be checked
   claim-done [<key>] --evidence TEXT  key defaults to the lane registered for your own session (HC_TERMINAL_ID or HERDR_PANE_ID)
   object-done <key> --reason TEXT [--reason TEXT ...]
   lesson add <key> --rule TEXT --evidence PATH [--cwd DIR]
@@ -71,6 +74,7 @@ const flags = parseArgs({
     title: { type: "string" },
     brief: { type: "string" },
     done: { type: "string" },
+    add: { type: "string", multiple: true },
     thread: { type: "string" },
     model: { type: "string" },
     cwd: { type: "string" },
