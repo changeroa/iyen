@@ -7,7 +7,8 @@
 set -euo pipefail
 H=${LEAD_HOME:-$HOME}
 NAME=${LEAD_NAME:-lead}
-D=$H/.dori
+# The same choice as runtime/home.mjs.
+if [ -n "${IYEN_HOME:-}" ]; then D=$IYEN_HOME; elif [ -f "$H/.iyen/.home" ]; then D=$H/.iyen; else D=$H/.dori; fi
 CODE=$(cd "$(dirname "$0")" && pwd)
 NODE=${LEAD_NODE:-/opt/homebrew/opt/node@24/bin/node}
 [ -x "$NODE" ] || NODE=$(command -v node)

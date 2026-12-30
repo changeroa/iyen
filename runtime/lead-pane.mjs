@@ -1,3 +1,4 @@
+import {iyenHome} from './home.mjs';
 import {execFile} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {stripVTControlCharacters} from 'node:util';
@@ -25,7 +26,7 @@ export function screenState(screen){
 }
 
 // A dispatch line we pasted earlier, or a lane [REPORT] line, whose Enter never landed; safe to submit.
-const ownLeftover=input=>/^(?:Read\/Users\/iyen\/\.dori\/state\/\S+?\.prompt\.txtandfollowitseventinstructions\.)+$/.test(input.replace(/\s+/g,''))
+const ownLeftover=input=>/^(?:Read\/Users\/iyen\/\.(?:dori|iyen)\/state\/\S+?\.prompt\.txtandfollowitseventinstructions\.)+$/.test(input.replace(/\s+/g,''))
  ||/^\[REPORT\] [\w.-]+ \| (?:milestone|blocker|question|done) \| /.test(input)
  ||/^\[QUEUE\] [\w.-]+ 접수 후 미완료 /.test(input);
 
@@ -125,4 +126,4 @@ export function createLeadPane({run=command,hc=hcCommand,settle=()=>delay(200)}=
 
 const lead=createLeadPane();
 export const leadState=lead.leadState;
-export const deliver=(pane,text,options)=>locked('/Users/iyen/.dori/state/lead-pane-'+pane.replace(/[^a-zA-Z0-9-]/g,'_')+'.lock',()=>lead.deliver(pane,text,options));
+export const deliver=(pane,text,options)=>locked(iyenHome()+'/state/lead-pane-'+pane.replace(/[^a-zA-Z0-9-]/g,'_')+'.lock',()=>lead.deliver(pane,text,options));

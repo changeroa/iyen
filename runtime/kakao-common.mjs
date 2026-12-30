@@ -1,7 +1,8 @@
+import {iyenHome} from './home.mjs';
 import {readFile} from 'node:fs/promises';
 import {run} from './slack-common.mjs';
 export {atomic,json,locked} from './slack-common.mjs';
-export const root='/Users/iyen/.dori';
+export const root=iyenHome();
 export const configPath=()=>process.env.DORI_KAKAO_CONFIG??root+'/kakao-runtime.json';
 export async function config(){return JSON.parse(await readFile(configPath(),'utf8'));}
 

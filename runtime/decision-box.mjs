@@ -1,8 +1,9 @@
+import {iyenHome} from './home.mjs';
 import {assertLeadMay} from './lead-mode.mjs';
 import {json,atomic,api,config,secret} from './slack-common.mjs';
 import {readFile} from 'node:fs/promises';
 // Owner's decision checklist pinned in the DM: one section per item (clickable thread link) with its own checkbox; checked state is mirrored to statePath.
-export const statePath='/Users/iyen/.dori/state/decision-box.json';
+export const statePath=iyenHome()+'/state/decision-box.json';
 export const ACTION_ID='decision_box';
 export function blocks(items,checked){
  const done=new Set(checked);

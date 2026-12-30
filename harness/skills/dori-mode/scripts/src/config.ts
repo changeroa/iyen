@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -63,8 +64,12 @@ export type DoriConfig = {
   readonly supervision: SupervisionOptions;
 };
 
+/** The same choice as runtime/home.mjs: ~/.iyen once the move there has written its marker, else ~/.dori. */
+const stateHome = (home: string): string =>
+  process.env["IYEN_HOME"] ?? join(home, existsSync(join(home, ".iyen", ".home")) ? ".iyen" : ".dori");
+
 export const defaultConfig = (home = homedir()): DoriConfig => ({
-  stateDir: join(home, ".dori", "state"),
+  stateDir: join(stateHome(home), "state"),
   laneWorkspace: "",
   workspaces: [],
   ignorePanes: [],
@@ -94,7 +99,7 @@ export const defaultConfig = (home = homedir()): DoriConfig => ({
   },
 });
 
-export const configPath = (): string => process.env["DORI_CONFIG"] ?? join(homedir(), ".dori", "config.json");
+export const configPath = (): string => process.env["DORI_CONFIG"] ?? join(stateHome(homedir()), "config.json");
 
 export const expandHome = (path: string, home = homedir()): string =>
   path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
