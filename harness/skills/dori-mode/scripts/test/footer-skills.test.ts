@@ -37,6 +37,15 @@ test("every lane is told not to open windows the memory limit cannot reach", () 
   for (const text of [...both(true), ...both(false)]) expect(text).toContain("never with --no-parent or --on");
 });
 
+test("the rules of the lane's machine are in its footer, here or on another machine", () => {
+  for (const outbox of [undefined, { tool: "/home/x/.dori/outbox.sh" } as Lane["outbox"]]) {
+    const text = footer({ ...lane, ...(outbox ? { outbox } : {}) }, "lead:p1", {}, "bun cli.ts", undefined, false, [
+      "- rule of this machine",
+    ]);
+    expect(text).toContain("\n- rule of this machine\n");
+  }
+});
+
 test("launching with pi as the agent writes the lines into the brief", async () => {
   using state = {
     ...withState(),

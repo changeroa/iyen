@@ -1,0 +1,5 @@
+#!/bin/sh
+# The work record's command. launchd and cron give a short PATH, so Homebrew's node is tried first.
+node=/opt/homebrew/opt/node@24/bin/node
+[ -x "$node" ] || node=node
+exec "$node" --disable-warning=ExperimentalWarning "$(dirname "$(readlink -f "$0")")/../runtime/work/cli.mjs" "$@"

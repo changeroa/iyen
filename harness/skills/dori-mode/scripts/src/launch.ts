@@ -23,6 +23,7 @@ export type LaunchInput = {
   readonly brief: string;
   readonly agentBrief?: string;
   readonly agent?: string; // what placement chose; a wrapper such as lane-pi hides it
+  readonly rules?: readonly string[]; // footer lines of the machine it runs on
   readonly done: string;
   readonly thread?: string;
   readonly outbox?: NonNullable<Lane["outbox"]>;
@@ -33,7 +34,6 @@ export type LaunchInput = {
 };
 
 export class LaunchError extends Error {}
-
 // The first check is 20 s after start, then the screen and status are re-read every 10 s until `startupWaitSeconds`.
 const FIRST_CHECK_MS = 20_000;
 const RECHECK_MS = 10_000;
@@ -123,7 +123,7 @@ export const prepareLaunch = async (
   return {
     lane: draft,
     warnings: problems.map((problem) => `LESSON_WARNING ${problem}`),
-    preamble: `${renderLessons(lessons)}${BRIEF_START}\n${await renderBrief(originalBrief(await briefFile.text()))}\n${footer(draft, deps.config.leadPane, deps.config.repoIdentities, hostedCli(deps), deps.config.inboxDir ? "inbox" : leadSendArgv(leadKind(deps), deps.config.leadPane), (input.agent ?? basename(deps.config.agentCommand[0] ?? "")) === "pi")}`,
+    preamble: `${renderLessons(lessons)}${BRIEF_START}\n${await renderBrief(originalBrief(await briefFile.text()))}\n${footer(draft, deps.config.leadPane, deps.config.repoIdentities, hostedCli(deps), deps.config.inboxDir ? "inbox" : leadSendArgv(leadKind(deps), deps.config.leadPane), (input.agent ?? basename(deps.config.agentCommand[0] ?? "")) === "pi", input.rules)}`,
   };
 };
 

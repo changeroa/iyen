@@ -6,6 +6,10 @@
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
+    <string>__HOME__/.dori/bin/work-job</string>
+    <string>lead-memory-extract</string>
+    <string>--</string>
+    <string>/bin/bash</string>
     <string>__HOME__/.dori/cron/bin/run-job</string>
     <string>lead-memory-extract</string>
   </array>

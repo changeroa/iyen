@@ -5,6 +5,10 @@
   <key>Label</key><string>com.iyen.dori.bot-overdue</string>
   <key>ProgramArguments</key>
   <array>
+    <string>/bin/bash</string>
+    <string>__HOME__/.dori/bin/work-job</string>
+    <string>bot-overdue</string>
+    <string>--</string>
     <string>__HOME__/.bun/bin/bun</string>
     <string>__HOME__/.dori/bin/bot-overdue.mjs</string>
     <string>--enqueue</string>

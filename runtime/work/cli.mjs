@@ -1,0 +1,213 @@
+// work: the commands of the work record. One JSON answer on stdout; `error` holds the code, and the exit code is then 1.
+// Facts are kept on this machine first, so they work offline. Claims, places and checks need the database: OFFLINE without it.
+import {spawn} from 'node:child_process';
+import {appendFileSync} from 'node:fs';
+import {constants} from 'node:os';
+import {join} from 'node:path';
+import {parseArgs} from 'node:util';
+import {call, disabled, isMain, post, recording, workConfig, workDir} from './client.mjs';
+import {Refused} from './refused.mjs';
+import {cut, hash, who} from './events.mjs';
+import {duration, when} from './when.mjs';
+
+const DB_MS = 2000;
+const env = process.env;
+const need = (values, ...names) => { for (const name of names) if (!values[name]?.trim?.()) throw new Refused('REFUSED', `--${name}이(가) 필요해요`); };
+const pre = (prefix, id) => id.startsWith(prefix) ? id : prefix + id;
+const deadline = (text, code = 'DUE_REQUIRED') => {
+  const at = when(text);
+  if (!at) throw new Refused(code, text ? `시각을 읽을 수 없어요: ${text}` : '--by가 필요해요 (예: 30m, 18:00, 2026-01-31 18:00)');
+  return at;
+};
+const whole = (text, name) => { if (!/^\d+$/.test(text ?? '')) throw new Refused('REFUSED', `--${name}에 번호가 필요해요`); return Number(text); };
+const title = text => { if (Array.from(text).length > 200) throw new Refused('REFUSED', '제목은 200자까지예요. 본문은 넣지 않아요'); return text; };
+const json = (text, name) => { try { return JSON.parse(text); } catch { throw new Refused('REFUSED', `--${name}은(는) JSON이어야 해요`); } };
+const object = (text, name) => { const value = json(text, name); if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Refused('REFUSED', `--${name}은(는) JSON 객체여야 해요`); return value; };
+const iso = text => { const at = new Date(text); if (Number.isNaN(at.getTime())) throw new Refused('REFUSED', `시각을 읽을 수 없어요: ${text}`); return at.toISOString(); };
+const interval = text => { const ms = duration(text); if (!ms) throw new Refused('REFUSED', `길이를 읽을 수 없어요: ${text} (예: 15m, 2h)`); return `${ms / 1000} seconds`; };
+const caller = values => ({run: values.run ?? env.WORK_RUN, terminal: env.HC_TERMINAL_ID, actor: me()});
+const settings = () => { try { return workConfig(); } catch { throw new Refused('OFFLINE', `${workDir()}/config.json이 없어요`); } };
+const me = () => env.WORK_ACTOR ?? who(settings()).actor;
+const strip = body => Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined));
+
+/** `담당: 일 @기한` */
+function next(text) {
+  const [, holder, what, by] = /^\s*([\w:-]+)\s*:\s*(.+?)\s*@\s*([^@]+)$/.exec(text) ?? [];
+  if (!holder) throw new Refused('REFUSED', `--next는 '담당: 일 @기한'이에요: ${text}`);
+  return {kind: 'handoff', title: title(what), holder, due_at: deadline(by)};
+}
+/** An event nobody else names: the same call again within ten minutes is the same event. */
+const fact = (kind, subject, raw, {nth, actor = me()} = {}) => {
+  const body = strip(raw);
+  return {key: `${kind}:${subject}:${nth ?? `${hash([actor, body, who(settings()).node], 12)}.${Math.floor(Date.now() / 600_000)}`}`, kind, subject, actor, at: new Date().toISOString(), body};
+};
+async function record(events, look, shape = () => ({})) {
+  if (disabled()) return {queued: false, disabled: true};
+  if (!recording()) throw new Refused('OFFLINE', '이 기기에서는 기록이 꺼져 있어요');
+  const answer = await post({events, wait: DB_MS, look}, {timeout: DB_MS + 1000});
+  if (!answer) throw new Refused('REFUSED', '이 기기 디스크에 적지 못했어요');
+  if (answer.refused) throw new Refused('REFUSED', answer.refused);
+  const {key} = events.find(e => e.kind !== 'effect.intended') ?? events[0], row = answer.results?.find(r => r.error) ?? answer.results?.[0];
+  const clash = answer.results?.some(r => r.clash) ? {queued: false, error: 'KEY_CLASH', detail: '같은 키에 다른 내용이 이미 있어요'} : {};
+  return {queued: true, key, ...(row?.result ? {result: row.result} : {}), ...(row?.error ? {error: row.error} : {}), ...clash, ...shape(answer.look ?? {})};
+}
+async function command(op, request = {}, timeout = 20_000) {
+  if (disabled()) throw new Refused('OFFLINE', 'disabled');
+  let answer;
+  try { answer = await call({op, ...request}, {timeout}); } catch (error) { throw new Refused('OFFLINE', `workd가 답하지 않아요: ${error.message}`); }
+  if (answer?.error && !answer.key) throw new Refused(answer.error, answer.detail, answer.local ? {local: answer.local} : {});
+  return answer;
+}
+const history = async key => { try { return await command('history', {key}, 1000); } catch { return []; } };
+const placeName = place => /^(merge|deploy|env|login|pr):/.test(place) ? place : pre('merge:', place);
+/** eff:<kind>:<target>:<sha>. The intent goes along when this machine never wrote it, or the result would wait for it. */
+function intent(subject) {
+  const [, kind, target] = /^eff:([^:]+):(.+):[^:]+$/.exec(subject) ?? [];
+  return kind ? fact('effect.intended', subject, {kind, target}, {nth: 1}) : null;
+}
+
+const S = {type: 'string'}, B = {type: 'boolean'}, M = {type: 'string', multiple: true};
+// name: [options, positional names, run]
+export const COMMANDS = {
+  mine: [{who: S, due: S}, [], v => command('mine', {who: v.who ?? me(), due: v.due ? duration(v.due) ?? undefined : undefined})],
+  show: [{}, ['키'], (_, key) => command('show', {key})],
+  open: [{kind: S, title: S, to: S, by: S, ticket: S, source: S, 'accept-by': S, after: S, 'on-decision': S, then: S, key: S}, [], v => {
+    need(v, 'kind', 'title', 'to');
+    const due = deadline(v.by), ob = pre('ob:', v.key ?? `${v.kind}:${hash([v.ticket, v.source, v.title, v.to], 12)}`);
+    return record([fact('ob.open', ob, {kind: v.kind, title: title(v.title), holder: v.to, due_at: due, ticket: v.ticket, source_ref: v.source, accept_by: v['accept-by'],
+      wait_ob: v.after && pre('ob:', v.after), wait_decision: v['on-decision'] && pre('dec:', v['on-decision']), then_next: v.then && json(v.then, 'then')})], {name: 'ob', key: ob}, row => ({ob_id: ob, due_at: row.due_at ?? due}));
+  }],
+  change: [{rev: S, to: S, by: S, 'on-decision': S, after: S, why: S}, ['ob'], (v, ob) => {
+    if (!v.why?.trim()) throw new Refused('WHY_REQUIRED');
+    return record([fact('ob.change', ob, {base_rev: whole(v.rev, 'rev'), holder: v.to, due_at: v.by && deadline(v.by), why: cut(v.why, 300),
+      wait_decision: v['on-decision'] && pre('dec:', v['on-decision']), wait_ob: v.after && pre('ob:', v.after)})], {name: 'ob', key: ob}, row => ({rev: row.rev}));
+  }],
+  claim: [{ttl: S, run: S}, ['ob'], (v, ob) => command('claim', {ob, ...(v.ttl ? {ttl: interval(v.ttl)} : {}), ...caller(v)})],
+  done: [{evidence: S, next: M, terminal: S, epoch: S}, ['ob'], (v, ob) => {
+    if (!v.evidence?.trim()) throw new Refused('EVIDENCE_REQUIRED');
+    return record([fact('ob.done', ob, {evidence: v.evidence, terminal: v.terminal, next: v.next?.map(next), epoch: v.epoch && whole(v.epoch, 'epoch')})], {name: 'done', key: ob}, look => look);
+  }],
+  accept: [{submission: S, evidence: S}, ['ob'], (v, ob) => record([fact('ob.accepted', ob, {submission: whole(v.submission, 'submission'), evidence: v.evidence})], {name: 'done', key: ob}, look => look)],
+  reject: [{submission: S, why: S, by: S}, ['ob'], (v, ob) => {
+    if (!v.why?.trim()) throw new Refused('WHY_REQUIRED');
+    return record([fact('ob.rejected', ob, {submission: whole(v.submission, 'submission'), why: cut(v.why, 300), due_at: v.by && deadline(v.by)})], {name: 'ob', key: ob}, row => ({state: row.state}));
+  }],
+  wait: [{rev: S, 'on-decision': S, after: S, clear: B, why: S}, ['ob'], (v, ob) => {
+    if (!v.why?.trim()) throw new Refused('WHY_REQUIRED');
+    if ([v['on-decision'], v.after, v.clear].filter(Boolean).length !== 1) throw new Refused('REFUSED', '--on-decision, --after, --clear 가운데 하나만 적어 주세요');
+    const on = v.clear ? {wait_decision: null, wait_ob: null} : v.after ? {wait_ob: pre('ob:', v.after)} : {wait_decision: pre('dec:', v['on-decision'])};
+    return record([fact('ob.change', ob, {base_rev: whole(v.rev, 'rev'), why: cut(v.why, 300), ...on})], {name: 'ob', key: ob}, row => ({rev: row.rev}));
+  }],
+  cancel: [{why: S}, ['ob'], (v, ob) => {
+    if (!v.why?.trim()) throw new Refused('WHY_REQUIRED');
+    return record([fact('ob.cancelled', ob, {why: cut(v.why, 300)})], {name: 'ob', key: ob}, row => ({state: row.state}));
+  }],
+  ask: [{key: S, title: S, ticket: S, hold: S, ref: S}, [], async v => {
+    need(v, 'key', 'title');
+    if (me() !== 'iyen') throw new Refused('ONLY_LEAD_ASKS');
+    // This machine's ledger is where every question starts, so a repeat is seen without the database too.
+    const dec = pre('dec:', v.key), past = await history(dec), asked = past.find(e => e.kind === 'decision.asked');
+    if (asked) {
+      const answer = past.findLast(e => e.kind === 'decision.answered')?.body;
+      throw new Refused('ALREADY_ASKED', dec, {decision_id: dec, origin_ref: asked.body.ref ?? null, ...(answer ? {answer: answer.answer, answer_ref: answer.ref} : {})});
+    }
+    const ref = v.ref ?? v.ticket, place = v.hold && placeName(v.hold);
+    return record([fact('decision.asked', dec, {title: title(v.title), ref}, {nth: 1}),
+      ...(place ? [fact('hold.set', `hold:${place}:${dec}`, {resource: place, reason: cut(`답 전에는 금지: ${v.title}`, 200), decision_id: dec}, {nth: 1})] : [])], undefined, () => ({decision_id: dec, origin_ref: ref ?? null, ...(place ? {hold_id: `hold:${place}:${dec}`} : {})}));
+  }],
+  withdraw: [{why: S}, ['dec'], (v, dec) => {
+    if (!v.why?.trim()) throw new Refused('WHY_REQUIRED');
+    return record([fact('decision.withdrawn', pre('dec:', dec), {why: cut(v.why, 300)})]);
+  }],
+  applied: [{revision: S, ref: S}, ['dec'], (v, dec) => { need(v, 'ref'); return record([fact('decision.applied', pre('dec:', dec), {revision: whole(v.revision, 'revision'), ref: v.ref})]); }],
+  answer: [{choice: S, ref: S, revision: S, 'release-hold': B}, ['dec'], async (v, id) => {
+    need(v, 'choice', 'ref');
+    const dec = pre('dec:', id), revision = v.revision ? whole(v.revision, 'revision') : 1;
+    const holds = v['release-hold'] ? await command('holds', {decision: dec}, 1000).catch(() => []) : [];
+    return record([fact('decision.answered', dec, {answer: title(v.choice), ref: v.ref, revision}, {nth: revision, actor: 'owner'}),
+      ...holds.map(hold => fact('hold.released', hold, {ref: v.ref}, {nth: 1}))], {name: 'woke', key: dec}, look => look)
+      .then(answer => answer.error === 'KEY_CLASH' ? {...answer, error: 'STALE_REVISION', detail: `${revision}번째 답이 이미 있어요. 바뀐 답이면 --revision ${revision + 1}`} : answer);
+  }],
+  hold: [{reason: S, decision: S}, ['자리'], (v, name) => {
+    need(v, 'reason');
+    const place = placeName(name), id = `hold:${place}:${Date.now()}`;
+    return record([fact('hold.set', id, {resource: place, reason: cut(v.reason, 200), decision_id: v.decision && pre('dec:', v.decision)}, {nth: 1})], undefined, () => ({hold_id: id}));
+  }],
+  release: [{ref: S}, ['hold'], (v, hold) => { need(v, 'ref'); return record([fact('hold.released', hold, {ref: v.ref}, {nth: 1})], undefined, () => ({hold_id: hold})); }],
+  lease: [{ttl: S, run: S, ob: S}, ['자리'], (v, place) => command('lease', {place: placeName(place), ob: v.ob, ...(v.ttl ? {ttl: interval(v.ttl)} : {}), ...caller(v)})],
+  check: [{pr: S, sha: S}, ['자리', 'token'], (v, place, token) => command('check', {place: placeName(place), token: whole(token, 'token'), change: v.pr && pre('pr:', v.pr), sha: v.sha})],
+  free: [{}, ['자리', 'token'], (_, place, token) => command('free', {place: placeName(place), token: whole(token, 'token')})],
+  settle: [{confirmed: S, failed: B, 'given-up': S}, ['effect'], async (v, effect) => {
+    if ([v.confirmed, v.failed, v['given-up']].filter(Boolean).length !== 1) throw new Refused('REFUSED', '--confirmed <ref>, --failed, --given-up "<까닭>" 가운데 하나만 적어 주세요');
+    const past = await history(effect), intended = past.some(e => e.kind === 'effect.intended') ? null : intent(effect);
+    if (past.some(e => e.kind === 'effect.settled' && e.body.result === 'confirmed') && !v.confirmed) throw new Refused('ALREADY_CONFIRMED', effect);
+    return record([fact('effect.settled', effect, {result: v.failed ? 'failed' : v.confirmed ? 'confirmed' : 'given_up', ref: v.confirmed ?? v['given-up']}), ...(intended ? [intended] : [])].reverse());
+  }],
+  quiet: [{until: S, why: S, run: S}, [], async v => { need(v, 'why'); return record([fact('run.quiet', (await command('run', caller(v))).run, {until: deadline(v.until, 'REFUSED'), why: cut(v.why, 300)})]); }],
+  gate: [{}, ['repo#PR', 'sha'], (_, pr, sha) => command('gate', {change: pre('pr:', pr), sha})],
+  'job-on': [{every: S, to: S, 'used-by': M, title: S, grace: S}, ['이름'], async (v, name) => {
+    need(v, 'every', 'to');
+    const job = pre('sch:', name), body = strip({title: title(v.title ?? name), holder: v.to, every: interval(v.every), grace: v.grace && interval(v.grace), used_by: v['used-by']?.flatMap(x => x.split(',')).map(x => pre('sch:', x))});
+    // Installing the same job again changes nothing.
+    const last = (await history(job)).findLast(e => ['schedule.set', 'schedule.disabled'].includes(e.kind));
+    if (last?.kind === 'schedule.set' && hash(last.body) === hash(body)) return {queued: true, key: last.key, unchanged: true};
+    return record([fact('schedule.set', job, body)]);
+  }],
+  'job-off': [{why: S, 'consumers-checked': B}, ['이름'], (v, name) => {
+    if (!v.why?.trim()) throw new Refused('WHY_REQUIRED');
+    return record([fact('schedule.disabled', pre('sch:', name), {why: cut(v.why, 300), consumers_checked: v['consumers-checked']})]);
+  }],
+  alerts: [{}, [], () => command('alerts')],
+  resolve: [{why: S}, ['기록 키'], (v, key) => { if (!v.why?.trim()) throw new Refused('WHY_REQUIRED'); return command('resolve', {key, why: v.why}); }],
+  result: [{}, ['키'], (_, key) => command('result', {key})],
+  status: [{}, [], () => command('ping')],
+  // For programs whose event has no command of its own: a role bot's bridge, a deploy script.
+  record: [{key: S, actor: S, at: S, body: S}, ['종류', '대상'], (v, kind, subject) => record([{...fact(kind, subject, object(v.body ?? '{}', 'body'), {actor: v.actor ?? me()}), ...(v.key ? {key: v.key} : {}), ...(v.at ? {at: iso(v.at)} : {})}])],
+};
+COMMANDS.event = COMMANDS.record;
+
+/** Runs the command with this terminal as its own and ends as it ended. Recording comes after, and cannot change that. */
+export async function job(name, argv) {
+  const started = new Date().toISOString(), child = spawn(argv[0], argv.slice(1), {stdio: 'inherit'});
+  const pass = ['SIGTERM', 'SIGINT', 'SIGHUP'].map(signal => { const send = () => child.kill(signal); process.on(signal, send); return [signal, send]; });
+  const [code, signal, error] = await new Promise(resolve => { child.once('error', e => resolve([e.code === 'ENOENT' ? 127 : 126, null, e])); child.once('exit', (c, s) => resolve([c, s])); });
+  for (const [name_, send] of pass) process.off(name_, send);
+  if (error) console.error(`work job: ${error.message}`);
+  try {
+    if (recording()) {
+      const subject = pre('sch:', name), ok = code === 0;
+      const detail = signal ? `신호 ${signal}` : `종료 코드 ${code}`;
+      const past = await command('history', {key: subject}, 1000).catch(() => null);
+      // The database keeps a result for an unknown job waiting for ever, so it is only noted here.
+      if (past && !past.some(e => e.kind === 'schedule.set')) appendFileSync(join(workDir(), 'refusals.jsonl'), JSON.stringify({at: started, code: 'SCHEDULE_UNKNOWN', subject}) + '\n', {mode: 0o600});
+      else await post({events: [fact(ok ? 'schedule.ok' : 'schedule.bad', subject, ok ? {} : {detail}, {nth: started})]});
+    }
+  } catch (e) { console.error('work_record_failed ' + e.message); }
+  return signal ? {signal, code: 128 + (constants.signals[signal] ?? 0)} : {code};
+}
+
+export async function main([name, ...rest]) {
+  if (name === 'job') {
+    const split = rest.indexOf('--');
+    if (split !== 1 || !rest[2]) throw new Refused('REFUSED', 'work job <이름> -- <명령>');
+    const end = await job(rest[0], rest.slice(2));
+    if (end.signal) process.kill(process.pid, end.signal);
+    return void (process.exitCode = end.code);
+  }
+  if (!Object.hasOwn(COMMANDS, name ?? '')) throw new Refused('REFUSED', `명령: ${[...Object.keys(COMMANDS), 'job'].join(' ')}`);
+  const [options, names, run] = COMMANDS[name];
+  let parsed;
+  try { parsed = parseArgs({args: rest, options, allowPositionals: true}); } catch (error) { throw new Refused('REFUSED', error.message); }
+  if (parsed.positionals.length !== names.length) throw new Refused('REFUSED', `work ${name} ${names.map(n => `<${n}>`).join(' ')} ${Object.keys(options).map(o => `[--${o}]`).join(' ')}`.trim());
+  const answer = await run(parsed.values, ...parsed.positionals);
+  console.log(JSON.stringify(answer));
+  if (answer.error) process.exitCode = 1;
+}
+if (isMain(import.meta.url)) {
+  try { await main(process.argv.slice(2)); }
+  catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    console.log(JSON.stringify({error: error.code, ...(error.detail ? {detail: error.detail} : {}), ...error.more}));
+    process.exitCode = 1;
+  }
+}

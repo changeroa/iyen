@@ -1,0 +1,65 @@
+#!/bin/bash
+# Runs a scheduled job exactly as before and, when switched on, tells the work ledger how it ended (IYEN-354).
+#   work-job <name> -- <command> [args...]
+# The command is run here, not by `work`, so a missing, failing or hanging `work` cannot stop or change the job. After it
+# ends, `work job <name> -- <a shell that exits with its code>` records schedule.ok or schedule.bad.
+# On: the file ~/.work/jobs-on, or WORK_JOBS=1. WORK_JOBS=0 is off. Off, the command replaces this process.
+# WORK_BIN names the `work` command. macOS runs this with bash 3.2.
+name=${1:-}
+if [ -z "$name" ] || [ "${2:-}" != -- ] || [ $# -lt 3 ]; then echo 'usage: work-job <name> -- <command> [args...]' >&2; exit 64; fi
+shift 2
+on=${WORK_JOBS:-}
+if [ -z "$on" ] && [ -e "${HOME:-}/.work/jobs-on" ]; then on=1; fi
+[ "$on" = 1 ] || exec "$@"
+
+# launchd gives jobs a short PATH without `work` or the node it needs. Only the report sees the longer one.
+report_path=${PATH:-/usr/bin:/bin}:${HOME:-}/.dori/bin:${HOME:-}/.local/bin:${HOME:-}/.bun/bin:/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:/usr/local/bin
+work=${WORK_BIN:-$(PATH=$report_path; command -v work)}
+[ -n "$work" ] || exec "$@"
+
+# Perl starts the command and waits for it: bash's `wait` can report 127 or 255 when a stop signal meets the end of the
+# command. A stop signal is passed on at once, or as soon as the command has a pid. A command killed by a signal ends
+# this process the same way, so launchd and systemd see what they saw before. The mark of a lost result goes away when
+# `work job` runs its command, and comes back when it then answers with another code. `work-jobs.mjs check` lists them.
+exec perl -e '
+my ($mark, $path, $work, $name, @command) = @ARGV;
+my @stops = qw(TERM INT HUP QUIT);
+my ($pid, $early);
+for my $s (@stops) { $SIG{$s} = sub { if ($pid) { kill $s, $pid } else { $early = $s } } }
+$pid = fork;
+defined $pid or exec { $command[0] } @command;
+if (!$pid) {
+  $SIG{$_} = "DEFAULT" for @stops;
+  exec { $command[0] } @command;
+  print STDERR "work-job: $command[0]: $!\n";
+  exit($!{ENOENT} ? 127 : 126);
+}
+kill $early, $pid if $early;
+1 while waitpid($pid, 0) == -1 && $!{EINTR};
+my $signal = $? & 127;
+my $rc = $signal ? 128 + $signal : $? >> 8;
+
+sub lost {
+  my ($dir) = $mark =~ m{^(.*)/};
+  my $parent = $dir =~ s{/[^/]*$}{}r;
+  mkdir $parent; mkdir $dir;
+  my @t = localtime;
+  open(my $out, ">", $mark) or return;
+  printf $out "%04d-%02d-%02dT%02d:%02d:%02d exit %d\n", $t[5] + 1900, $t[4] + 1, @t[3, 2, 1, 0], $rc;
+}
+lost();
+my $report = fork;
+if (defined $report && !$report) {
+  $ENV{PATH} = $path;
+  open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null";
+  alarm($ENV{WORK_JOB_TIMEOUT} || 5);
+  exec { $work } $work, "job", $name, "--", "/bin/sh", "-c", q(rm -f "$1"; exit "$2"), "work-job", $mark, $rc;
+  exit 127;
+}
+if (defined $report) {
+  1 while waitpid($report, 0) == -1 && $!{EINTR};
+  lost() if $? != $rc << 8;
+}
+if ($signal) { $SIG{$_} = "DEFAULT" for @stops; kill $signal, $$; }
+exit $rc;
+' -- "${HOME:-}/.work/jobs-unrecorded/$name" "$report_path" "$work" "$name" "$@"
