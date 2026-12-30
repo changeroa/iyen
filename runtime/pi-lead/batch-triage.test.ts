@@ -109,7 +109,7 @@ async function setup(t: TestContext, cfg: { triageModel?: object; [key: string]:
       const ts = `${clock.now / SECOND}.${id.padStart(6, "0")}`;
       return enqueue({ source: "slack", id, owner: false, user: BOT, channel: "C1", threadTs: "1.1", ts, text: `착수: 일 ${id}`, receivedAt: at, ...more }, dir);
     },
-    boss: (id: string, more: object = {}) => h.add(id, { owner: true, user: "OWNER", text: OWNER_TEXT, ...more }),
+    boss: (id: string, more: object = {}) => h.add(id, { owner: true, principal: true, user: "OWNER", text: OWNER_TEXT, ...more }),
     async at(ms: number) {
       clock.now = T0 + ms;
       await h.tick();
@@ -194,6 +194,16 @@ test("AC2 each item of a batch is the inbox original and is answered and finishe
   await h.at(6 * MIN + 10 * SECOND);
   assert.ok(list(h.dir).every(({ status }) => status === "handled"));
   assert.equal(h.log.length, 2);
+});
+
+test("IYEN-338 in a batch the skill line is on the owner's item only", async (t) => {
+  const h = await backlog(t);
+  await h.at(6 * MIN);
+  const line = "`search_skills`로 찾고";
+  const prompt = (id: string) => readFileSync(join(h.dir, `slack-${id}.json.prompt.txt`), "utf8");
+  assert.equal(prompt("4").split(line).length, 2);
+  for (const id of ["1", "2", "3"]) assert.ok(!prompt(id).includes(line), id);
+  assert.ok(!h.log[1].includes(line));
 });
 
 test("AC3 after a lead restart only the unfinished items of a batch come again", async (t) => {
