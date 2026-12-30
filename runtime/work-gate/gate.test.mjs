@@ -47,7 +47,8 @@ if (verb === 'record') {
   if (subject !== 'effect.intended') say({queued: true, key: 'k', result: 'applied'});
   const key = opt('--key');
   let first; try { first = JSON.parse(fs.readFileSync(effect, 'utf8')); } catch { /* not written yet */ }
-  if (!first) { fs.writeFileSync(effect, JSON.stringify({result: null, key})); say({queued: true, key, result: 'applied'}); }
+  // Like the database: a failed effect that is meant again is open again.
+  if (!first || (first.result === 'failed' && first.key !== key)) { fs.writeFileSync(effect, JSON.stringify({result: null, key})); say({queued: true, key, result: 'applied'}); }
   if (first.key === key) say({queued: true, key, result: 'applied'});
   say({queued: true, key, result: 'conflict:already_intended', error: 'REFUSED'});
 }
@@ -286,7 +287,7 @@ test('deploy', async t => {
   await t.test('asks for the place and the merged commit, not for a pull request', async t => {
     const w = world(t), result = await deploy(w, 'echo out; echo err >&2');
     assert.deepEqual(result, {status: 0, out: 'out\nerr\n'});
-    assert.ok(w.calls().includes(`check deploy:app-prod 7 --sha ${SHA}`));
+    assert.ok(w.calls().includes(`check deploy:app-prod 7 --effect eff:deploy:app-prod:${SHA} --sha ${SHA}`));
     assert.ok(!w.calls().some(line => line.startsWith('gate ')));
     assert.equal(w.effect(effect).result, 'confirmed');
   });
