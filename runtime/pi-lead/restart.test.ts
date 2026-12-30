@@ -515,6 +515,52 @@ for (const [how, run] of [["iyen", "open"], ["iyen lead restart", "restart"]] as
   });
 }
 
+// A start that did not get to register leaves `leadPane` on the dead lead's terminal while a lead runs in `lead`.
+for (const how of ["stop", "restart"] as const) {
+  test(`${how} keeps the shell of a dead attached lead that stayed registered`, { skip }, async (t) => {
+    const h = await setup(t);
+    const attached = newTerminal(h, ATTACH(h.home, "--take-over"));
+    await until(`a lead in the new terminal\n${attached.screen()}`, () => h.lease().epoch > h.first.lease.epoch && alive(h.lease().pid));
+    await until("the attach is over", () => !h.worker());
+    const dead = h.lease();
+    process.kill(dead.pid, "SIGKILL");
+    await until("the command has returned to the shell", () => attached.screen().includes("ENDED"));
+    h.ctl("start");
+    await until(`a lead in the lead terminal\n${h.log()}`, () => h.lease().epoch > dead.epoch && alive(h.lease().pid));
+    assert.equal(readJson(join(h.home, ".dori/config.json")).leadPane, `hc:${attached.address}`);
+    const running = h.lease();
+
+    assert.equal(h.iyen(how).status, 0, h.log());
+    if (how === "restart") {
+      await h.ended();
+      await until(`a new lead\n${h.log()}`, () => h.lease().epoch > running.epoch && alive(h.lease().pid));
+    } else await until("the lead ends", () => !alive(running.pid));
+    assert.equal(JSON.parse(h.hc("get", attached.address, "--json").stdout).state, "live", h.log());
+  });
+}
+
+test("the repository's lead-ctl.sh stops and starts the lead with the checkout's start.ts", { skip }, async (t) => {
+  const h = await setup(t);
+  const ctl = (action: string) => h.sh("/usr/bin/env", `LEAD_NODE=${process.execPath}`, "bash", join(import.meta.dirname, "lead-ctl.sh"), action);
+  const stopped = ctl("stop");
+  assert.equal(stopped.status, 0, stopped.stderr);
+  assert.match(stopped.stdout, /STOPPED lead/);
+  assert.ok(!alive(h.first.lease.pid));
+
+  const preflight = ctl("preflight");
+  assert.equal(preflight.status, 0, preflight.stderr);
+  assert.match(preflight.stdout, /PREFLIGHT_OK/);
+
+  const started = ctl("start");
+  assert.equal(started.status, 0, started.stderr);
+  assert.match(started.stdout, /PI LEAD RUNNING as lead/);
+  assert.ok(alive(h.lease().pid) && h.lease().epoch > h.first.lease.epoch);
+  // The lease holder is pi's stand-in; the program that started it is the terminal's.
+  const ran = h.sh("ps", "-o", "args=", "-p", String(h.terminal().pid)).stdout;
+  assert.ok(ran.includes(join(import.meta.dirname, "start.ts")), ran);
+  assert.equal(ctl("stop").status, 0);
+});
+
 test("attach leaves a living lead alone, and takes over only when told", { skip }, async (t) => {
   const h = await setup(t);
   const before = h.read(".dori/config.json");

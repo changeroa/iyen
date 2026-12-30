@@ -13,15 +13,17 @@ export const LEAD_HALT = join(INBOX_DIR, "lead-halt.json");
 
 export const INBOX_BIN = join(DORI, "bin/inbox");
 
-// Lead lifecycle script: start, stop, preflight. Set IYEN_LEAD_CTL to override the default
-// path for a non-standard checkout (the migration script location is operator-specific).
-export const LEAD_CTL = process.env["IYEN_LEAD_CTL"] ?? join(HOME, "work/iyen-migrate/cutover-lead.sh");
+const PI_LEAD = new URL("../../../../../../runtime/pi-lead/", import.meta.url);
+const piLead = (name: string) => fileURLToPath(new URL(name, PI_LEAD));
 
-export const LEAD_RESTART = fileURLToPath(new URL("../../../../../../runtime/pi-lead/restart.ts", import.meta.url));
+// Lead lifecycle script: start, stop, preflight. It and the lead it starts come from this checkout.
+export const LEAD_CTL = process.env["IYEN_LEAD_CTL"] ?? piLead("lead-ctl.sh");
+/** What the pi lead loads from the checkout, installed there with `bun install`. */
+export const LEAD_DEPENDENCY = piLead("node_modules/pi-claude-subscription/src/index.ts");
 
-export const LEAD_ATTACH = fileURLToPath(new URL("../../../../../../runtime/pi-lead/attach.ts", import.meta.url));
-// The installed copy, the same code the lifecycle script starts.
-export const LEAD_START = process.env["IYEN_LEAD_START"] ?? join(DORI, "runtime/pi-lead/start.ts");
+export const LEAD_RESTART = piLead("restart.ts");
+export const LEAD_ATTACH = piLead("attach.ts");
+export const LEAD_START = process.env["IYEN_LEAD_START"] ?? piLead("start.ts");
 
 export const DISPATCHER_PLIST = join(HOME, "Library/LaunchAgents/com.iyen.dori.lead-dispatcher.plist");
 export const LAUNCHD_DOMAIN = `gui/${process.getuid?.() ?? 501}`;

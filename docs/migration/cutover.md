@@ -90,7 +90,7 @@ OmO와 pi를 동시에 리드로 켜지 않습니다. 순서를 지키면 그 �
 
    ```sh
    N=/opt/homebrew/opt/node@24/bin/node
-   bash ~/work/iyen-migrate/cutover-lead.sh stop
+   iyen lead stop
    $N ~/.dori/bin/lead-memory-move
    ```
 
