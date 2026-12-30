@@ -107,6 +107,9 @@ test('a deploy of unknown result stops another commit from another machine, and 
 
   const lost = await a('app-two', first, 'false'); // ran, failed, and nothing to look it up with: unknown
   assert.equal(lost.status, 76, lost.out);
+  // The place is kept until its time runs out; after that only the open effect stands in the way.
+  const expire = () => db.sql("UPDATE work.resource SET run_id = NULL, until = NULL WHERE resource_id LIKE 'deploy:app-t%'");
+  expire();
   const other = await b('app-two', second, 'true');
   assert.equal(other.status, 75, other.out);
   assert.match(other.out, /deploy_unknown:eff:deploy:app-two:1111/);
@@ -117,6 +120,7 @@ test('a deploy of unknown result stops another commit from another machine, and 
   const again = await a('app-three', first, 'false');
   assert.equal(again.status, 76, again.out);
   assert.equal(result('app-three', first), 'unknown');
+  expire();
   assert.match(db.sql("SELECT string_agg(rule || ' ' || subject, ',') FROM work.problems(clock_timestamp() + interval '5 min') WHERE subject LIKE 'eff:deploy:app-three%'"), /effect_unknown/);
   assert.equal((await b('app-three', first, 'true')).status, 75);
   assert.equal((await b('app-three', second, 'true')).status, 75);
