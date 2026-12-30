@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-
 import type { RuntimeKind, TerminalKind } from "../../../../src/runtime/types.ts";
 import type { SupervisionOptions } from "./supervision-observe.ts";
 import { type CommitIdentity, repoIdentities } from "./verify-pr-check.ts";
@@ -64,7 +63,6 @@ export type DoriConfig = {
   readonly supervision: SupervisionOptions;
 };
 
-/** The same choice as runtime/home.mjs: ~/.iyen once the move there has written its marker, else ~/.dori. */
 const stateHome = (home: string): string =>
   process.env["IYEN_HOME"] ?? join(home, existsSync(join(home, ".iyen", ".home")) ? ".iyen" : ".dori");
 

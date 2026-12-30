@@ -2,12 +2,13 @@
 // this module alone knows their IDs. It loads $IYEN_PRIVATE_DIR (default ~/.dori/private) once per directory and
 // gives the advice that ./index.mjs attaches to each join point. Without that directory every advice passes values
 // through unchanged after one warning, so core keeps running. See docs/ASPECTS.md.
-import {iyenHome} from '../home.mjs';
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {homedir} from 'node:os';
 
-export const privateDir = (env = process.env) => env.IYEN_PRIVATE_DIR || join(iyenHome(), 'private');
+// The same choice as ../home.mjs. This folder is also installed without it, next to the guardrail.
+const stateHome = env => env.IYEN_HOME || join(homedir(), existsSync(join(homedir(), '.iyen/.home')) ? '.iyen' : '.dori');
+export const privateDir = (env = process.env) => env.IYEN_PRIVATE_DIR || join(stateHome(env), 'private');
 
 const warned = new Set();
 function warn(message) {
