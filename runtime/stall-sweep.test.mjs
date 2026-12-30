@@ -132,6 +132,18 @@ test('a turn that ends between the Slack read and the run signal is judged by th
  assert.match(await h.at(30),/without a next owner$/);
 });
 
+test('while the DB watch is on and running a stop goes to its record, and rings again once that watch stops (IYEN-352)',async t=>{
+ const h=setup(t),dir=h.state.replace('/stall-sweep.json',''),was=process.env.WORK_WATCH_CONFIG;
+ process.env.WORK_WATCH_CONFIG=dir+'/watch.json';t.after(()=>{if(was===undefined)delete process.env.WORK_WATCH_CONFIG;else process.env.WORK_WATCH_CONFIG=was;});
+ writeFileSync(dir+'/watch.json','{"mode":"on"}');writeFileSync(dir+'/watch-state.json',JSON.stringify({lastOkAt:new Date(NOW).toISOString()}));
+ assert.equal(await h.at(0),null);
+ assert.equal(await h.at(30),null);
+ const record=readFileSync(dir+'/old-watch.jsonl','utf8').trim().split('\n').map(l=>JSON.parse(l));
+ assert.deepEqual(record.map(r=>[r.source,r.key,r.rang]),[['stall-sweep','IYEN-1',false]]);
+ h.messages.push(post(100,BOT,'하나 더 고쳤습니다.'));
+ assert.ok(await h.at(120));
+});
+
 test('one stop is alerted once; a new post or a new turn makes a new stop',async t=>{
  const h=setup(t);
  assert.ok(await h.at(0));

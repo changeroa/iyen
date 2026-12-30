@@ -1,0 +1,9 @@
+[Unit]
+Description=Tell the lead what the work DB says has stopped
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env node %h/work-watch/runtime/work-watch/watch.mjs
+TimeoutStartSec=170
+UMask=0077
+NoNewPrivileges=yes
