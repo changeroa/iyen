@@ -43,7 +43,19 @@ export function save(dir,item,create=false){
  if(!create){renameSync(tmp,path);return true;}
  try{linkSync(tmp,path);return true;}catch(e){if(e.code==='EEXIST')return false;throw e;}finally{unlinkSync(tmp);}
 }
-export function enqueue(item,dir=inboxDir()){
+// Config `dutyInbox` names the inbox of the duty session. Monitor notices and posts of the bots in `dutyBots` go there.
+// Everything a person wrote, bots that pass on the owner's words, the lead's own wakes, lane reports and the owner's
+// board answers stay with the lead.
+export function forDuty(item,{dutyBots=[]}=settings()){
+ if(classify(item)==='owner'||item.principal||item.qa)return false;
+ if(['slack','slack-dat'].includes(item.source))return dutyBots.includes(item.user);
+ return ['stall','overdue','health','automation-health'].includes(item.source)||/^\[STALL\] /.test(item.text??'');
+}
+function target(item){
+ const {dutyInbox}=settings();
+ return dutyInbox&&forDuty(item)?resolve(dutyInbox.replace(/^~(?=\/)/,homedir())):inboxDir();
+}
+export function enqueue(item,dir=target(item)){
  const at=item.at??item.receivedAt??new Date().toISOString();
  const config=item.config?resolve(item.config):null;
  return save(dir,{...item,config,eventId:eventKey(item),at,receivedAt:item.receivedAt??at,class:classify(item),status:'pending'},true);

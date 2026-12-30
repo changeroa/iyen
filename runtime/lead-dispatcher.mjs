@@ -124,7 +124,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  const publish=async entries=>{
   const live=entries.filter(active),held=live.filter(e=>e.status==='blocked');
   const [primary,steering,...batch]=live.filter(e=>e.status!=='blocked').sort((a,b)=>Number(!!a.steered)-Number(!!b.steered));
-  await atomic(join(dir,'active-event.json'),{...primary,steering,held,...(batch.length&&live.some(e=>e.batchId)?{batch}:{})});
+  await atomic(join(dir,'active-event.json'),{...primary,steering,held,...(batch.length?{batch}:{})});
  };
  async function stuck(e,reason,now){
   const id=e.eventId;
@@ -139,7 +139,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  }
  // A pi lead answers from its session log. Until the log holds the item it stays 'dispatching' and is asked again.
  async function hand(e,others,now,held=[]){
-  const holder=await readLease(dir),path=itemPath(dir,e.eventId),prompt=path+'.prompt.txt',text=instructions(e,path)+past(e);
+  const holder=await readLease(dir),path=itemPath(dir,e.eventId),prompt=path+'.prompt.txt',text=instructions(e,path,past(e));
   await writeFile(prompt,text,{mode:0o600});
   // The session holds the item once; every later delivery is a reminder with a number of its own.
   const attempt=(e.redispatchCount??0)+(e.owed?.count??0)*(MAX_REDISPATCH+1);
@@ -188,7 +188,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  async function submit(e,others,now,held=[]){
   if(link)return hand(e,others,now,held);
   const path=itemPath(dir,e.eventId),prompt=path+'.prompt.txt';
-  await writeFile(prompt,instructions(e,path)+past(e),{mode:0o600});
+  await writeFile(prompt,instructions(e,path,past(e)),{mode:0o600});
   const sending={...e,status:'dispatching',steered:others.length>0,batchId:undefined,alertedAt:undefined,blockedAlertedAt:undefined};
   save(dir,sending);
   await publish([...held,...others,sending]);
@@ -214,7 +214,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  async function handBatch(items,others,now,held){
   const again=items[0].status==='dispatching',batchId=again?items[0].batchId:'batch-'+now+'-'+randomUUID().slice(0,8);
   const holder=link?await readLease(dir):null,text=batchText(batchId,items,dir),at=new Date(now).toISOString();
-  for(const e of items)await writeFile(itemPath(dir,e.eventId)+'.prompt.txt',instructions(e,itemPath(dir,e.eventId))+past(e),{mode:0o600});
+  for(const e of items)await writeFile(itemPath(dir,e.eventId)+'.prompt.txt',instructions(e,itemPath(dir,e.eventId),past(e)),{mode:0o600});
   const sending=items.map(e=>({...e,status:'dispatching',steered:false,batchId,epoch:holder?.epoch,alertedAt:undefined,blockedAlertedAt:undefined}));
   for(const e of sending)save(dir,e);
   await publish([...held,...others,...sending]);
@@ -288,6 +288,19 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   const flowing=current.filter(e=>e.status!=='blocked'),held=current.filter(e=>e.status==='blocked');
   let state;
   const resting=async()=>(state??=monitor?'idle':await leadState(paneId))==='idle';
+  // To a pi lead every owner message goes at once, before triage and batches see it: each on its own, in the order written,
+  // also while the lead works for the owner, since it may be the word to stop that work.
+  const mine=link?pending.filter(e=>e.class==='owner').sort(byPriority):[];
+  if(mine.length){
+   // The lead also works on after finishing an item, so its state counts and not only the open items.
+   const midwork=flowing.length>0||!await resting();
+   for(const e of mine){
+    const given=await hand({...e,midwork},flowing,now,held);
+    if(!active(given))return;
+    flowing.push(given);
+   }
+   return;
+  }
   if(triage.enabled){
    pending=triage.gate(pending,!flowing.length&&await resting(),now,everything);
    if(!pending.length)return;
@@ -299,7 +312,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   // Notices normally wait for an empty queue; one older than noticeMaxWaitMs goes right after owner work so a busy lead cannot starve it.
   const overdue=pending.find(e=>tooLong(e,now));
   const first=pending[0].class!=='owner'&&overdue?overdue:pending[0];
-  // An owner message joins work for others. In a batch that can be more than one item.
+  // On the pane an owner message joins work for others. In a batch that can be more than one item.
   const joins=first.class==='owner'&&(batching||flowing.length===1||flowing.some(e=>e.batchId))&&!flowing.some(e=>e.class==='owner');
   if(flowing.length&&!joins)return;
   if(first.class!=='owner'&&!await resting()){

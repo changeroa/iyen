@@ -1,6 +1,6 @@
 // Starts the pi lead in this terminal:  node runtime/pi-lead/start.ts
 import { execFile, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -67,7 +67,11 @@ export const piArgs = (): string[] => [
   ...["-e", fileURLToPath(new URL("./node_modules/pi-claude-subscription/src/index.ts", import.meta.url))],
 ];
 
-export function leadArgs(): string[] {
+/** With this file the next start opens a new session, which reads the onboarding first. The file is used up by that start. */
+export const freshPath = (): string => join(BASE, "fresh");
+const ONBOARDING = "새 리드 세션이에요. ~/.dori/runtime/ONBOARDING.md를 읽고 순서대로 확인해 주세요. 그 사이 회장님 글이 오면 그 글이 먼저예요.";
+
+export function leadArgs(fresh = false): string[] {
   const extension = (name: string) => ["-e", fileURLToPath(new URL(name, import.meta.url))];
   return [
     ...piArgs(),
@@ -75,11 +79,12 @@ export function leadArgs(): string[] {
     ...["-e", "builtin:mcp"],
     // Loads the tools of a deferred server when the model asks for them.
     ...["-e", "builtin:tool-search"],
-    ...["--session-dir", join(BASE, "sessions"), "--continue"],
-    ...["./extension.ts", "./guardrail.ts", "./prompt.ts", "./wake.ts", "./cell.ts", "./memory.ts", "./tools.ts", "./web.ts"].flatMap(extension),
+    ...["--session-dir", process.env.DORI_LEAD_SESSIONS || join(BASE, "sessions"), ...(fresh ? [] : ["--continue"])],
+    ...["./extension.ts", "./guardrail.ts", "./prompt.ts", "./wake.ts", "./cell.ts", "./memory.ts", "./tools.ts", "./web.ts", "./nudge.ts"].flatMap(extension),
     ...(settings().leadCompaction ? extension("./compaction/index.ts") : []),
     ...(existsSync(HERDR) ? ["-e", HERDR] : []),
     ...["--provider", PROVIDER, "--model", MODEL],
+    ...(fresh ? [ONBOARDING] : []),
   ];
 }
 
@@ -134,9 +139,13 @@ async function start(): Promise<number> {
   await mkdir(join(BASE, "agent"), { recursive: true, mode: 0o700 });
   await atomic(join(BASE, "agent/settings.json"), {
     retry: { enabled: false },
+    // Several owner messages enter the turn together instead of one per turn.
+    steeringMode: "all",
   });
   await atomic(join(BASE, "agent/models.json"), { providers: { [PROVIDER]: { modelOverrides: { [MODEL]: LIMITS } } } });
-  const pi = spawn(path, leadArgs(), { cwd: root, env: { ...env, LEAD_NODE: process.execPath }, stdio: "inherit" });
+  const fresh = existsSync(freshPath());
+  rmSync(freshPath(), { force: true });
+  const pi = spawn(path, leadArgs(fresh), { cwd: root, env: { ...env, LEAD_NODE: process.execPath }, stdio: "inherit" });
   return new Promise((resolve, reject) => pi.once("error", reject).once("exit", (code) => resolve(code ?? 1)));
 }
 
