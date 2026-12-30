@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.iyen.dori.work-feed</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/opt/node@24/bin/node</string>
+    <string>__HOME__/.dori/runtime/work-feed/feed.mjs</string>
+  </array>
+  <!-- Without ~/.work/feed.json it ends with 0 and stays down. -->
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>60</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>__HOME__/.dori/state/work-feed.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/.dori/state/work-feed.log</string>
+</dict>
+</plist>

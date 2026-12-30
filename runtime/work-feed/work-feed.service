@@ -1,0 +1,14 @@
+[Unit]
+Description=Show the board what the work DB says now
+ConditionPathExists=%h/.work/feed.json
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/env node %h/work-feed/runtime/work-feed/feed.mjs
+Restart=on-failure
+RestartSec=60
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
