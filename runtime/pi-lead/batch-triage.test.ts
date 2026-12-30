@@ -154,27 +154,30 @@ async function backlog(t: TestContext, cfg: object = { batch: true }, ask?: Ask)
   await h.at(5 * MIN);
   await command("finish", "slack-0", h.dir);
   h.rest();
+  // The owner's message did not wait with them: it went in alone while the lead worked.
+  await h.at(5 * MIN + 30 * SECOND);
+  await h.finish("slack-4");
   return h;
 }
 
-test("AC1 what waited while the lead worked arrives in one message, the owner's first, then by priority and time", async (t) => {
+test("AC1 the owner's message goes in at once and alone; what else waited arrives in one message, by priority and time", async (t) => {
   const h = await backlog(t);
   enqueue({ source: "health", id: "n1", text: "notice", at: new Date(T0).toISOString() }, h.dir);
-  assert.equal(h.log.length, 1);
-  await h.at(6 * MIN);
   assert.equal(h.log.length, 2);
-  const [first, ...rest] = itemsIn(h.log[1]);
-  assert.equal(first, "slack-4");
-  assert.deepEqual(rest.slice(0, 3), ["slack-1", "slack-2", "slack-3"]);
-  assert.match(rest[3], /^digest-/);
-  assert.equal(rest.length, 4);
+  assert.ok(h.log[1].startsWith("[inbox slack-4]\n") && h.log[1].includes("이것부터 봐 줘"));
+  await h.at(6 * MIN);
+  assert.equal(h.log.length, 3);
+  const items = itemsIn(h.log[2]);
+  assert.deepEqual(items.slice(0, 3), ["slack-1", "slack-2", "slack-3"]);
+  assert.match(items[3], /^digest-/);
+  assert.equal(items.length, 4);
 });
 
 test("AC2 each item of a batch is the inbox original and is answered and finished on its own", async (t) => {
   const h = await backlog(t);
-  const before = ["slack-4", "slack-1", "slack-2", "slack-3"].map((id) => h.get(id));
+  const before = ["slack-1", "slack-2", "slack-3"].map((id) => h.get(id));
   await h.at(6 * MIN);
-  const text = h.log[1];
+  const text = h.log[2];
   for (const item of before) {
     const now = h.get(item.eventId);
     for (const field of ["text", "id", "eventId", "channel", "threadTs", "ts", "at", "receivedAt", "owner", "user", "files"])
@@ -184,16 +187,15 @@ test("AC2 each item of a batch is the inbox original and is answered and finishe
     const prompt = readFileSync(`${path}.prompt.txt`, "utf8");
     assert.ok(prompt.includes(path) && prompt.includes(`inbox accept --event ${item.eventId}`) && prompt.includes(`finish --event ${item.eventId}`));
   }
-  assert.match(text, /1\. slack-4 · owner=true · 2026-01-01 09:04:00 KST · C2 \/ 2\.2 · 첨부 1개/);
-  assert.doesNotMatch(text, /slack-1 · owner/);
+  assert.doesNotMatch(text, /owner=true|slack-4/);
   // Any order, each by itself.
   await h.finish("slack-2");
   await h.at(6 * MIN + 5 * SECOND);
-  assert.deepEqual(["1", "2", "3", "4"].map((id) => h.get(`slack-${id}`).status), ["submitted", "handled", "submitted", "submitted"]);
-  for (const id of ["slack-4", "slack-1", "slack-3"]) await h.finish(id);
+  assert.deepEqual(["1", "2", "3", "4"].map((id) => h.get(`slack-${id}`).status), ["submitted", "handled", "submitted", "handled"]);
+  for (const id of ["slack-1", "slack-3"]) await h.finish(id);
   await h.at(6 * MIN + 10 * SECOND);
   assert.ok(list(h.dir).every(({ status }) => status === "handled"));
-  assert.equal(h.log.length, 2);
+  assert.equal(h.log.length, 3);
 });
 
 test("IYEN-338 in a batch the skill line is on the owner's item only", async (t) => {
@@ -203,7 +205,7 @@ test("IYEN-338 in a batch the skill line is on the owner's item only", async (t)
   const prompt = (id: string) => readFileSync(join(h.dir, `slack-${id}.json.prompt.txt`), "utf8");
   assert.equal(prompt("4").split(line).length, 2);
   for (const id of ["1", "2", "3"]) assert.ok(!prompt(id).includes(line), id);
-  assert.ok(!h.log[1].includes(line));
+  assert.ok(!h.log[2].includes(line));
 });
 
 test("AC3 after a lead restart only the unfinished items of a batch come again", async (t) => {
@@ -266,8 +268,8 @@ test("items that wait their turn in a batch raise one alert at most, not one eac
     await h.at(minute * MIN);
     h.work();
   }
-  assert.equal(itemsIn(h.log[1]).length, 4);
-  assert.deepEqual(h.alerts, ["submitted slack-4"]);
+  assert.equal(itemsIn(h.log[2]).length, 3);
+  assert.deepEqual(h.alerts, ["submitted slack-1"]);
 });
 
 test("AC4 a gathered message is delivered ten minutes after it arrived, also across a dispatcher restart", async (t) => {
@@ -385,8 +387,9 @@ test("AC7 an owner message does not wait for a classification that is still runn
   await h.at(0);
   h.boss("2");
   await h.at(5 * SECOND);
-  assert.deepEqual(itemsIn(h.log[0]), ["slack-2", "slack-1"]);
-  assert.equal(h.triage("1").reason, "woken_together");
+  assert.equal(h.log.length, 1);
+  assert.ok(h.log[0].startsWith("[inbox slack-2]\n"));
+  assert.equal(h.get("slack-1").status, "pending");
 });
 
 test("AC8 gathered messages stay in the inbox as they came, and every input is delivered exactly once", async (t) => {
@@ -481,13 +484,12 @@ test("AC10 every verdict is recorded with id, time, verdict, reason and real del
   h.add("1", { text: "착수: 비밀스러운 본문" });
   await h.at(0);
   await h.at(5 * SECOND);
-  h.boss("2");
-  await h.at(MIN);
-  await h.at(MIN + 5 * SECOND);
-  await h.at(MIN + 10 * SECOND);
-  const delivered = new Date(T0 + MIN + 5 * SECOND).toISOString();
-  const [boss, first] = h.records();
-  assert.deepEqual(boss, { id: "slack-2", mode: "on", verdict: "wake", reason: "owner", at: new Date(T0 + MIN).toISOString(), deliveredAt: delivered });
+  h.ask = async () => ({ probability: 0.9 });
+  h.add("2");
+  for (const s of [0, 5, 10, 15]) await h.at(MIN + s * SECOND);
+  const delivered = new Date(T0 + MIN + 10 * SECOND).toISOString();
+  const [first, woke] = h.records();
+  assert.deepEqual([woke.id, woke.verdict, woke.reason, woke.at, woke.deliveredAt], ["slack-2", "wake", "model", new Date(T0 + MIN).toISOString(), delivered]);
   assert.deepEqual(first, {
     ...{ id: "slack-1", mode: "on", verdict: "hold", reason: "model", probability: 0.05, inputTokens: 100, model: "clef-flash" },
     ...{ at: new Date(T0).toISOString(), released: "woken_together", deliveredAt: delivered },
@@ -501,8 +503,10 @@ test("AC10 every verdict is recorded with id, time, verdict, reason and real del
 
 test("AC10 a delivery the lead accepts or finishes before the next tick is recorded too", async (t) => {
   const h = await setup(t, { batch: true, triage: "on" });
-  h.boss("1");
-  h.boss("2");
+  h.ask = async () => ({ probability: 0.9 });
+  h.add("1");
+  h.add("2");
+  await h.at(0);
   await h.at(0);
   await h.accept("slack-1");
   await h.finish("slack-2");
@@ -520,7 +524,8 @@ test("AC11 messages read again after an outage go out at once, the owner's first
   await h.at(0);
   h.boss("live-boss", { ts: posted(-59) });
   await h.at(5 * SECOND);
-  for (const id of ["slack-live", "slack-live-boss"]) await h.finish(id);
+  // The bot message is gathered for later; the owner's went without it.
+  await h.finish("slack-live-boss");
   await h.at(10 * SECOND);
   const before = h.log.length;
   // The same two under other ids, one under the same id, and two that are new.
@@ -532,8 +537,13 @@ test("AC11 messages read again after an outage go out at once, the owner's first
   await h.at(15 * SECOND);
   await h.at(20 * SECOND);
   assert.equal(h.log.length, before + 1);
-  assert.deepEqual(itemsIn(h.log.at(-1)), ["slack-C1.b", "slack-C1.a"]);
-  assert.match(h.log.at(-1) ?? "", /slack-C1\.b · owner=true · 2026-01-01 08:20:00 KST .*늦게 도착/);
+  assert.ok(h.log.at(-1)?.startsWith("[inbox slack-C1.b]\n"));
+  assert.match(h.log.at(-1) ?? "", /늦게 도착한 글/);
+  await h.finish("slack-C1.b");
+  await h.at(25 * SECOND);
+  await h.at(30 * SECOND);
+  // The bot message follows once the lead is done with the owner.
+  assert.ok(itemsIn(h.log.at(-1)).includes("slack-C1.a") || h.log.at(-1)?.startsWith("[inbox slack-C1.a]\n"));
   assert.equal(h.triage("C1.a").reason, "recovered");
   assert.deepEqual([h.get("slack-C1.again").status, h.get("slack-C1.again").duplicateOf], ["handled", "slack-live"]);
   assert.equal(h.sent.length, 1);
@@ -662,7 +672,7 @@ test("only senders on the list reach the model: what a relay bot passes on is in
   assert.deepEqual(itemsIn(h.log[0]), ["slack-1", "slack-2"]);
 });
 
-test("a batch brings back memory about its items, the owner's first", async (t) => {
+test("a batch brings back memory about its items", async (t) => {
   const h = await setup(t, { batch: true });
   const repo = join(h.dir, "memory");
   await mkdir(repo);
@@ -685,13 +695,13 @@ test("a batch brings back memory about its items, the owner's first", async (t) 
     return [...content.matchAll(/^# .*\/(\w+)\.md$/gm)].map(([, name]) => name);
   };
   for (const id of ["1", "2", "3"]) h.add(id, { text: "nightly backup rotation finished" });
-  h.boss("4", { text: "payment outage again?" });
+  h.add("4", { text: "payment outage again?" });
   await h.at(0);
   assert.ok(h.log[0].startsWith("[inbox batch-"));
   const found = recalled(h.log[0]);
-  assert.equal(found[0], "pay");
+  assert.ok(found.includes("pay"));
   assert.equal(found.length, 3);
-  assert.ok(found.slice(1).every((name) => name.startsWith("log")));
+  assert.ok(found.every((name) => name === "pay" || name.startsWith("log")));
 });
 
 test("a batch nobody accepted comes back in one tick, so an owner message does not wait for each item", async (t) => {
@@ -711,7 +721,11 @@ test("a batch nobody accepted comes back in one tick, so an owner message does n
   assert.deepEqual(ids.map((id) => h.get(id).status), [...Array(5).fill("pending"), "handled"]);
   h.boss("9");
   await h.at(11 * MIN + 5 * SECOND);
-  assert.deepEqual(itemsIn(h.log.at(-1)), ["slack-9", ...ids.slice(0, 5)]);
+  assert.ok(h.log.at(-1)?.startsWith("[inbox slack-9]\n"));
+  await h.finish("slack-9");
+  await h.at(11 * MIN + 10 * SECOND);
+  await h.at(11 * MIN + 15 * SECOND);
+  assert.deepEqual(itemsIn(h.log.at(-1)), ids.slice(0, 5));
 });
 
 test("a broken usage file stops the calls, not the delivery", async (t) => {
@@ -730,8 +744,9 @@ test("a broken usage file stops the calls, not the delivery", async (t) => {
       await h.at(10 * SECOND);
       await h.at(15 * SECOND);
       assert.ok(h.log.some((text) => text.includes("slack-1")), `${triage} ${content}`);
-      for (const { eventId, status } of list(h.dir)) if (status !== "handled") await h.finish(eventId);
+      for (const { eventId, status } of list(h.dir)) if (status !== "handled" && status !== "pending") await h.finish(eventId);
       await h.at(20 * SECOND);
+      for (const { eventId, status } of list(h.dir)) if (status !== "handled" && status !== "pending") await h.finish(eventId);
       h.add("2");
       await h.at(25 * SECOND);
       await h.at(30 * SECOND);
@@ -822,7 +837,7 @@ test("shadow closes no copy of a message: both go out, as with triage off", asyn
   assert.deepEqual([on.log.length, on.copies], [1, 1]);
 });
 
-test("a batch has at most batchSize items, 20 by default, and the owner's are always at the head of the first", async (t) => {
+test("a batch has at most batchSize items, 20 by default; the owner's message goes alone before it", async (t) => {
   for (const [batchSize, size] of [[undefined, 20], [3, 3]]) {
     const h = await setup(t, { batch: true, batchSize });
     const ids = Array.from({ length: size + 2 }, (_, i) => String(i + 1));
@@ -832,17 +847,20 @@ test("a batch has at most batchSize items, 20 by default, and the owner's are al
     h.rest();
     h.boss("99", { at: new Date(T0 + SECOND).toISOString() });
     await h.at(5 * SECOND);
-    const first = itemsIn(h.log[0]);
-    assert.deepEqual(first, ["slack-99", ...ids.slice(0, size - 1).map((id) => `slack-${id}`)]);
+    assert.ok(h.log[0].startsWith("[inbox slack-99]\n"));
+    await h.finish("slack-99");
     await h.at(10 * SECOND);
-    assert.equal(h.log.length, 1);
+    await h.at(12 * SECOND);
+    const first = itemsIn(h.log[1]);
+    assert.deepEqual(first, ids.slice(0, size).map((id) => `slack-${id}`));
     for (const id of first) await h.finish(id);
     await h.at(15 * SECOND);
-    assert.deepEqual(itemsIn(h.log[1]), ids.slice(size - 1).map((id) => `slack-${id}`));
+    await h.at(20 * SECOND);
+    assert.deepEqual(itemsIn(h.log[2]), ids.slice(size).map((id) => `slack-${id}`));
   }
 });
 
-test("owner messages all fit in the first batch, and a notice that waited too long gets a place in it", async (t) => {
+test("owner messages go one by one ahead of the batch, and a notice that waited too long gets a place in it", async (t) => {
   const h = await setup(t, { batch: true, batchSize: 2 });
   h.work();
   for (const id of ["1", "2"]) h.add(id);
@@ -852,9 +870,13 @@ test("owner messages all fit in the first batch, and a notice that waited too lo
   h.rest();
   h.boss("3");
   await h.at(11 * MIN + 5 * SECOND);
-  const [first, second, ...more] = itemsIn(h.log.at(-1));
-  assert.deepEqual([first, more.length], ["slack-3", 0]);
-  assert.match(second, /^digest-/);
+  assert.ok(h.log.at(-1)?.startsWith("[inbox slack-3]\n"));
+  await h.finish("slack-3");
+  await h.at(11 * MIN + 10 * SECOND);
+  await h.at(11 * MIN + 12 * SECOND);
+  const items = itemsIn(h.log.at(-1));
+  assert.equal(items.length, 2);
+  assert.ok(items.some((id) => id.startsWith("digest-")));
   const many = await setup(t, { batch: true, batchSize: 2 });
   many.work();
   many.add("1");
@@ -862,5 +884,5 @@ test("owner messages all fit in the first batch, and a notice that waited too lo
   many.rest();
   for (const id of ["2", "3", "4"]) many.boss(id);
   await many.at(5 * SECOND);
-  assert.deepEqual(itemsIn(many.log[0]), ["slack-2", "slack-3", "slack-4"]);
+  assert.deepEqual(many.log.map((text) => text.split("\n")[0]), ["[inbox slack-2]", "[inbox slack-3]", "[inbox slack-4]"]);
 });

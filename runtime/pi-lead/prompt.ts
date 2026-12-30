@@ -33,7 +33,9 @@ function skillSection(): string {
 /** The Dori mode skill, then the full rules with their private parts so they are read last and win, who the lead is and its memory. A missing rule or core file throws. */
 export function leadSection(): string {
   const core = ["IDENTITY.md", "SOUL.md", "USER.md"].map((name) => readFileSync(join(root, "memory/core", name), "utf8"));
-  return [skillSection(), leadPrompt(readFileSync(RULES, "utf8")), ...core, memorySection(memoryRepo())].join("\n\n");
+  // The duty session is a second lead with an inbox of its own. Its short rules come last and win.
+  const duty = process.env.DORI_DUTY ? [readFileSync(new URL("../DUTY.md", import.meta.url), "utf8")] : [];
+  return [skillSection(), leadPrompt(readFileSync(RULES, "utf8")), ...core, memorySection(memoryRepo()), ...duty].join("\n\n");
 }
 
 export default function prompt(pi: Pick<ExtensionAPI, "on" | "appendEntry">): void {

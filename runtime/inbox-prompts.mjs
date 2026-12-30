@@ -27,7 +27,14 @@ const fromOwner=e=>e.qa!==true&&e.owner===true&&(
  ['slack','slack-dat'].includes(e.source)?e.principal===true:
  e.source==='dui'?e.message!==undefined:
  ['telegram','discord','kakao'].includes(e.source));
-export const instructions=(item,path)=>handling(item,path)+(item.qa===true?'':owe(item.eventId))+(fromOwner(item)?skillLine:'');
+// How the owner wants the lead to work (2026-12-30). LEAD.md says it too, but it is forgotten in the middle of work.
+export const planLine=' 도구를 더 쓰기 전에 회장님께 글부터 보내요. 바로 답할 수 있으면 답을, 아니면 "이렇게 하겠습니다"로 무엇을, 누가(직접이나 레인), 언제까지 할지 보내요. 도구를 다섯 번 넘게 쓸 일, 코드, 웹 검색, 시험, 다른 기기 작업은 레인으로 넘기고 finish해요.';
+export const steerLine=' 하던 일 중에 온 말씀이에요. 하던 일을 멈출지, 방향을 바꿀지, 레인으로 넘길지 먼저 정하고 그 글에 적어 보내요. 답만 보내고 하던 일로 돌아가지 않아요.';
+// The owner's words stand in the message itself, whole and unchanged and last, so nothing has to be opened (or cut) to read them.
+const words=e=>[['회장님 글 전문',e.text],['음성 받아쓰기 전문',e.transcript]].filter(([,text])=>text?.trim()).map(([name,text])=>'\n\n'+name+' ('+text.length+'자):\n'+text).join('')+
+ '\n\n(전문 끝. 첨부와 답장 대상은 위 JSON에 있어요.)';
+const lateLine=' 늦게 도착한 글이에요. 보내신 시각을 보고 아직 유효한지 먼저 확인해요.';
+export const instructions=(item,path,past='')=>handling(item,path)+(item.qa===true?'':owe(item.eventId))+past+(fromOwner(item)?planLine+(item.midwork?steerLine:'')+(item.late||item.recovered?lateLine:'')+skillLine+words(item):'');
 function handling(item,path){
  const {eventId:id,source}=item,e={...item,id};
  const prefix='~/.dori/bin/inbox';

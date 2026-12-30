@@ -108,7 +108,7 @@ test("an owner message steers a busy lead and counts as delivered only once the 
   assert.equal(h.count("1"), 1);
 });
 
-test("an owner message joins work for someone else, but waits behind another owner message", async (t) => {
+test("an owner message joins work for someone else, and also follows another owner message at once", async (t) => {
   const h = await setup(t);
   await h.lead.start();
   h.add("1", false);
@@ -121,7 +121,7 @@ test("an owner message joins work for someone else, but waits behind another own
   assert.equal(h.status("2"), "dispatching");
   h.add("3");
   await h.at(3);
-  assert.equal(h.status("3"), "pending");
+  assert.equal(h.status("3"), "dispatching");
 });
 
 test("other people's messages wait until the lead is idle", async (t) => {
