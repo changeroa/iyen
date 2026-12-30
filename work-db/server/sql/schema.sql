@@ -946,7 +946,7 @@ END $$;
 CREATE VIEW v_open AS
   SELECT ob_id, kind, title, ticket, CASE WHEN state = 'claimed_done' THEN accept_by ELSE holder END AS who, state, due_at, coalesce(wait_decision, wait_ob) AS waits_for, claimed_run, root_id, rev, epoch, report_to, source_ref
   FROM obligation WHERE state IN ('open','claimed_done') ORDER BY due_at;
-CREATE VIEW v_decisions AS SELECT d.*, (SELECT count(*) FROM obligation o WHERE o.wait_decision = d.decision_id) AS blocks FROM decision d WHERE answered_at IS NULL AND withdrawn_at IS NULL;
+CREATE VIEW v_decisions AS SELECT d.*, (SELECT count(*) FROM obligation o WHERE o.wait_decision = d.decision_id AND o.state IN ('open','claimed_done')) AS blocks FROM decision d WHERE answered_at IS NULL AND withdrawn_at IS NULL;
 
 -- ═════════════ 권한: 표는 읽기만, 쓰기는 함수로만
 REVOKE ALL ON ALL TABLES IN SCHEMA work FROM PUBLIC;

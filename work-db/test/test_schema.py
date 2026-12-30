@@ -1,4 +1,4 @@
-"""설계 시험 64개. 임시 DB에서만 돈다: test/run.sh schema"""
+"""설계 시험 65개. 임시 DB에서만 돈다: test/run.sh schema"""
 import json,random,subprocess,concurrent.futures as F,os,time,tempfile,sys
 from db import *
 from spool import Spool
@@ -201,4 +201,5 @@ reset(); sync('node-a',[E(1,'decision.asked','dec:h',dict(title='배포할까요
 w=one("SELECT count(*) FROM work.obligation WHERE wait_decision IS NOT NULL"); a=claim('ob:after'); l=psql("SELECT work.lease_take('deploy:p','run:t','dev')",check=False); f=claim('ob:free')
 sync('node-a',[E(7,'hold.released','hold:ob',dict(ref='승인 글')),E(8,'hold.released','hold:res',dict(ref='승인 글'))]); b=claim('ob:after')
 ok('hold로 막은 뒷일은 질문을 거둬 기다림이 풀려도 잡히지 않고, 막음을 풀어야 잡힌다',w=='0' and 'held: 승인 전 금지' in a[2] and 'held: 승인 전 금지' in l[2] and f[0]==0 and b[0]==0,(w,a[2].strip(),l[2].strip()))
+reset(); sync('node-a',[E(1,'decision.asked','dec:v',dict(title='Q'))]+[E(i,'ob.open',f'ob:v{i}',dict(OB(),wait_decision='dec:v')) for i in (2,3,4,5)]+[E(6,'ob.cancelled','ob:v5',dict(why='그만'))]); ok('v_decisions.blocks는 취소된 일을 빼고 열린 일만 센다',one("SELECT blocks FROM work.v_decisions")=='3',one("SELECT blocks FROM work.v_decisions"))
 print(sum(o for _,o,_ in R),'/',len(R)); sys.exit(any(not o for _,o,_ in R))
