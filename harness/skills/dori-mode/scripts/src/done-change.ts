@@ -29,7 +29,7 @@ export const changeDone = async (
   // Without a signal that is not live yet, the lane would still read as finished.
   if (!fresh.length) throw new DoneChangeError("no new signal: every given signal is already on the Done line");
   const checks = await Promise.all(fresh.map((signal) => checkSignal(signal, deps.run, signalIo(deps, lane))));
-  const refused = checks.filter((check) => check.ok || check.unreached);
+  const refused = checks.filter((check) => check.ok || check.unreached || check.unqueried);
   if (refused.length)
     throw new DoneChangeError(
       refused.map((c) => `${c.ok ? "already passes" : "could not be checked"}: ${c.signal} -> ${c.detail}`).join("\n"),

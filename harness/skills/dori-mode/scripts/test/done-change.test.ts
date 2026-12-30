@@ -97,6 +97,36 @@ test("a lane on a machine that does not answer keeps its Done line", async () =>
   }
 });
 
+test("a new signal whose lookup fails is refused, and one that was answered as not live is taken", async () => {
+  const before = await stored();
+  const answer = (code: number, out: string, err: string) => ({ ...deps(), run: async () => ({ code, out, err }) });
+  const served = (status: number) => ({
+    ...deps(),
+    signalIo: { http: async () => ({ status, headers: {}, body: "" }) },
+  });
+  const down = {
+    ...deps(),
+    signalIo: {
+      http: async () => {
+        throw new Error("ECONNREFUSED");
+      },
+    },
+  };
+  for (const [failing, signal] of [
+    [answer(1, "", "error connecting to api.github.com"), "merged acme/app#2"],
+    [answer(1, "", "error connecting to api.github.com"), "closed acme/app#2"],
+    [answer(1, "", "npm error code ECONNREFUSED"), "published pkg@1.2.3"],
+    [down, "url https://example.test/health"],
+    [served(503), "url https://example.test/health"],
+    [served(429), "url https://example.test/health"],
+  ] as const)
+    await expect(changeDone(failing, lane, { add: [signal] })).rejects.toThrow(`could not be checked: ${signal}`);
+  expect(await stored()).toEqual(before);
+  await changeDone(answer(1, "", "npm error code E404"), lane, { add: ["published pkg@1.2.3"] });
+  await changeDone(served(404), await stored(), { add: ["url https://example.test/health"] });
+  expect((await stored()).done).toBe(`${before.done}; published pkg@1.2.3; url https://example.test/health`);
+});
+
 test("the command refuses an unknown lane and needs exactly one of --done and --add", async () => {
   const config = join(state.dir, "config.json");
   writeFileSync(config, JSON.stringify({ stateDir: state.dir }));
