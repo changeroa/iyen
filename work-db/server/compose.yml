@@ -1,0 +1,38 @@
+# 작업 상태 DB. Langfuse의 compose와 이름, 네트워크, 데이터 폴더를 섞지 않는다.
+name: work-pg
+services:
+  db:
+    image: postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+    container_name: work-pg
+    restart: unless-stopped
+    mem_limit: 4g
+    memswap_limit: 4g
+    cpus: 2
+    shm_size: 256m
+    stop_grace_period: 2m
+    command: ["postgres", "-c", "config_file=/etc/work-pg/postgresql.conf"]
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/superuser
+      # builtin 정렬: 서버(데비안)와 되살리는 기기의 glibc가 달라도 색인 순서가 같다.
+      POSTGRES_INITDB_ARGS: --data-checksums --encoding=UTF8 --locale=C.UTF-8 --locale-provider=builtin --builtin-locale=C.UTF-8
+    secrets: [superuser]
+    ports:
+      # 전용망 주소에만 연다. 비어 있으면 뜨지 않는다.
+      - "${WORK_PG_ADDR:?.env에 전용망 주소를 적어 주세요}:${WORK_PG_PORT:?.env에 포트를 적어 주세요}:5432"
+    volumes:
+      - ./data:/var/lib/postgresql
+      - ./conf:/etc/work-pg:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-h", "/var/run/postgresql", "-U", "postgres"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+networks:
+  default:
+    name: work-pg
+secrets:
+  superuser:
+    file: ./secrets/superuser

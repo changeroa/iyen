@@ -1,0 +1,9 @@
+# accounts.conf로 복사해서 채운다. 저장소에 올리지 않는다. 한 줄이 접속 계정 하나이고, 비밀번호도 하나씩 따로다.
+# 그룹: node(기기의 기록) ops(백업 결과를 적는 기기 몫) backup(복제만) watch(감시) lead(어긋난 기록 닫기) read(현황판)
+# node와 ops는 기기 이름이 있어야 하고, 그 이름으로만 적을 수 있다. 나머지는 -.
+# 계정            그룹    기기 이름   접속 주소      조용해도 되는 시간
+work_node_a       node    node-a      192.0.2.11     3min
+work_node_b       node    node-b      192.0.2.12     3min
+work_node_c       node    node-c      192.0.2.13     3min
+work_backup       backup  -           192.0.2.13     -
+work_backup_log   ops     node-c-ops  192.0.2.13     2days
