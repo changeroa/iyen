@@ -11,8 +11,9 @@ import {pathToFileURL} from 'node:url';
 // seen here. The two documents exist only on the machine.
 // Drop WORKER-SETUP.md from this list once IYEN-321 puts it in the repository.
 export const SKIP=new Set(['LEAD.md','VIDEO-PREUPLOAD.md','WORKER-SETUP.md']);
-// Every other file counts, whatever its extension. Left out are installed packages and what editing leaves behind.
-const checked=name=>!name.startsWith('._')&&name!=='.DS_Store'&&!/\.(bak|orig$|before-)/.test(name);
+// Every other file counts, whatever its extension. Left out are installed packages, what editing leaves behind and
+// what a run writes (logs, the last synced commit).
+const checked=name=>!name.startsWith('._')&&name!=='.DS_Store'&&!/\.(bak|orig$|before-)/.test(name)&&!name.endsWith('.log')&&name!=='last-sha';
 
 export function drift(live,repo){
  const out=[];
