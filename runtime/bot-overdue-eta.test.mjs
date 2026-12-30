@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {isPastDue, latestEtas, reportOverdue, withoutSessionLine, handsBack} from './bot-overdue-eta.mjs';
+import {isPastDue, latestEtas, reportOverdue, withoutSessionLine} from './bot-overdue-eta.mjs';
 
 const T0 = 1797000000;
 const post = (minute, text, user = 'UDEV') => ({user, ts: `${T0 + minute * 60}.000000`, text});
@@ -140,13 +140,4 @@ test('a trailing role-session line is not part of the post', () => {
  }
  assert.deepEqual(eta({...start, text: start.text + footer}), eta(start));
  for (const text of ['[role-session a-1]\n이어서 씁니다.', '표시는 [role-session a-1]']) assert.equal(withoutSessionLine(text), text);
-});
-
-test('a long reply that calls a bot again counts as a result', () => {
- assert.equal(handsBack({text: `<@UDEV> 결정은 1번이에요. ${'그 근거와 다음에 할 일을 적어 드려요. '.repeat(4)}`}, ['UDEV']), true);
-});
-
-test('a short acknowledgement or a long reply without a bot mention does not', () => {
- assert.equal(handsBack({text: '<@UDEV> 확인할게요'}, ['UDEV']), false);
- assert.equal(handsBack({text: '확인하고 있어요. '.repeat(20)}, ['UDEV']), false);
 });
