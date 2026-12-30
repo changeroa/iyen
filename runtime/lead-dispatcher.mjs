@@ -15,6 +15,7 @@ import {tickWakes} from './pi-lead/wake.ts';
 import {haltPath} from './pi-lead/subscription.ts';
 import {receiptsOf} from './outbound.mjs';
 import {createTriage} from './triage.mjs';
+import {noteHanded} from './work/hooks.mjs';
 
 // The digest manifest is published first. Replay membership before selecting pending work,
 // and settle children before the parent so a crash cannot orphan a notice.
@@ -151,6 +152,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   const next=answer==='persisted'?{...sending,status:'submitted',submittedAt:new Date(now).toISOString()}:
    answer==='queued'?sending:e.status==='dispatching'?e:{...e,status:'pending'};
   save(dir,next);
+  void noteHanded([next],dir);
   await publish([...held,...others,next]);
   if(answer!=='persisted'&&answer!=='queued')await stuck(next,'lead_missing',now);
   else if(next.status==='submitted')trackers.delete(e.eventId);
@@ -204,6 +206,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
    {...sending,status:'submitted',submittedAt:new Date(now).toISOString()}:
    {...sending,status:'blocked',reason:'ambiguous_submission'};
   save(dir,next);
+  void noteHanded([next],dir);
   await publish([...held,...others,next]);
   if(result==='busy')await stuck(next,'lead_busy',now);
   else if(next.status==='blocked')await stuck(next,'blocked',now);
@@ -230,6 +233,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   const next=sending.map((e,i)=>given?{...e,status:'submitted',submittedAt:at}:link&&(answer==='queued'||again)?e:
    link||answer==='busy'?{...items[i],status:'pending'}:{...e,status:'blocked',reason:'ambiguous_submission'});
   for(const e of next)save(dir,e);
+  void noteHanded(next,dir);
   await publish([...held,...others,...next]);
   if(given)for(const e of next)trackers.delete(e.eventId);
   else if(!link)for(const e of answer==='busy'?next.slice(0,1):next)await stuck(e,answer==='busy'?'lead_busy':'blocked',now);

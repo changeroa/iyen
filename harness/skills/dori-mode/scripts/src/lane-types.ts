@@ -60,4 +60,6 @@ export type Lane = {
   /** A lane on another machine reports through outbox.ts: the hub's `hc`, the machine's name there, the script the lane runs and the file it writes. */
   readonly outbox?: { readonly hc: string; readonly on?: string; readonly tool: string; readonly path: string };
   readonly receipt?: unknown;
+  /** What `iyen launch --task` said the lane is for; runtime/work names the work by it. */
+  readonly task?: string;
 };

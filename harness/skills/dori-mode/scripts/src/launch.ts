@@ -17,7 +17,7 @@ import { startupFailure } from "./startup-screen.ts";
 import { launchFinished, launchScreen, launchStatus, goallessAgent } from "./launch-finished.ts";
 import { closedMeanwhile } from "./sessions.ts";
 
-export type LaunchInput = {
+export type LaunchInput = Pick<Lane, "outbox" | "task"> & {
   readonly key: string;
   readonly title: string;
   readonly brief: string;
@@ -26,7 +26,6 @@ export type LaunchInput = {
   readonly rules?: readonly string[]; // footer lines of the machine it runs on
   readonly done: string;
   readonly thread?: string;
-  readonly outbox?: NonNullable<Lane["outbox"]>;
   readonly model?: string;
   readonly cwd?: string;
   readonly budget?: BudgetLimits;
@@ -110,6 +109,7 @@ export const prepareLaunch = async (
     openedAt: iso(deps.clock),
     reportProtocol: "jsonl-v1",
     ...(input.outbox ? { outbox: input.outbox } : {}),
+    ...(input.task ? { task: input.task } : {}),
     budget: {
       ...deps.config.supervision.defaults,
       ...deps.config.supervision.lanes?.[input.key],
