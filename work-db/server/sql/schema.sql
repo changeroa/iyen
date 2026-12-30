@@ -706,20 +706,22 @@ CREATE TRIGGER command_append_only BEFORE UPDATE OR DELETE ON command_log FOR EA
 CREATE FUNCTION ttl_ok(p_run text, p_ttl interval) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF coalesce(p_run,'') !~ '\S' OR p_ttl IS NULL OR p_ttl NOT BETWEEN '10 sec' AND '4 hours' THEN RAISE EXCEPTION 'run_and_ttl_required (10초~4시간)' USING ERRCODE = 'AS030'; END IF; END $$;
 
--- 일을 잡는다. 이미 살아 있는 실행이 잡고 있으면 거절. 돌려주는 epoch를 완료 때 함께 낸다.
+-- 일을 잡는다. 이미 살아 있는 실행이 잡고 있거나 그 일에 막음(hold)이 있으면 거절. 돌려주는 epoch를 완료 때 함께 낸다.
 CREATE FUNCTION claim(p_ob text, p_run text, p_ttl interval DEFAULT '15 min', p_now timestamptz DEFAULT clock_timestamp()) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = work, pg_temp AS $$
-DECLARE v bigint; o obligation;
+DECLARE v bigint; o obligation; h hold;
 BEGIN
   p_now := clock(p_now); PERFORM guard(); PERFORM ttl_ok(p_run, p_ttl);
   UPDATE obligation SET claimed_run = p_run, claim_until = p_now + p_ttl, epoch = CASE WHEN claimed_run = p_run THEN epoch ELSE later_ms(epoch) END
-  WHERE ob_id = p_ob AND state = 'open' AND wait_decision IS NULL AND wait_ob IS NULL AND (claimed_run IS NULL OR claimed_run = p_run OR coalesce(claim_until, '-infinity') < p_now
+  WHERE ob_id = p_ob AND state = 'open' AND wait_decision IS NULL AND wait_ob IS NULL AND NOT EXISTS (SELECT FROM hold WHERE resource_id = p_ob AND released_at IS NULL) AND (claimed_run IS NULL OR claimed_run = p_run OR coalesce(claim_until, '-infinity') < p_now
     OR EXISTS (SELECT FROM run WHERE run_id = claimed_run AND ended_at IS NOT NULL)) RETURNING epoch INTO v;
   IF FOUND THEN INSERT INTO command_log (command, subject, run_id, token, until) VALUES ('claim', p_ob, p_run, v, p_now + p_ttl); RETURN v; END IF;
   SELECT * INTO o FROM obligation WHERE ob_id = p_ob;
   IF NOT FOUND THEN RAISE EXCEPTION 'not_found: %', p_ob USING ERRCODE = 'AS010';
   ELSIF o.state <> 'open' THEN RAISE EXCEPTION 'not_open: %', o.state USING ERRCODE = 'AS011';
-  ELSIF o.wait_decision IS NOT NULL OR o.wait_ob IS NOT NULL THEN RAISE EXCEPTION 'waiting: %', coalesce(o.wait_decision, o.wait_ob) USING ERRCODE = 'AS012';
+  ELSIF o.wait_decision IS NOT NULL OR o.wait_ob IS NOT NULL THEN RAISE EXCEPTION 'waiting: %', coalesce(o.wait_decision, o.wait_ob) USING ERRCODE = 'AS012'; END IF;
+  SELECT * INTO h FROM hold WHERE resource_id = p_ob AND released_at IS NULL ORDER BY set_at LIMIT 1;
+  IF FOUND THEN RAISE EXCEPTION 'held: % (%)', h.reason, h.hold_id USING ERRCODE = 'AS020';
   ELSE RAISE EXCEPTION 'claimed_by: % until %', o.claimed_run, o.claim_until USING ERRCODE = 'AS013'; END IF;
 END $$;
 
@@ -853,9 +855,16 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = work, pg_temp AS $$
     WITH RECURSIVE w(id, n) AS (SELECT c.wait_ob, 1 UNION ALL SELECT o.wait_ob, n + 1 FROM w JOIN live o ON o.ob_id = w.id WHERE o.wait_ob IS NOT NULL AND n < 30 AND w.id <> c.ob_id) SELECT FROM w WHERE id = c.ob_id)
   UNION ALL  -- 다른 일을 기다리며 기한을 하루 넘김(서로 기다리는 고리도 여기서 드러난다)
   SELECT 'wait_overdue', ob_id, ep(due_at), 'iyen', k.due_at, '하루 넘게 다른 일을 기다려요: ' || k.title || ' ← ' || k.wait_ob FROM known k WHERE k.wait_ob IS NOT NULL AND k.due_at < p_now - interval '1 day'
+  UNION ALL  -- 답을 기다리는 일이 기한을 하루 넘김. 질문 하나에 알림 하나로 묶고, 여쭌 이연이에게만 알린다
+  SELECT 'wait_overdue', d.decision_id, '1', 'iyen', min(l.due_at), '답을 기다리다 기한을 하루 넘긴 일 ' || count(*) || '건: ' || d.title || ' (' || d.decision_id || '). 가장 오래된 것: ' || (array_agg(l.title || ' (' || l.ob_id || ')' ORDER BY l.due_at))[1]
+    FROM live l JOIN decision d ON d.decision_id = l.wait_decision WHERE l.due_at < p_now - interval '1 day' GROUP BY d.decision_id, d.title
   UNION ALL  -- 실행이 끝났는데 일은 열려 있고 이어받은 실행이 없음
   SELECT 'run_ended_open', r.run_id, '1', 'iyen', r.ended_at, r.run_id || ' 이(가) ' || r.outcome || '(으)로 끝났는데 일이 열려 있어요: ' || o.title FROM run r JOIN live o ON o.ob_id = r.ob_id
     WHERE r.ended_at < p_now - interval '1 min' AND r.outcome <> 'handed' AND o.state = 'open' AND NOT EXISTS (SELECT FROM run n WHERE n.ob_id = r.ob_id AND n.started_at > r.started_at)
+  UNION ALL  -- 넘기고 끝났는데(handed) 10분 동안 새 실행도 담당 변경도 없음
+  SELECT 'run_handed_open', r.run_id, '1', 'iyen', r.ended_at, r.run_id || ' 이(가) 넘기고 끝났는데 10분 넘게 이어받은 이가 없어요: ' || o.title FROM run r JOIN live o ON o.ob_id = r.ob_id
+    WHERE r.ended_at < p_now - interval '10 min' AND r.outcome = 'handed' AND o.state = 'open' AND NOT EXISTS (SELECT FROM run n WHERE n.ob_id = r.ob_id AND n.started_at > r.started_at)
+      AND NOT EXISTS (SELECT FROM event e JOIN event_result x USING (event_id) WHERE e.subject = r.ob_id AND e.kind = 'ob.change' AND e.body->>'holder' IS NOT NULL AND e.occurred_at >= r.ended_at AND x.result = 'applied')
   UNION ALL  -- 늘 떠 있어야 하는 것이 끝난 채로 새 실행이 없음
   SELECT 'service_down', r.service, r.run_id, CASE WHEN r.actor_id = 'iyen' THEN 'owner' ELSE 'iyen' END, r.ended_at, r.service || ' 이(가) 꺼진 채예요 (' || r.outcome || ')' FROM run r
     WHERE r.service IS NOT NULL AND r.ended_at < p_now - interval '2 min' AND r.outcome <> 'retired' AND NOT EXISTS (SELECT FROM run n WHERE n.service = r.service AND n.started_at > r.started_at)
@@ -937,7 +946,7 @@ END $$;
 CREATE VIEW v_open AS
   SELECT ob_id, kind, title, ticket, CASE WHEN state = 'claimed_done' THEN accept_by ELSE holder END AS who, state, due_at, coalesce(wait_decision, wait_ob) AS waits_for, claimed_run, root_id, rev, epoch, report_to, source_ref
   FROM obligation WHERE state IN ('open','claimed_done') ORDER BY due_at;
-CREATE VIEW v_decisions AS SELECT d.*, (SELECT count(*) FROM obligation o WHERE o.wait_decision = d.decision_id) AS blocks FROM decision d WHERE answered_at IS NULL AND withdrawn_at IS NULL;
+CREATE VIEW v_decisions AS SELECT d.*, (SELECT count(*) FROM obligation o WHERE o.wait_decision = d.decision_id AND o.state IN ('open','claimed_done')) AS blocks FROM decision d WHERE answered_at IS NULL AND withdrawn_at IS NULL;
 
 -- ═════════════ 권한: 표는 읽기만, 쓰기는 함수로만
 REVOKE ALL ON ALL TABLES IN SCHEMA work FROM PUBLIC;

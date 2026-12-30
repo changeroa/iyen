@@ -1,4 +1,4 @@
-"""설계 시험 59개. 임시 DB에서만 돈다: test/run.sh schema"""
+"""설계 시험 65개. 임시 DB에서만 돈다: test/run.sh schema"""
 import json,random,subprocess,concurrent.futures as F,os,time,tempfile,sys
 from db import *
 from spool import Spool
@@ -179,4 +179,27 @@ reset(); sync('node-a',[E(1,'ob.open','ob:t',OB())]); one("SELECT work.lease_tak
 D(f"pg_dump -Fc aw > {SOCK}/b.dump"); n_=__import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat(); h=[E(2,'ob.change','ob:t',dict(holder='po',base_rev=1,why='옮김'),at=n_)]; sync('node-a',h); tk=int(one("SELECT work.claim('ob:t','run:new')")); h+=[E(3,'ob.claimed','ob:t',dict(run='run:new',epoch=tk,until='2027-01-01T00:00:00Z'))]; sync('node-a',h[1:]); one("SELECT work.watch(now()+interval '3 days')")
 D(f"dropdb --force aw && createdb aw && pg_restore -d aw {SOCK}/b.dump"); one("SELECT count(*) FROM work.after_restore()"); one("SELECT work.watch(now()+interval '3 days')"); q0=one("SELECT count(*) FROM work.alert_take('w')"); sync('node-a',h); r=sync('node-a',[E(4,'ob.done','ob:t',dict(evidence='ok',terminal='끝',epoch=tk),actor='po')]); ok('담당을 바꾼 뒤 잡은 일도 되살린 뒤 정상 완료되고, 되살리는 동안에는 알림을 보내지 않는다','applied' in r and q0=='0',(r.strip(),q0))
 reset(); T=lambda h,m=0:f'2026-12-29T{h:02d}:{m:02d}:00Z'; sync('node-a',[E(1,'decision.asked','dec:q',dict(title='Q'),at=T(1)),E(2,'decision.answered','dec:q',dict(answer='a',ref='a'),actor='owner',at=T(2)),E(3,'decision.answered','dec:q',dict(answer='b',ref='b',revision=2),actor='owner',at=T(4)),E(4,'ob.open','ob:old',dict(OB(),decision_id='dec:q'),at=T(3))]); a=one("SELECT count(*) FROM work.problems() WHERE rule='decision_unapplied'"); sync('node-a',[E(5,'schedule.set','sch:y',dict(title='old',holder='dev',next_due_at=T(1)),at=T(0)),E(6,'schedule.set','sch:y',dict(title='new',holder='dev',next_due_at=T(9)),at=T(5)),E(7,'schedule.ok','sch:y',{},at=T(1))]); ok('늦게 온 옛 후속 일이나 옛 예약의 성공이 새 것의 감시를 끄지 않는다',a=='1' and one("SELECT disabled_at IS NULL FROM work.schedule")=='t')
+# 13 기다림과 이어받기 (IYEN-352, IYEN-354)
+PR=lambda rule,at,cols="subject||'|'||notify||'|'||message":one(f"SELECT {cols} FROM work.problems('{at}') WHERE rule='{rule}' ORDER BY subject").splitlines()
+reset(); sync('node-a',[E(1,'decision.asked','dec:w',dict(title='고를 것')),E(2,'decision.asked','dec:z',dict(title='다른 것'))]+[E(i,'ob.open',f'ob:w{i}',dict(OB(f'막힌 일{i}'),wait_decision='dec:w')) for i in (3,4,5)]+[E(6,'ob.open','ob:z',dict(OB(),wait_decision='dec:z',due_in='9 days'))])
+a=PR('wait_overdue','2026-12-30T00:59:00Z'); b=PR('wait_overdue','2026-12-31T01:00:00Z')
+ok('답을 기다리다 기한을 이틀 넘긴 일 3건은 질문 하나에 알림 하나로 이연이에게 가고, 기한 전이면 울리지 않는다',a==[] and len(b)==1 and b[0].startswith('dec:w|iyen|') and '3건' in b[0],(a,b))
+one("SELECT work.watch('2026-12-31T01:00Z')"); sync('node-a',[E(7,'ob.cancelled','ob:w3',dict(why='그만'))]); one("SELECT work.watch('2027-01-03T01:00Z')"); c=one("SELECT count(*)||'/'||count(cleared_at) FROM work.alert WHERE rule='wait_overdue'")
+sync('node-a',[E(8,'decision.answered','dec:w',dict(answer='가',ref='r'),actor='owner')]); ok('막힌 일이 줄거나 날이 지나도 같은 질문으로 다시 알리지 않고, 답이 오면 풀린다',c=='1/0' and PR('wait_overdue','2027-01-03T01:00:00Z')==[],c)
+reset(); T=lambda m:f'2026-12-29T00:{m:02d}:00Z'
+sync('node-a',[x for i,k in enumerate(('none','run','holder','before','due','killed')) for x in (E(3*i+1,'ob.open',f'ob:{k}',OB(k,h='dev')),E(3*i+2,'run.started',f'run:{k}',dict(kind='lane',ob_id=f'ob:{k}'),actor='dev',at=T(1)),E(3*i+3,'run.ended',f'run:{k}',dict(outcome='killed' if k=='killed' else 'handed'),actor='dev',at=T(10)))])
+sync('node-b',[E(1,'run.started','run:next',dict(kind='lane',ob_id='ob:run'),actor='dev',at=T(19)),E(2,'ob.change','ob:holder',dict(base_rev=1,holder='po',why='넘김'),at=T(19)),E(3,'ob.change','ob:before',dict(base_rev=1,holder='po',why='넘김'),at=T(5)),E(4,'ob.change','ob:due',dict(base_rev=1,due_at=T(59),why='기한만'),at=T(12)),E(5,'ob.change','ob:none',dict(base_rev=9,holder='po',why='반영 안 됨'),at=T(12))])
+a=PR('run_handed_open',T(20),'subject'); b=PR('run_handed_open','2026-12-29T00:20:01Z',"subject||'|'||notify"); k=PR('run_ended_open',T(20),'subject')
+ok('handed로 끝난 뒤 10분 동안 새 실행도 담당 변경도 없으면 알린다(기한만 바꾼 것, 끝나기 전의 변경, 반영 안 된 변경은 이어받은 것이 아니다)',a==[] and b==['run:before|iyen','run:due|iyen','run:none|iyen'] and k==['run:killed'],(a,b,k))
+# 뒷일 규칙(README 7절): 성공해야 하는 뒷일은 then_next, 승인 전 금지는 hold
+claim=lambda o:psql(f"SELECT work.claim('{o}','run:t')",check=False)
+reset(); nx=dict(ob_id='ob:next',kind='deploy',title='배포',holder='dev',due_in='1 hour')
+sync('node-a',[E(1,'ob.open','ob:first',dict(OB(),then_next=[nx])),E(2,'ob.cancelled','ob:first',dict(why='그만'))]); a=claim('ob:next'); one("SELECT work.heal()"); n=one("SELECT count(*) FROM work.obligation WHERE ob_id='ob:next'")
+sync('node-a',[E(3,'ob.open','ob:first2',dict(OB(),then_next=[nx])),E(4,'ob.done','ob:first2',dict(evidence='x'))]); b=claim('ob:next')
+ok('then_next로 연 뒷일은 앞일이 취소되면 생기지 않아 잡을 수 없고, 성공하면 열려 잡힌다','not_found' in a[2] and n=='0' and b[0]==0,(a[2].strip(),b[2].strip()))
+reset(); sync('node-a',[E(1,'decision.asked','dec:h',dict(title='배포할까요')),E(2,'hold.set','hold:ob',dict(resource='ob:after',reason='승인 전 금지',decision_id='dec:h')),E(3,'hold.set','hold:res',dict(resource='deploy:p',reason='승인 전 금지',decision_id='dec:h')),E(4,'ob.open','ob:after',dict(OB(),wait_decision='dec:h')),E(5,'ob.open','ob:free',dict(OB(),wait_decision='dec:h')),E(6,'decision.withdrawn','dec:h',dict(why='거둠'))]); one("SELECT work.heal()")
+w=one("SELECT count(*) FROM work.obligation WHERE wait_decision IS NOT NULL"); a=claim('ob:after'); l=psql("SELECT work.lease_take('deploy:p','run:t','dev')",check=False); f=claim('ob:free')
+sync('node-a',[E(7,'hold.released','hold:ob',dict(ref='승인 글')),E(8,'hold.released','hold:res',dict(ref='승인 글'))]); b=claim('ob:after')
+ok('hold로 막은 뒷일은 질문을 거둬 기다림이 풀려도 잡히지 않고, 막음을 풀어야 잡힌다',w=='0' and 'held: 승인 전 금지' in a[2] and 'held: 승인 전 금지' in l[2] and f[0]==0 and b[0]==0,(w,a[2].strip(),l[2].strip()))
+reset(); sync('node-a',[E(1,'decision.asked','dec:v',dict(title='Q'))]+[E(i,'ob.open',f'ob:v{i}',dict(OB(),wait_decision='dec:v')) for i in (2,3,4,5)]+[E(6,'ob.cancelled','ob:v5',dict(why='그만'))]); ok('v_decisions.blocks는 취소된 일을 빼고 열린 일만 센다',one("SELECT blocks FROM work.v_decisions")=='3',one("SELECT blocks FROM work.v_decisions"))
 print(sum(o for _,o,_ in R),'/',len(R)); sys.exit(any(not o for _,o,_ in R))
