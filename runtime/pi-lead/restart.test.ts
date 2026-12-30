@@ -496,6 +496,25 @@ test("attach from a new terminal registers it everywhere, starts the lead there 
   await until("the attached lead ends", () => !alive(lead));
 });
 
+for (const [how, run] of [["iyen", "open"], ["iyen lead restart", "restart"]] as const) {
+  test(`${how} keeps the shell left in the terminal of an attached lead that died`, { skip }, async (t) => {
+    const h = await setup(t);
+    const attached = newTerminal(h, ATTACH(h.home, "--take-over"));
+    await until(`a lead in the new terminal\n${attached.screen()}`, () => h.lease().epoch > h.first.lease.epoch && alive(h.lease().pid));
+    await until("the attach is over", () => !h.worker());
+    const dead = h.lease();
+    process.kill(dead.pid, "SIGKILL");
+    await until("the command has returned to the shell", () => attached.screen().includes("ENDED"));
+
+    if (run === "open") assert.equal((await h.open()).code, 0, h.log());
+    else assert.equal(h.iyen("restart").status, 0, h.log());
+    await until(`a lead again\n${h.log()}`, () => h.lease().epoch > dead.epoch && alive(h.lease().pid));
+    await h.ended();
+    assert.equal(JSON.parse(h.hc("get", attached.address, "--json").stdout).state, "live", h.log());
+    assert.equal(h.terminal().name, "lead", h.log());
+  });
+}
+
 test("attach leaves a living lead alone, and takes over only when told", { skip }, async (t) => {
   const h = await setup(t);
   const before = h.read(".dori/config.json");

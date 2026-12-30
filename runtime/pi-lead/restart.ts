@@ -160,10 +160,20 @@ async function turnEnd(inbox: string): Promise<void> {
   say("the turn did not end in time; stopping anyway");
 }
 
+/**
+ * The terminal the control script is told to stop, which it also closes. An attached lead runs in a terminal of another
+ * name, but only while a lead lives: otherwise that terminal may hold nothing but the owner's shell.
+ */
+async function stopTarget(): Promise<{ name: string; address?: string }> {
+  const attached = leadTarget();
+  const here = attached !== NAME && (settings().leadTransport !== "pi" || (await leadLives()));
+  const found = here ? await terminal(attached) : null;
+  return found?.state === "live" ? { name: attached, address: found.address } : { name: NAME };
+}
+
 /** Returns what is in the way of a new lead. The script may give up after the lead has ended; then it is asked once more. */
 async function stop(ctl: string, inbox: string): Promise<string | null> {
-  // An attached lead runs in a terminal of another name, and the script stops the one it is told.
-  const target = (await terminal(leadTarget()))?.state === "live" ? leadTarget() : NAME;
+  const { name: target } = await stopTarget();
   for (let i = 0; i < 2; i++) {
     await control(ctl, "stop", STOP_MS, { LEAD_NAME: target });
     if (await lives(await readLease(inbox))) return "리드가 멈추지 않아 새로 시작하지 않았어요";
@@ -174,12 +184,8 @@ async function stop(ctl: string, inbox: string): Promise<string | null> {
 
 /** `iyen lead stop`: the script stops and closes the terminal it is told, so an attached lead's has to be named. */
 async function stopLead(ctl: string): Promise<void> {
-  const attached = leadTarget();
-  // Only while a lead lives: otherwise that terminal may hold nothing but the owner's shell.
-  const here = attached !== NAME && (settings().leadTransport !== "pi" || (await leadLives()));
-  const found = here ? await terminal(attached) : null;
-  const target = found?.state === "live" ? attached : NAME;
-  if (target !== NAME) console.log(`attach한 리드 창 hc:${found?.address}의 리드를 멈추고 창을 닫아요`);
+  const { name: target, address } = await stopTarget();
+  if (target !== NAME) console.log(`attach한 리드 창 hc:${address}의 리드를 멈추고 창을 닫아요`);
   process.exitCode = spawnSync("bash", [ctl, "stop"], { env: { ...process.env, LEAD_NAME: target }, stdio: "inherit" }).status ?? 1;
   if (process.exitCode === 0 && settings().leadTransport === "pi" && (await leadLives())) throw new Error("리드가 아직 돌고 있어요");
 }
