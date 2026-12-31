@@ -1,0 +1,22 @@
+#!/bin/bash
+# hc through oracle-1, which knows the worker machines. No credentials are read here.
+# Source: operator's ~/.dori/bin/hc-oracle, IYEN-402 (2026-12-31).
+host=${HC_ORACLE_HOST:-oracle-1}
+remote=${HC_ORACLE_COMMAND:-herdr-core}
+case "$host" in -*) echo 'invalid hc oracle host' >&2; exit 64 ;; esac
+q="'\\''"
+cmd="'${remote//\'/$q}'"
+for a in "$@"; do cmd="$cmd '${a//\'/$q}'"; done
+base=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=1)
+control=(-o ControlMaster=no -o ControlPath=none)
+# Establish/reuse a master without executing any work. If multiplexing is unavailable,
+# execute the work once on a fresh connection. Never retry a possibly executed command.
+if [ -d "$HOME/.ssh" ] && [ -w "$HOME/.ssh" ]; then
+  socket=$HOME/.ssh/cm-hc-%C
+  if ssh -O check -S "$socket" "${base[@]}" "$host" >/dev/null 2>&1 ||
+    ssh -fNT "${base[@]}" -o ControlMaster=auto -o "ControlPath=$socket" -o ControlPersist=15m "$host" </dev/null >/dev/null 2>&1; then
+    # ControlMaster=no still uses a live master, but falls back without creating a socket.
+    control=(-o ControlMaster=no -o "ControlPath=$socket")
+  fi
+fi
+exec ssh -T "${base[@]}" "${control[@]}" "$host" "$cmd"

@@ -58,7 +58,7 @@ const identityLines = (identities: DoriConfig["repoIdentities"]): string[] =>
 
 // Every lane window has its own memory limit, found through the window it was opened from (IYEN-297).
 const WINDOW_LINE =
-  "- Open helper terminals only with a plain hc run from your own window: never with --no-parent or --on. The memory limit does not reach windows opened that way.";
+  '- Open helper terminals only with a plain hc run from your own window: never with --no-parent or --on. Include --label "dori.parent=$HC_TERMINAL_ID", --label "dori.lane=<the Key above>", --label "dori.managed=1" and the parent window\'s herdr.space label (replace the Key placeholder with your actual lane key). These labels preserve helper ownership and let routine helper status wait in the inbox. The memory limit does not reach windows opened without the parent.';
 
 // pi has no skill habit of its own: its lanes are told to search Skillar first and to say what they used (IYEN-290).
 const skillLines = (piLane: boolean): string[] =>

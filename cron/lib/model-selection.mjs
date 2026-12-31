@@ -50,7 +50,12 @@ async function locked(root,fn){
      catch(e){if(!['ENOENT','ENOTEMPTY','EEXIST'].includes(e.code))throw e;}
     }
     if(expired)throw new Error('model_selection_busy: no agent started');
-    if(!changed)await new Promise(resolve=>{wake=resolve;});
+    if(!changed)await new Promise(resolve=>{
+     // Filesystem watchers may coalesce the final unlock with an earlier change. Recheck the atomic mkdir as a
+     // bounded fallback; a missed notification must not stall all subscription candidates until the 2-minute deadline.
+     const timer=setTimeout(resolve,100);
+     wake=()=>{clearTimeout(timer);resolve();};
+    });
    }
   }
   await writeFile(join(lock,owner),'',{flag:'wx',mode:0o600});
@@ -77,9 +82,10 @@ export function recognizeFailure(text,now=Date.now()){
    if(at<now-180*86400000)at=Date.UTC(++year,month,Number(reset[2]),hour-9,Number(reset[4]||0));
    if(at>now)until=at;
   }
- }else if(/unauthorized|authentication|invalid.*token|refresh_failed|401\b|403\b/i.test(text))cause='authentication_failed';
+ }else if(/unauthorized|authentication|invalid.*token|invalid_grant|OAuth login unavailable|refresh_failed|401\b|403\b/i.test(text))cause='authentication_failed';
  else if(/timeout|timed out/i.test(text))cause='probe_timeout';
  else if(/rate_limit|rate limit|429\b/i.test(text))cause='rate_limited';
+ else if(/fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|connection (?:refused|reset)|could not (?:resolve|connect)|failed to (?:connect|resolve)|name (?:resolution|lookup) failed/i.test(text))cause='connection_unavailable';
  return {cause,until};
 }
 
@@ -111,6 +117,8 @@ export function probeModel(model,omo=process.env.DORI_OMO_BIN||'/Users/iyen/.loc
  });
 }
 
+const confirmedBlock=cause=>['authentication_failed','usage_exhausted','rate_limited'].includes(cause);
+
 export async function selectModel({root,candidates,override='',now=Date.now(),probe=probeModel}){
  return locked(root,async()=>{
   const file=join(root,'model-selection.json');
@@ -119,18 +127,35 @@ export async function selectModel({root,candidates,override='',now=Date.now(),pr
   // Provider-wide failures skip every sibling, including explicit overrides.
   for(const model of override?[override]:candidates){
    const key=provider(model),block=state.blocks[key];
-   if(block?.until>now){reasons.push(`${key}: ${block.cause} until ${new Date(block.until).toISOString()}`);continue;}
+   if(block?.until>now&&confirmedBlock(block.cause)){reasons.push(`${key}: ${block.cause} until ${new Date(block.until).toISOString()}`);continue;}
+   // A failed availability check is not evidence that the subscription is unavailable.
+   if(block&&!confirmedBlock(block.cause))delete state.blocks[key];
    if(!(state.verified[model]>now-freshFor)){
-    const result=await probe(model);
+    let result;
+    try{result=await probe(model);}catch(error){result={ok:false,text:`${error?.code??''} ${error?.cause?.code??''} ${error?.message??'probe failed'}`};}
     if(!result.ok){
-     state.blocks[key]=recognizeFailure(result.text,now);
+     const failure=recognizeFailure(result.text,now);
      delete state.verified[model];
-     if(state.selected&&provider(state.selected)===key)state.selected=null;
-     reasons.push(`${key}: ${state.blocks[key].cause} until ${new Date(state.blocks[key].until).toISOString()}`);
-     continue;
+     if(confirmedBlock(failure.cause)){
+      state.blocks[key]=failure;
+      if(state.selected&&provider(state.selected)===key)state.selected=null;
+      reasons.push(`${key}: ${failure.cause} until ${new Date(failure.until).toISOString()}`);
+      continue;
+     }
+     delete state.blocks[key];
+     state.probeUnknown??={};
+     state.probeUnknown[model]={cause:failure.cause,observedAt:now};
+     // No agent has run: disconnected candidates may safely leave this round missed.
+     // Do not cache a provider block; try other candidates and recheck on replay.
+     if(failure.cause==='connection_unavailable'){
+      reasons.push(`${key}: connection_unavailable`);
+      continue;
+     }
+    }else{
+     delete state.blocks[key];
+     if(state.probeUnknown)delete state.probeUnknown[model];
+     state.verified[model]=now;
     }
-    delete state.blocks[key];
-    state.verified[model]=now;
    }
    if(!override)state.selected=model;
    await atomic(file,state);
@@ -156,12 +181,15 @@ export async function recordModelFailure({root,model,text,code,now=Date.now()}){
  return `${cause}: ${model}, exit ${code}; scheduled output not delivered; partial work may exist, output/log retained; no automatic replay`;
 }
 
-if(process.argv[1]&&await realpath(process.argv[1])===fileURLToPath(import.meta.url)){
+if(process.argv[1]&&await realpath(process.argv[1]).catch(()=>null)===fileURLToPath(import.meta.url)){
  const [action,root,...args]=process.argv.slice(2);
  try{
   if(action==='select'){
-   const candidates=await json(new URL('./model-candidates.json',import.meta.url),[]);
-   console.log(await selectModel({root,candidates,override:args[0]||''}));
+   const configured=await json(new URL('./model-candidates.json',import.meta.url),[]);
+   const pi=args[1]==='pi';
+   const selector=model=>pi?model.replace(/^chatgpt-subscription\//,'openai-codex/'):model;
+   const candidates=configured.map(selector).filter(model=>!pi||/^(anthropic-subscription|openai-codex)\//.test(model));
+   console.log(await selectModel({root,candidates,override:selector(args[0]||'')}));
   }else if(action==='failure'){
    const [model,code,file]=args;
    console.log(await recordModelFailure({root,model,code,text:await readFile(file,'utf8')}));

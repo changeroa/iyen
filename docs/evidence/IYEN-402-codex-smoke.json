@@ -1,0 +1,21 @@
+{
+  "verification": "EXECUTED",
+  "environment": "oracle-1; isolated HOME and temporary final inbox; no tools",
+  "observedAt": "2026-12-31T11:14:34.914Z",
+  "runId": "dc87173e-e89b-4c50-bb12-15162d0119b8",
+  "sessionId": "01a2cbcf-099d-7528-b597-ac14511c72fc",
+  "specifiedModel": "openai-codex/gpt-6.1-sol",
+  "selectedModel": "openai-codex/gpt-6.1-sol",
+  "actualModel": "openai-codex/gpt-6.1-sol",
+  "actualModelSource": "provider_stream_event",
+  "responseAt": "2026-12-31T11:14:34.848Z",
+  "stopReason": "stop",
+  "processExitCode": 0,
+  "sourceSha256": {
+    "monitor.mjs": "4028c8c1ce653e7e652d7211298e30f933a50cfca57db0f17f5d7f4dd6072aa8",
+    "events.mjs": "5d8bac5964fed257da7af5dc358e57534aa16b2694696a15aea5f9fa878bfd44",
+    "report.mjs": "2cbde7937d8a023f4e1dde12016a1fe065d72d5dba4162d1d0a615d39c4ee6b6",
+    "receive.mjs": "603b0a5a5e639acb9e5c67c16aeb1f0b0aec1763ef88d15c7fb8ce293ca9cc33"
+  },
+  "limitations": "Not an original-case reconstruction, production lead delivery, Mac scheduled-job resume, or deployment proof. No credentials or raw provider data are retained."
+}

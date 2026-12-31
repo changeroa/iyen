@@ -17,6 +17,7 @@ import {haltPath} from './pi-lead/subscription.ts';
 import {receiptsOf} from './outbound.mjs';
 import {createTriage} from './triage.mjs';
 import {noteHanded} from './work/hooks.mjs';
+import {createWorkWake} from './work-wake.mjs';
 
 // The digest manifest is published first. Replay membership before selecting pending work,
 // and settle children before the parent so a crash cannot orphan a notice.
@@ -117,8 +118,10 @@ export const ownerAlert=(cfg,slack)=>info=>notify(cfg,info,slack?.userSecret&&in
 export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date.now,
  link=cfg.leadTransport==='pi'?leadLink(dir):null,
  deliver=link?(_pane,text)=>push(dir,link,text):pane.deliver,leadState=link?()=>link.state():pane.leadState,
- alert=ownerAlert(cfg,slack),ask}){
- const batching=cfg.batch===true,triage=createTriage({dir,cfg,clock,ask});
+ alert=ownerAlert(cfg,slack),ask,workWakeQuery,workWakeConfig}){
+ const workWake=createWorkWake({dir,cfg,clock,query:workWakeQuery,readConfig:workWakeConfig});
+ let batching=cfg.batch===true;
+ const triage=createTriage({dir,cfg,clock,ask});
  let running=false;
  const trackers=new Map(),paneId=cfg.leadPane;
  const monitor=cfg.leadTransport==='monitor';
@@ -198,7 +201,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   let result;
   try{
    if(monitor){console.log('DORI_EVENT_READY '+prompt);result='queued';}
-   else result=await deliver(paneId,'Read '+prompt+' and follow its event instructions.',{queueWhileBusy:e.class==='owner',submitLeftover:false});
+   else result=await deliver(paneId,'Read '+prompt+' and follow its event instructions.',{queueWhileBusy:e.class==='owner'||e.source==='subscription'&&e.kind==='error',submitLeftover:false});
   }catch(error){
    if(!(error instanceof Error))throw error;
    result='failed';
@@ -212,6 +215,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   if(result==='busy')await stuck(next,'lead_busy',now);
   else if(next.status==='blocked')await stuck(next,'blocked',now);
   else trackers.delete(e.eventId);
+  return next;
  }
  // Several items in one message. With a pi lead the batch id marks it in the session log, and the items stay
  // 'dispatching' until the log holds it; a repeated ask rebuilds the list from the items that are still waiting for that.
@@ -245,7 +249,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  // next batch, except the owner's; a notice that waited too long comes right after those, as it does without batches.
  const tooLong=(e,now)=>e.class==='notice'&&now-Date.parse(e.at)>=(cfg.noticeMaxWaitMs??600000);
  function bundle(pending,now){
-  const loose=pending.filter(e=>e.class==='notice'&&e.source!=='digest'),items=pending.filter(e=>!loose.includes(e)),size=cfg.digestSize??10;
+  const loose=pending.filter(e=>e.class==='notice'&&e.source!=='digest'&&!e.wakeGate),items=pending.filter(e=>!loose.includes(e)),size=cfg.digestSize??10;
   for(let i=0;i<loose.length;i+=size)items.push(digest(dir,loose.slice(i,i+size),now));
   items.sort(byPriority);
   const rank=e=>e.class==='owner'?0:tooLong(e,now)?1:2,owners=items.filter(e=>e.class==='owner').length;
@@ -257,6 +261,13 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   const epoch=await requeue();
   if(triage.enabled)triage.collect(now);
   let everything=list(dir);
+  workWake.refresh(now);
+  batching=cfg.batch===true||workWake.enabled;
+  // Owner messages do not wait for even a local DB-notification lock.
+  if(!everything.some(e=>e.class==='owner'&&e.status==='pending')){
+   await workWake.collect(now);everything=list(dir);
+  }
+  workWake.record(everything,now);
   const logged=triage.enabled&&triage.record(everything),closed=batching&&closeRepeats(dir,everything,now);
   if(logged||closed)everything=list(dir);
   const all=everything.filter(e=>!e.digestId&&e.status!=='handled');
@@ -306,7 +317,30 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
    }
    return;
   }
-  if(triage.enabled){
+  // Model failures bypass normal notice digests, triage and the resting-lead gate. Inbox receipt is independent of
+  // when the lead can read it; delivery uses the same steering channel as an owner's message, without aborting work.
+  const errors=pending.filter(e=>e.source==='subscription'&&e.kind==='error');
+  if(errors.length){
+   for(const error of errors){
+    const given=await submit(error,flowing,now,held);
+    if(!active(given))return;
+    flowing.push(given);
+   }
+   return;
+  }
+  if(workWake.enabled){
+   await workWake.current(now);
+   pending=workWake.gate(pending,!flowing.length&&await resting(),now,list(dir));
+   if(!pending.length)return;
+   // Calls, blockers and DB turns may steer a working lead without being marked as owner authority.
+   const urgent=link?pending.filter(e=>workWake.urgent(e)):[];
+   if(urgent.length&&(flowing.length||!await resting())){
+    if(urgent.length>1)return handBatch(urgent.slice(0,cfg.batchSize??20),flowing,now,held);
+    for(const e of urgent){const given=await hand(e,flowing,now,held);if(active(given))flowing.push(given);}
+    return;
+   }
+  }
+  if(triage.enabled&&!workWake.enabled){
    pending=triage.gate(pending,!flowing.length&&await resting(),now,everything);
    if(!pending.length)return;
   }
@@ -322,7 +356,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   if(flowing.length&&!joins)return;
   if(first.class!=='owner'&&!await resting()){
    // A message gathered on purpose is not stuck while the lead works.
-   const waiting=state==='busy'?[first,...pending].find(e=>!triage.gathered(e)):first;
+   const waiting=state==='busy'?[first,...pending].find(e=>!triage.gathered(e)&&!workWake.gathered(e)):first;
    return waiting&&stuck(waiting,'lead_'+state,now);
   }
   const next=first.class==='notice'?

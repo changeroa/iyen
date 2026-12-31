@@ -6,7 +6,9 @@ import {fileURLToPath} from 'node:url';
 
 const cron = fileURLToPath(new URL('../', import.meta.url));
 
-test.each([['delayed', 'omo'], ['rejected', 'omo'], ['missing token', 'omo'], ['rejected', 'pi'], ['missing token', 'pi']])('run-job confirms exactly one Slack post after %s on %s', async (scenario, engine) => {
+test.each([['delayed', 'omo', 'verified'], ['rejected', 'omo', 'verified'], ['missing token', 'omo', 'verified'],
+  ['rejected', 'pi', 'verified'], ['missing token', 'pi', 'verified'],
+  ['rejected', 'pi', 'unknown'], ['missing token', 'pi', 'unknown']])('run-job confirms exactly one Slack post after %s on %s with %s probe', async (scenario, engine, availability) => {
   const root = await mkdtemp(join(tmpdir(), 'policy-review-runner-'));
   const job = 'policy';
   const dir = join(root, 'jobs', job);
@@ -32,7 +34,9 @@ test.each([['delayed', 'omo'], ['rejected', 'omo'], ['missing token', 'omo'], ['
     await writeFile(join(dir, 'prompt.md'), 'Generate the policy report.');
     await mkdir(join(state, 'pi'));
     await writeFile(join(state, `${job}.engine`), engine);
-    await writeFile(join(state, engine === 'pi' ? 'pi/model-selection.json' : 'model-selection.json'), JSON.stringify({verified: {[model]: Date.now()}, blocks: {}}));
+    const selectedModel = engine === 'pi' ? model.replace('chatgpt-subscription/', 'openai-codex/') : model;
+    const selectionFile = join(state, engine === 'pi' ? 'pi/model-selection.json' : 'model-selection.json');
+    await writeFile(selectionFile, JSON.stringify({verified: availability === 'verified' ? {[selectedModel]: Date.now()} : {}, blocks: {}}));
     await writeFile(join(root, engine), `#!/bin/bash\nprintf '%s\\n' ${JSON.stringify(report)}\n`, {mode: 0o755});
     await writeFile(join(dir, 'gate'), `#!/bin/bash
 [ -f "$GATE_STATE" ] && exit 10
@@ -114,6 +118,13 @@ globalThis.fetch=async (url, opts)=>{
       }
       expect(await Array.fromAsync(new Bun.Glob('*.alert').scan({cwd: join(root, 'logs', job)}))).toEqual([]);
       await writeFile(tokenFile, `fake-token-${canary}`);
+    }
+    if (availability === 'unknown') {
+      const selection = JSON.parse(await readFile(selectionFile, 'utf8'));
+      expect(selection.blocks).toEqual({});
+      expect(selection.verified[selectedModel]).toBeUndefined();
+      expect(selection.probeUnknown[selectedModel].cause).toBe('probe_failed');
+      expect(JSON.stringify(selection)).not.toContain(report);
     }
     const recovered = await run(scenario === 'delayed' ? 'found' : 'retry');
     expect(recovered).toMatchObject({code: 0, last: {status: 'ok', ts: [ts]}});
