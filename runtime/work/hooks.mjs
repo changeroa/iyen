@@ -48,7 +48,7 @@ export const noteClosed = (item, finish, sentFor, inbox) => safely(cfg => {
   if (!live(inbox) || !received(item, cfg)) return;
   const sent = sentFor(), events = finished(item, finish, sent, cfg);
   if (sent.some(r => promiseIn(r.text))) line('refusals.jsonl', {code: 'PROMISE_UNREGISTERED', subject: events.at(-1).subject});
-  return send(events);
+  return send(events.map(e => ['message.received', 'message.handed'].includes(e.kind) ? {...e, backfill: true} : e));
 });
 
 /** The role bots a Slack post calls. They take over what it asks for. */

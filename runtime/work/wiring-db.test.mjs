@@ -7,8 +7,11 @@ import {after, before, test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {command} from '../inbox-command.mjs';
 import {enqueue, readEvent, save} from '../inbox.mjs';
+import {noteHanded, noteReceived} from './hooks.mjs';
 import {outbound} from '../outbound.mjs';
-import {BOTS, database, machine, PG, until} from './fixtures.mjs';
+import {connect} from './db.mjs';
+import {BOTS, database, machine, NODE, PG, until} from './fixtures.mjs';
+import {audit, reconcile} from './nightly.mjs';
 import {createWorkd} from './workd.mjs';
 
 process.env.IYEN_PRIVATE_DIR = fileURLToPath(new URL('../../private.example', import.meta.url));
@@ -44,6 +47,7 @@ function take(h, item) {
   assert.equal(enqueue(item, h.inbox), true);
   const id = `slack-${item.id}`;
   save(h.inbox, {...readEvent(h.inbox, id), status: 'submitted', submittedAt: new Date().toISOString()});
+  void noteHanded([readEvent(h.inbox, id)], h.inbox);    // as the dispatcher does
   writeFileSync(join(h.inbox, 'active-event.json'), JSON.stringify({eventId: id}));
   return id;
 }
@@ -91,6 +95,7 @@ test('with the database down, then workd killed, nothing changes for the program
   await until(() => h.workd.connected && h.workd.spool.pending() === 0, 'everything sent');
   await h.workd.catchUp();
   await until(() => h.workd.spool.pending() === 0, 'everything sent');
+  assert.deepEqual(h.workd.spool.scanned(), []);       // what waited in files was recorded by the programs
   assert.deepEqual(pg.rows('SELECT received_at IS NOT NULL r, handed_at IS NOT NULL h, outcome FROM work.message').map(r => [r.r, r.h, r.outcome]), Array(6).fill([true, true, 'replied']));
   assert.deepEqual(pg.rows('SELECT kind, count(*) FROM work.event GROUP BY kind ORDER BY kind'), ['effect.intended', 'effect.settled', 'message.closed', 'message.handed', 'message.received', 'run.ended', 'run.started'].map(kind => ({kind, count: 6})));
   assert.equal(pg.sql("SELECT max(node_seq) = count(*) AND max(node_seq) = (SELECT last_seq FROM work.node WHERE node_id = 'mac-test') FROM work.event"), 't');
@@ -129,6 +134,48 @@ test('messages no hook recorded are found in the inbox files; older ones are lef
   assert.equal(await h.workd.catchUp(), 0);
   await sent(h);
   assert.deepEqual(pg.rows('SELECT sender, outcome FROM work.message ORDER BY msg_key'), [{sender: 'owner', outcome: 'replied'}, {sender: 'slack:U1', outcome: null}]);
+});
+
+const unrecorded = async (h, fn) => { delete process.env.WORK_DIR; try { return await fn(); } finally { process.env.WORK_DIR = h.dir; } };
+const inboxMisses = async (h, t) => {
+  const db = await connect(pg.config()); t.after(() => db.end());
+  return async () => (await reconcile({cfg: h.cfg, query: db.query, spool: h.workd.spool, places: {inboxes: [h.inbox], lanes: [], turns: join(h.home, 'none')},
+    from: Date.now() - 60_000, until: Date.now() + 60_000})).inbox.missing.map(m => m.filled);
+};
+
+test('a missed hook stays missing after the close hook repeats the item, until its own record arrives', options, async t => {
+  const h = await setup(t);
+  await h.start(); await sent(h);
+  const misses = await inboxMisses(h, t);
+  const item = owner(h, 1), id = await unrecorded(h, () => take(h, item));
+  await h.workd.catchUp();                              // neither hook got through
+  await command('finish', id, h.inbox);                 // its hook repeats the whole item
+  await sent(h);
+  assert.deepEqual(await misses(), [['received_at', 'handed_at']]);
+  await noteReceived(readEvent(h.inbox, id), h.inbox);  // late after all
+  await noteHanded([{...readEvent(h.inbox, id), status: 'submitted'}], h.inbox);
+  await sent(h);
+  assert.deepEqual(await misses(), []);
+});
+
+test('a hook missed on an item closed before the look is missing too', options, async t => {
+  const h = await setup(t);
+  await h.start(); await sent(h);
+  const misses = await inboxMisses(h, t);
+  const item = owner(h, 1), id = await unrecorded(h, () => take(h, item));
+  await command('finish', id, h.inbox);
+  await sent(h);
+  assert.equal(await h.workd.catchUp(), 0);
+  assert.deepEqual(await misses(), [['received_at', 'handed_at']]);
+});
+
+test('what came before recording began is filled by the close hook without counting', options, async t => {
+  const h = await setup(t), item = owner(h, 1), id = await unrecorded(h, () => take(h, item));
+  await new Promise(done => setTimeout(done, 5));
+  await h.start(); await sent(h);
+  await command('finish', id, h.inbox);
+  await sent(h);
+  assert.deepEqual(h.workd.spool.scanned(), []);
 });
 
 const lane = (h, key, more = {}) => writeFileSync(join(h.state, 'lanes', key + '.json'), JSON.stringify({key, title: `IYEN-9 ${key}`, task: 'coding', thread: 'slack:C1/1.1', done: 'merged o/r#1', brief: '/secret/brief.md',
@@ -223,4 +270,40 @@ test('IYEN-339: a deploy note without a next holder leaves the work open, and pr
   lane(h, 'a'); await minutes(h);
   assert.deepEqual(alarms('5 min').map(a => [a.rule, a.subject.slice(0, 12)]), [['run_ended_open', 'run:bot-test'], ['run_ended_open', 'run:box/t-a:']]);
   assert.deepEqual(wrong(), []);
+});
+
+test('the nightly comparison names what is missing, and the audit finds text that should not be there', options, async t => {
+  const h = await setup(t);
+  await h.start();
+  await conversation(h, 1);
+  await sent(h);
+  const db = await connect(pg.config()); t.after(() => db.end());
+  const at = Date.now() - 30_000, turns = join(h.home, 'turns.jsonl');
+  const compare = () => reconcile({cfg: h.cfg, query: db.query, spool: h.workd.spool, places: {inboxes: [h.inbox], lanes: [], turns}, from: at - 1000, until: Date.now() + 60_000});
+
+  // Two lines of one batched turn, one turn nobody recorded, one that never started.
+  const line = (startedAt, more) => JSON.stringify({role: 'dev', key: 'C1/1.000000', startedAt, endedAt: startedAt + 5, ...more}) + '\n';
+  writeFileSync(turns, line(at) + line(at) + line(at + 100) + line(at + 200, {ran: false}) + '{"half');
+  const run = `run:${NODE}/dev:C1/2.000000:${new Date(at).toISOString()}`;
+  for (const [kind, body] of [['run.started', {kind: 'turn', address: `${NODE}/dev`}], ['run.ended', {outcome: 'ok'}]]) {
+    const said = await work(h, ['record', kind, run, '--body', JSON.stringify(body), '--at', new Date(at).toISOString()]);
+    assert.equal(said.result, 'applied', JSON.stringify(said));
+  }
+  await sent(h);
+  assert.deepEqual((await compare()).turns, {files: 2, matched: 1, missing: [{key: `${NODE}/dev ${new Date(at + 100).toISOString()}`, lacks: ['row']}], extra: []});
+  assert.deepEqual((await compare()).inbox, {files: 1, matched: 1, missing: [], extra: []});
+  assert.deepEqual((await audit({cfg: h.cfg, query: db.query, spool: h.workd.spool})).found, []);
+
+  delete process.env.WORK_DIR;
+  enqueue(owner(h, 2), h.inbox);
+  process.env.WORK_DIR = h.dir;
+  assert.deepEqual((await compare()).inbox.missing, [{key: 'msg:slack:C1/1798600002.000001#iyen', lacks: ['row']}]);
+  // The next look fills it in. That the row is there now does not mean the hook recorded it.
+  assert.equal(await h.workd.catchUp(), 1);
+  await sent(h);
+  assert.equal(pg.sql('SELECT count(*) FROM work.message'), '2');
+  assert.deepEqual((await compare()).inbox, {files: 2, matched: 1, missing: [{key: 'msg:slack:C1/1798600002.000001#iyen', lacks: ['received_at'], filled: ['received_at']}], extra: []});
+  await work(h, ['open', '--kind', 'followup', '--title', '비밀스러운 본문이 여기 있어요 1', '--to', 'iyen', '--by', '1h', '--source', 'xoxb-1234567890-abc']);
+  const {found} = await audit({cfg: h.cfg, query: db.query, spool: h.workd.spool});
+  assert.ok(found.some(f => f.field === 'title' && f.why.includes('message_text')) && found.some(f => f.field === 'source_ref' && f.why.includes('looks_secret')));
 });

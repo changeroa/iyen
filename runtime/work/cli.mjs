@@ -201,7 +201,11 @@ export async function main([name, ...rest]) {
     if (end.signal) process.kill(process.pid, end.signal);
     return void (process.exitCode = end.code);
   }
-  if (!Object.hasOwn(COMMANDS, name ?? '')) throw new Refused('REFUSED', `명령: ${[...Object.keys(COMMANDS), 'job'].join(' ')}`);
+  if (name === 'reconcile' || name === 'audit') {
+    const nightly = await import('./nightly.mjs');
+    return nightly.run(name, rest);
+  }
+  if (!Object.hasOwn(COMMANDS, name ?? '')) throw new Refused('REFUSED', `명령: ${[...Object.keys(COMMANDS), 'job', 'reconcile', 'audit'].join(' ')}`);
   const [options, names, run] = COMMANDS[name];
   let parsed;
   try { parsed = parseArgs({args: rest, options, allowPositionals: true}); } catch (error) { throw new Refused('REFUSED', error.message); }
