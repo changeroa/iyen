@@ -52,9 +52,11 @@ export const noteAccepted = (item, at, inbox) => safely(cfg => {
 /** After the finish receipt. The whole item goes along, in case the machine started recording after it came. */
 export const noteClosed = (item, finish, sentFor, inbox) => safely(cfg => {
   if (!live(inbox) || !received(item, cfg)) return;
-  const sent = sentFor(), events = finished(withAccept(inbox, item), finish, sent, cfg);
+  const taken = withAccept(inbox, item), sent = sentFor(), events = finished(taken, finish, sent, cfg);
+  // With no earlier mark of the hand-over, the finish is its first record and this hook's own.
+  const repeated = ['message.received', ...(taken.submittedAt || taken.acceptedAt ? ['message.handed'] : [])];
   if (sent.some(r => promiseIn(r.text))) line('refusals.jsonl', {code: 'PROMISE_UNREGISTERED', subject: events.at(-1).subject});
-  return send(events.map(e => ['message.received', 'message.handed'].includes(e.kind) ? {...e, backfill: true} : e));
+  return send(events.map(e => repeated.includes(e.kind) ? {...e, backfill: true} : e));
 });
 
 /** The role bots a Slack post calls. They take over what it asks for. */

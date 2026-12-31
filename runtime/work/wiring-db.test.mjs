@@ -218,6 +218,35 @@ test('what came before recording began is filled by the close hook without count
   assert.deepEqual(h.workd.spool.scanned(), []);
 });
 
+test('a finish without an accept or the dispatcher mark hands the item over as it finishes', options, async t => {
+  const h = await setup(t);
+  await h.start(); await sent(h);
+  const misses = await inboxMisses(h, t);
+  const id = takeEarly(h, owner(h, 1));
+  await sent(h);
+  await command('finish', id, h.inbox);
+  await sent(h);
+  const [message] = pg.rows('SELECT handed_at, closed_at FROM work.message');
+  assert.equal(message.handed_at, message.closed_at);
+  assert.deepEqual(await misses(), []);
+  assert.deepEqual(h.workd.spool.scanned(), []);
+  assert.deepEqual(wrong(), []);
+});
+
+test('such a finish that no hook recorded counts as a missed hand-over', options, async t => {
+  const h = await setup(t);
+  await h.start(); await sent(h);
+  const misses = await inboxMisses(h, t);
+  const id = takeEarly(h, owner(h, 1));
+  await sent(h);
+  await unrecorded(h, () => command('finish', id, h.inbox));
+  assert.deepEqual(await misses(), [undefined]);      // nothing has filled it yet
+  await h.workd.catchUp();
+  await sent(h);
+  assert.deepEqual(await misses(), [['handed_at', 'closed_at']]);
+  assert.ok(pg.rows('SELECT handed_at FROM work.message')[0].handed_at);
+});
+
 const lane = (h, key, more = {}) => writeFileSync(join(h.state, 'lanes', key + '.json'), JSON.stringify({key, title: `IYEN-9 ${key}`, task: 'coding', thread: 'slack:C1/1.1', done: 'merged o/r#1', brief: '/secret/brief.md',
   openedAt: new Date(Date.now() + 5).toISOString(), sessionRef: {runtime: 'hc', id: `box/t-${key}`}, ...more}));
 const closeLane = (h, key) => { const file = join(h.state, 'lanes', key + '.json'); writeFileSync(file, JSON.stringify({...JSON.parse(readFileSync(file)), closedAt: new Date().toISOString()})); };
