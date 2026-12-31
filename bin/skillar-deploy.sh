@@ -10,14 +10,16 @@ run_only=0; [ "$1" = --run ] && { run_only=1; shift; }
 target="$1" sha="$2"
 case $target in pages|activity|oauth|team|mcp-auth|mcp) ;; *) usage ;; esac
 [[ $sha =~ ^[0-9a-f]{40}$ ]] || usage
+# workflow를 띄우기 전에 멈추면 문지기에 알립니다. 띄우지 않은 배포는 "모름"이 아니라 "실패"입니다.
+stop() { [ -z "$WORK_GATE_NOT_STARTED" ] || : > "$WORK_GATE_NOT_STARTED"; exit 1; }
 if [ $run_only = 0 ] && [ -e "${WORK_GATE_CONFIG:-$HOME/.work/gate.json}" ]; then
   exec "$BIN/work-gate" deploy "skillar:$target" "$sha" -- "$BIN/skillar-deploy.sh" --run "$target" "$sha"
 fi
 # 워크플로는 main의 지금 커밋을 배포합니다. 다른 커밋을 배포했다고 적지 않게 먼저 봅니다.
-head=$(gh api "repos/$repo/commits/main" --jq .sha) || { echo "main을 읽지 못함" >&2; exit 1; }
-[ "$head" = "$sha" ] || { echo "main은 $head 입니다. $sha 는 배포하지 않습니다" >&2; exit 1; }
+head=$(gh api "repos/$repo/commits/main" --jq .sha) || { echo "main을 읽지 못함" >&2; stop; }
+[ "$head" = "$sha" ] || { echo "main은 $head 입니다. $sha 는 배포하지 않습니다" >&2; stop; }
 runs() { gh run list --repo "$repo" --workflow "$flow" --event workflow_dispatch --commit "$sha" --limit 30 --json databaseId --jq '.[].databaseId' | sort; }
-before=$(runs) || exit 1
+before=$(runs) || stop
 gh workflow run "$flow" --repo "$repo" --ref main -f "target=$target" || exit 1
 new=
 for _ in $(seq "${SKILLAR_DEPLOY_POLLS:-30}"); do

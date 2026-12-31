@@ -53,7 +53,11 @@ if (verb === 'record') {
   say({queued: true, key, result: 'conflict:already_intended', error: 'REFUSED'});
 }
 if (verb === 'show') { if (!fs.existsSync(effect)) say({error: 'NOT_FOUND', detail: subject}); const {key, ...row} = JSON.parse(fs.readFileSync(effect, 'utf8')); say(row); }
-if (verb === 'settle') { fs.writeFileSync(effect, JSON.stringify({result: rest[0].slice(2), ref: rest[1] ?? null})); say({}); }
+const place = t => at('last-' + encodeURIComponent(t));
+if (verb === 'deployed') say({sha: fs.existsSync(place(subject)) ? fs.readFileSync(place(subject), 'utf8') : null});
+if (verb === 'settle') { fs.writeFileSync(effect, JSON.stringify({result: rest[0].slice(2), ref: rest[1] ?? null}));
+  const [, target, sha] = /^eff:(deploy:.+?):([0-9a-f]{40})/.exec(subject) ?? []; if (target && rest[0] === '--confirmed') fs.writeFileSync(place(target), sha);
+  say({queued: true}); }
 say({error: 'REFUSED'});`;
 
 /** One world (GitHub and the database) and one machine in it; machine('b') is another machine in the same world. */
@@ -70,7 +74,7 @@ function world(t, mode = 'on', config = {}) {
     mkdirSync(join(home, '.work'), {recursive: true});
     if (m) writeFileSync(cfg, JSON.stringify({mode: m, waitMs: 5, ...config}));
     const env = {PATH: [join(root, 'bin'), process.env.PATH].join(delimiter), HOME: home, WORLD: join(root, 'world'), GUARDRAIL_STATE: join(home, 'guardrail'),
-      IYEN_PRIVATE_DIR: join(repo, 'private.example'), DORI_HOME: join(home, 'dori'), DORI_TELEMETRY: '0', IYEN_MERGE_AUTHOR_EMAIL: 'author@example.com'};
+      WORK_BIN: join(root, 'bin/work'), IYEN_PRIVATE_DIR: join(repo, 'private.example'), DORI_HOME: join(home, 'dori'), DORI_TELEMETRY: '0', IYEN_MERGE_AUTHOR_EMAIL: 'author@example.com'};
     const start = (cmd, args, extra = {}) => new Promise(resolve => {
       const child = spawn(cmd, args, {env: {...env, ...extra}, cwd: home});
       let out = '';
@@ -308,16 +312,23 @@ test('deploy', async t => {
     assert.ok(!existsSync(w.at('ran')));
   });
   await t.test('--verify decides what really happened', async t => {
+    // Not there before the run; what is seen afterwards decides.
+    const after = found => `[ -e "$WORLD/ran" ] || exit 1; ${found}`;
     for (const [verify, code, state] of [['true', 5, 'confirmed'], ['false', 5, 'failed'], ['false', 0, null], ['exit 9', 5, null]]) {
-      const w = world(t), result = await deploy(w, `exit ${code}`, '--verify', verify);
+      const w = world(t), result = await deploy(w, `touch "$WORLD/ran"; exit ${code}`, '--verify', after(verify));
       assert.equal(w.effect(effect).result, state, `${verify} after ${code}`);
       assert.equal(result.status, state ? code : 76);
     }
   });
-  await t.test('going back to a commit deployed before is a new effect', async t => {
-    const w = world(t);
-    for (let i = 0; i < 2; i++) assert.equal((await deploy(w, 'echo ran >> "$WORLD/deploys"')).status, 0);
-    assert.equal(readFileSync(w.at('deploys'), 'utf8'), 'ran\nran\n');
+  await t.test('the commit the target has does not go out again; going back to it after another one is a new effect', async t => {
+    const w = world(t), run = 'echo ran >> "$WORLD/deploys"';
+    assert.equal((await deploy(w, run)).status, 0);
+    const again = await w.machine('b').gate(['deploy', 'app-prod', SHA, '--', 'bash', '-c', run]);
+    assert.equal(again.status, 75, again.out);
+    assert.match(again.out, /이미 배포된 커밋/);
+    assert.equal((await w.gate(['deploy', 'app-prod', 'a'.repeat(40), '--', 'bash', '-c', run])).status, 0);
+    assert.equal((await deploy(w, run)).status, 0);
+    assert.equal(readFileSync(w.at('deploys'), 'utf8'), 'ran\nran\nran\n');
     assert.equal(w.effect(`${effect}:2`).result, 'confirmed');
   });
   await t.test('off and shadow run it untouched', async t => {

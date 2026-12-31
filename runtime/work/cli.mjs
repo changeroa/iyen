@@ -64,8 +64,10 @@ const history = async key => { try { return await command('history', {key}, 1000
 const placeName = place => /^(merge|deploy|env|login|pr):/.test(place) ? place : pre('merge:', place);
 /** eff:<kind>:<target>:<sha>. The intent goes along when this machine never wrote it, or the result would wait for it. */
 function intent(subject) {
-  const [, kind, target] = /^eff:([^:]+):(.+):[^:]+$/.exec(subject) ?? [];
-  return kind ? fact('effect.intended', subject, {kind, target}, {nth: 1}) : null;
+  const gate = /^eff:(merge|deploy):(.+?):[0-9a-f]{40}(?::\d+)?$/.exec(subject);
+  // The gate's effects carry the target it checks: a deploy's is the place `deploy:<name>`.
+  const [, kind, target] = gate ?? /^eff:([^:]+):(.+):[^:]+$/.exec(subject) ?? [];
+  return kind ? fact('effect.intended', subject, {kind, target: gate && kind === 'deploy' ? `deploy:${target}` : target}, {nth: 1}) : null;
 }
 
 const S = {type: 'string'}, B = {type: 'boolean'}, M = {type: 'string', multiple: true};
@@ -139,6 +141,7 @@ export const COMMANDS = {
   }],
   release: [{ref: S}, ['hold'], (v, hold) => { need(v, 'ref'); return record([fact('hold.released', hold, {ref: v.ref}, {nth: 1})], undefined, () => ({hold_id: hold})); }],
   lease: [{ttl: S, run: S, ob: S}, ['자리'], (v, place) => command('lease', {place: placeName(place), ob: v.ob, ...(v.ttl ? {ttl: interval(v.ttl)} : {}), ...caller(v)})],
+  deployed: [{}, ['자리'], (_, place) => command('deployed', {place: placeName(place)})],
   check: [{pr: S, sha: S, effect: S}, ['자리', 'token'], (v, place, token) => command('check', {place: placeName(place), token: whole(token, 'token'), change: v.pr && pre('pr:', v.pr), sha: v.sha, effect: v.effect})],
   free: [{}, ['자리', 'token'], (_, place, token) => command('free', {place: placeName(place), token: whole(token, 'token')})],
   settle: [{confirmed: S, failed: B, 'given-up': S}, ['effect'], async (v, effect) => {
@@ -148,7 +151,7 @@ export const COMMANDS = {
     const there = past.some(e => e.kind === 'effect.intended') || Boolean((await command('show', {key: effect}, 2000).catch(() => null))?.kind);
     const intended = there ? null : intent(effect);
     if (past.some(e => e.kind === 'effect.settled' && e.body.result === 'confirmed') && !v.confirmed) throw new Refused('ALREADY_CONFIRMED', effect);
-    return record([fact('effect.settled', effect, {result: v.failed ? 'failed' : v.confirmed ? 'confirmed' : 'given_up', ref: v.confirmed ?? v['given-up']}), ...(intended ? [intended] : [])].reverse());
+    return record([fact('effect.settled', effect, {result: v.failed ? 'failed' : v.confirmed ? 'confirmed' : 'given_up', ref: v.confirmed ?? v['given-up']}, {nth: `${Date.now()}.${process.pid}`}), ...(intended ? [intended] : [])].reverse());
   }],
   quiet: [{until: S, why: S, run: S}, [], async v => { need(v, 'why'); return record([fact('run.quiet', (await command('run', caller(v))).run, {until: deadline(v.until, 'REFUSED'), why: cut(v.why, 300)})]); }],
   gate: [{}, ['repo#PR', 'sha'], (_, pr, sha) => command('gate', {change: pre('pr:', pr), sha})],

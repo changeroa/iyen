@@ -37,7 +37,8 @@ if (verb === 'check') say(blockers('work.final_check(' + [q(a), b, rest.includes
 if (verb === 'free') say({ok: sql('SELECT work.lease_release(' + q(a) + ',' + b + ')') === 't'});
 if (verb === 'record') say(event(a, b, JSON.parse(opt('--body'))));
 if (verb === 'show') { const row = sql('SELECT row_to_json(e) FROM work.effect e WHERE effect_id=' + q(a)); say(row ? JSON.parse(row) : {error: 'NOT_FOUND'}); }
-if (verb === 'settle') { event('effect.settled', a, b === '--confirmed' ? {result: 'confirmed', ref: rest[0]} : {result: 'failed'}); say({}); }`;
+if (verb === 'settle') { event('effect.settled', a, b === '--confirmed' ? {result: 'confirmed', ref: rest[0]} : {result: 'failed'}); say({queued: true}); }
+if (verb === 'deployed') say({sha: sql("SELECT substring(effect_id from ':([0-9a-f]{40})') FROM work.effect WHERE kind = 'deploy' AND target = " + q(a) + " AND result = 'confirmed' ORDER BY settled_at DESC LIMIT 1") || null});`;
 const GH = `#!/usr/bin/env node
 const fs = require('node:fs'), [, b, n, ...rest] = process.argv.slice(2), at = f => process.env.HOME + '/../' + f + '-' + n;
 if (b === 'view') { const merged = fs.existsSync(at('merged')); console.log(JSON.stringify({state: merged ? 'MERGED' : 'OPEN', headRefOid: '${SHA}', mergeCommit: merged ? {oid: '${OID}'} : null})); }
@@ -47,7 +48,7 @@ if (!PG) test('the gate against the real database', {skip: 'WORK_DB_PG is not se
 else {
   const root = mkdtempSync(join(tmpdir(), 'work-gate-db-')), sock = mkdtempSync('/tmp/wgdb.');
   const env = {...process.env, PATH: [join(root, 'bin'), join(PG, 'bin'), process.env.PATH].join(delimiter), LD_LIBRARY_PATH: join(PG, 'lib'),
-    WORK_DB_TEST_DIR: root, WORK_DB_TEST_SOCK: sock, PGHOST: sock, IYEN_PRIVATE_DIR: join(repo, 'private.example')};
+    WORK_DB_TEST_DIR: root, WORK_DB_TEST_SOCK: sock, PGHOST: sock, WORK_BIN: join(root, 'bin/work'), IYEN_PRIVATE_DIR: join(repo, 'private.example')};
   const pg = action => execFileSync(join(repo, 'work-db/test/tmp-pg.sh'), [action], {env, stdio: ['ignore', 'ignore', 'inherit']});
   const psql = (text, db = 'aw') => execFileSync('psql', ['-qAtX', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', db], {env, input: text, encoding: 'utf8'}).trim();
   let seq = 0;
@@ -145,9 +146,10 @@ else {
   test('only a commit merged into the right repository is deployed, also a second time', async () => {
     facts(['change.seen', 'pr:r#1', {repo: 'r', head_sha: OLD}], ['change.merged', 'pr:r#1', {sha: OLD}]);
     for (const sha of [SHA, OLD]) stopped(await deploy(sha), /이 저장소에 병합된 커밋이 아님/);
-    for (let i = 0; i < 2; i++) assert.equal((await deploy(OID)).status, 0);
-    assert.equal(readFileSync(join(root, 'deploys'), 'utf8'), `${OID}\n${OID}\n`);
-    assert.equal(psql("SELECT count(*) FROM work.effect WHERE kind='deploy' AND result='confirmed'"), '2');
+    assert.equal((await deploy(OID)).status, 0);
+    stopped(await deploy(OID, 'b'), /이미 배포된 커밋/);
+    assert.equal(readFileSync(join(root, 'deploys'), 'utf8'), `${OID}\n`);
+    assert.equal(psql("SELECT count(*) FROM work.effect WHERE kind='deploy' AND result='confirmed'"), '1');
     facts(['hold.set', 'hold:prod', {resource: 'deploy:app-prod', reason: '운영 금지'}, 'iyen']);
     stopped(await deploy(OID, 'b'), /운영 금지/);
   });

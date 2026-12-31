@@ -56,8 +56,12 @@ test('with the real work command: merges, deploys and retries leave no conflict,
   ready(1); ready(2);
   ok(await merge(a, 1));
   assert.equal(effect(`eff:merge:example/app#1:${SHA}`), 'confirmed');
-  // The same commit again (a rollback), from both machines.
-  ok(await deploy(a)); ok(await deploy(a)); ok(await deploy(b));
+  // The same commit again does not go out, from either machine. After another one, going back to it does.
+  const other = 'f'.repeat(40), deployOther = on => on(['deploy', 'app-prod', other, '--', 'true']);
+  facts(['change.seen', 'pr:example/app#3', {repo: 'example/app', head_sha: SHA, ci: 'success', ci_sha: SHA}], ['change.merged', 'pr:example/app#3', {sha: other}]);
+  ok(await deploy(a));
+  for (const on of [a, b]) assert.match((await deploy(on)).out, /ALREADY_DONE: eff:deploy:app-prod/);
+  ok(await deployOther(b)); ok(await deploy(b));
   assert.equal(db.sql("SELECT count(*) FROM work.effect WHERE kind = 'deploy' AND result = 'confirmed'"), '3');
 
   // A merge that failed and is tried again on the other machine: the database hears how the second one ended.
@@ -67,12 +71,12 @@ test('with the real work command: merges, deploys and retries leave no conflict,
   await until(() => effect(`eff:merge:example/app#2:${SHA}`) === 'confirmed', 'the retry in the database');
 
   facts(['hold.set', 'hold:prod', {resource: 'deploy:app-prod', reason: '운영 금지'}]);
-  const held = await deploy(a);
+  const held = await deployOther(a);
   assert.equal(held.status, 75, held.out);
   assert.match(held.out, /운영 금지/);
   facts(['hold.released', 'hold:prod', {ref: 'x'}]);
   db.sql("SELECT work.lease_take('deploy:app-prod', 'run:other', 'iyen')");
-  assert.match((await deploy(a)).out, /BUSY: .*run:other/);
+  assert.match((await deployOther(a)).out, /BUSY: .*run:other/);
 
   assert.equal(db.sql("SELECT string_agg(r.result || ' ' || coalesce(r.detail, ''), ',') FROM work.event_result r JOIN work.event e USING (event_id) WHERE e.node_id <> 'seed' AND r.result <> 'applied'"), '');
 });
