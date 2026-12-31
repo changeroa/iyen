@@ -169,6 +169,46 @@ test('a hook missed on an item closed before the look is missing too', options, 
   assert.deepEqual(await misses(), [['received_at', 'handed_at']]);
 });
 
+/** A lead that takes the item before the dispatcher saw it in the session: the file never says `submitted`. */
+function takeEarly(h, item) {
+  assert.equal(enqueue(item, h.inbox), true);
+  const id = `slack-${item.id}`;
+  save(h.inbox, {...readEvent(h.inbox, id), status: 'dispatching'});
+  writeFileSync(join(h.inbox, 'active-event.json'), JSON.stringify({eventId: id}));
+  return id;
+}
+
+test('accept records the hand-over at once, when the lead finishes before the dispatcher ever marked the item', options, async t => {
+  const h = await setup(t);
+  await h.start(); await sent(h);
+  const misses = await inboxMisses(h, t);
+  const id = takeEarly(h, owner(h, 1));
+  await command('accept', id, h.inbox);
+  await sent(h);
+  const handedAt = () => pg.rows('SELECT handed_at FROM work.message')[0].handed_at;
+  const {at} = JSON.parse(readFileSync(join(h.inbox, 'receipts', id + '.accept.json')));
+  assert.equal(new Date(handedAt()).toISOString(), at);
+  await command('finish', id, h.inbox);
+  await sent(h);
+  assert.deepEqual(await misses(), []);
+  assert.deepEqual(h.workd.spool.scanned(), []);
+  assert.deepEqual(pg.rows('SELECT outcome FROM work.run'), [{outcome: 'ok'}]);
+  assert.deepEqual(wrong(), []);
+});
+
+test('an accept that was not recorded counts as a missed hand-over', options, async t => {
+  const h = await setup(t);
+  await h.start(); await sent(h);
+  const misses = await inboxMisses(h, t);
+  const id = takeEarly(h, owner(h, 1));
+  await sent(h);
+  await unrecorded(h, () => command('accept', id, h.inbox));
+  await command('finish', id, h.inbox);                 // fills it from the accept receipt
+  await sent(h);
+  assert.deepEqual(await misses(), [['handed_at']]);
+  assert.ok(pg.rows('SELECT handed_at FROM work.message')[0].handed_at);
+});
+
 test('what came before recording began is filled by the close hook without counting', options, async t => {
   const h = await setup(t), item = owner(h, 1), id = await unrecorded(h, () => take(h, item));
   await new Promise(done => setTimeout(done, 5));

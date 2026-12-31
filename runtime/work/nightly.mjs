@@ -50,7 +50,7 @@ export async function reconcile({cfg, query, spool, places = sources(cfg), from,
       if (!key) continue;
       if (!inside(Date.parse(item.receivedAt ?? item.at))) { older.add(key); continue; }
       // The same message read twice is one message; what either copy says counts.
-      messages.set(key, [...new Set([...(messages.get(key) ?? ['received_at']), ...(item.submittedAt ? ['handed_at'] : []), ...(finish && Date.parse(finish.at) < until ? ['closed_at'] : [])])]);
+      messages.set(key, [...new Set([...(messages.get(key) ?? ['received_at']), ...(item.submittedAt || item.acceptedAt ? ['handed_at'] : []), ...(finish && Date.parse(finish.at) < until ? ['closed_at'] : [])])]);
     }
   }
   if (inboxes) {
