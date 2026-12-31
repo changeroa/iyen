@@ -98,6 +98,15 @@ work job <이름> -- <명령> [인자…]
 - `job-on`은 `--every`와 `--to`가 필수예요. 답은 기록 답이고, 같은 설정이면 `{queued: true, key, unchanged: true}`예요. `--used-by`는 이 작업의 결과를 쓰는 작업이에요. 적혀 있으면 `job-off`가 `USED_BY`로 거절해요.
 - `job`은 끝난 결과를 `schedule.ok`나 `schedule.bad`로 적어요. 적지 못해도 감싼 명령의 출력과 종료 코드는 그대로예요. `job-on`을 안 한 이름이면 `~/.work/refusals.jsonl`에 `SCHEDULE_UNKNOWN`만 남겨요.
 
+## 밤 대조
+
+```
+work reconcile [--since 24h|ISO] [--until ISO] [--json]
+work audit [--json]
+```
+
+`reconcile`은 이 기기의 수신함↔message, 레인 장부↔run, `turns.jsonl`↔run을 건수와 빠진 키로 적어요. 막 들어온 2분은 빼요. `turns.jsonl`의 턴은 역할과 시작 시각으로 찾고, `ran: false`인 줄은 세지 않아요. `audit`는 장부와 DB의 글자 칸을 모두 훑어 긴 글, 줄바꿈, 비밀값 모양, 수신함 본문을 찾아요(값은 찍지 않아요). 빠진 것이나 걸린 칸이 있으면 종료 코드 1이에요. 둘 다 읽기만 하고, 스레드에 올리는 것은 돌린 사람이 해요.
+
 ## 오류 코드
 
 | 코드 | 뜻 |

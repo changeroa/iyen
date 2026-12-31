@@ -8,7 +8,9 @@ import {fileURLToPath} from 'node:url';
 import {command} from '../inbox-command.mjs';
 import {enqueue, readEvent, save} from '../inbox.mjs';
 import {outbound} from '../outbound.mjs';
-import {BOTS, database, machine, PG, until} from './fixtures.mjs';
+import {connect} from './db.mjs';
+import {BOTS, database, machine, NODE, PG, until} from './fixtures.mjs';
+import {audit, reconcile} from './nightly.mjs';
 import {createWorkd} from './workd.mjs';
 
 process.env.IYEN_PRIVATE_DIR = fileURLToPath(new URL('../../private.example', import.meta.url));
@@ -223,4 +225,35 @@ test('IYEN-339: a deploy note without a next holder leaves the work open, and pr
   lane(h, 'a'); await minutes(h);
   assert.deepEqual(alarms('5 min').map(a => [a.rule, a.subject.slice(0, 12)]), [['run_ended_open', 'run:bot-test'], ['run_ended_open', 'run:box/t-a:']]);
   assert.deepEqual(wrong(), []);
+});
+
+test('the nightly comparison names what is missing, and the audit finds text that should not be there', options, async t => {
+  const h = await setup(t);
+  await h.start();
+  await conversation(h, 1);
+  await sent(h);
+  const db = await connect(pg.config()); t.after(() => db.end());
+  const at = Date.now() - 30_000, turns = join(h.home, 'turns.jsonl');
+  const compare = () => reconcile({cfg: h.cfg, query: db.query, places: {inboxes: [h.inbox], lanes: [], turns}, from: at - 1000, until: Date.now() + 60_000});
+
+  // Two lines of one batched turn, one turn nobody recorded, one that never started.
+  const line = (startedAt, more) => JSON.stringify({role: 'dev', key: 'C1/1.000000', startedAt, endedAt: startedAt + 5, ...more}) + '\n';
+  writeFileSync(turns, line(at) + line(at) + line(at + 100) + line(at + 200, {ran: false}) + '{"half');
+  const run = `run:${NODE}/dev:C1/2.000000:${new Date(at).toISOString()}`;
+  for (const [kind, body] of [['run.started', {kind: 'turn', address: `${NODE}/dev`}], ['run.ended', {outcome: 'ok'}]]) {
+    const said = await work(h, ['record', kind, run, '--body', JSON.stringify(body), '--at', new Date(at).toISOString()]);
+    assert.equal(said.result, 'applied', JSON.stringify(said));
+  }
+  await sent(h);
+  assert.deepEqual((await compare()).turns, {files: 2, matched: 1, missing: [{key: `${NODE}/dev ${new Date(at + 100).toISOString()}`, lacks: ['row']}], extra: []});
+  assert.deepEqual((await compare()).inbox, {files: 1, matched: 1, missing: [], extra: []});
+  assert.deepEqual((await audit({cfg: h.cfg, query: db.query, spool: h.workd.spool})).found, []);
+
+  delete process.env.WORK_DIR;
+  enqueue(owner(h, 2), h.inbox);
+  process.env.WORK_DIR = h.dir;
+  assert.deepEqual((await compare()).inbox.missing, [{key: 'msg:slack:C1/1798600002.000001#iyen', lacks: ['row']}]);
+  await work(h, ['open', '--kind', 'followup', '--title', '비밀스러운 본문이 여기 있어요 1', '--to', 'iyen', '--by', '1h', '--source', 'xoxb-1234567890-abc']);
+  const {found} = await audit({cfg: h.cfg, query: db.query, spool: h.workd.spool});
+  assert.ok(found.some(f => f.field === 'title' && f.why.includes('message_text')) && found.some(f => f.field === 'source_ref' && f.why.includes('looks_secret')));
 });

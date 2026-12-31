@@ -16,11 +16,12 @@ import {Spool} from './spool.mjs';
 
 const BATCH = 200, MINUTE = 60_000, OFFLINE_ALERT_MS = 5 * MINUTE, MAX_REQUEST = 1024 * 1024, LOOK_BACK_MS = 21 * 24 * 60 * MINUTE;
 /** The files of other programs that are read again: the inboxes and the lane records. */
-function sources(cfg) {
+export function sources(cfg) {
   const home = path => path.replace(/^~(?=\/)/, homedir()), {dutyInbox} = settings();
   return {
     inboxes: (cfg.inboxes ?? [inboxDir(), ...(dutyInbox ? [dutyInbox] : [])]).map(home),
     lanes: (cfg.lanes ?? [join(process.env.DORI_STATE_DIR ?? join(root, 'state'), 'lanes')]).map(home),
+    turns: home(cfg.turns ?? '~/roles/metrics/turns.jsonl'),
   };
 }
 export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')), connect = connectDb, laneState, backoff = 1000, catchUpMs = 5 * MINUTE, intakeMs = 10_000, minuteMs = MINUTE} = {}) {

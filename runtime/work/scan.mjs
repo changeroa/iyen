@@ -11,7 +11,7 @@ const NOT_ITEMS = ['active-event.json', 'dispatcher-health.json', 'lead-lease.js
 const time = item => Date.parse(item.receivedAt ?? item.at);
 
 /** Items of one inbox with their finish receipt. `seen` skips files that did not change. */
-async function* inboxItems(dir, seen) {
+export async function* inboxItems(dir, seen = new Map()) {
   let names;
   try { names = readdirSync(dir); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
   if (existsSync(join(dir, SHADOW_COPY))) return;
