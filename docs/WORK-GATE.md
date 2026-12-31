@@ -36,7 +36,9 @@
 
 CI는 현재 head의 검사와 Actions run **전체**를 함께 읽어요. run은 workflow ID·event·head branch로 구별하고 run number/attempt로 새 실행을 골라요. 그 실행이 모두 completed/success여야 해요. 검사 이름만 같다고 합치지 않고, queued의 0 날짜도 완료된 검사로 덮지 않아요. 모호하거나 API를 읽지 못하면 막아요. Actions check가 가리키는 run ID가 API에서 빠지거나 전체 페이지/개수가 맞지 않아도 막아요. 외부 status context만 있는 경우에는 해당 상태를 따로 확인해요. 동기화와 `work-gate`의 병합 실행 직전이 같은 검증을 써요. GitHub 조회가 끝난 뒤 DB의 token/보류/head/판정을 다시 확인하고 남은 lease를 계산해요(`merge.sh`, `dori merge`, 직접 `guarded-gh pr merge`의 on 경로).
 
-검사가 0개면 시간이 지나도 `pending`이에요. 경로 필터로 정당하게 CI가 없는 PR은, 현재 head·base 이름·base 커밋의 변경 경로와 workflow/외부 검사 정책을 **독립 리뷰어가 직접 확인한 뒤** 기존 `change.verdict`로 범위를 한정해 확인해요. 자동으로 경로 필터를 증명하는 기능은 아니에요. 만든 이를 아는 PR만 가능하고 program actor와 만든 이의 pass는 세지 않아요. 기존 리뷰/회장님 병합 승인도 여전히 필요해요.
+검사와 Actions run이 모두 0개이고 PR이 `MERGEABLE`이면, 기존 `repo_policy.ci_required=false`가 그 저장소의 명시적 no-CI 정책이므로 별도 no-CI 확인 없이 `none`으로 봐요. 동기화와 병합 직전 모두 `work changes`의 해당 저장소 정책을 사용해요. 이 정책도 실제 존재하는 검사/run의 pending·실패·누락·불명확한 응답을 건너뛰지 못해요. 기존 리뷰/회장님 병합 승인은 그대로 필요해요.
+
+`ci_required=true`(또는 정책을 확인할 수 없음)에서 검사가 0개면 시간이 지나도 `pending`이에요. 이 저장소의 경로 필터로 정당하게 CI가 없는 PR은, 현재 head·base 이름·base 커밋의 변경 경로와 workflow/외부 검사 정책을 **독립 리뷰어가 직접 확인한 뒤** 기존 `change.verdict`로 범위를 한정해 확인해요. 자동으로 경로 필터를 증명하는 기능은 아니에요. 만든 이를 아는 PR만 가능하고 program actor와 만든 이의 pass는 세지 않아요. 기존 리뷰/회장님 병합 승인도 여전히 필요해요.
 
 ```sh
 # 실제 GitHub의 head/base를 확인한 리뷰어가 그 이름으로 실행. ref는 필터·경로·정책을 확인한 근거 링크.

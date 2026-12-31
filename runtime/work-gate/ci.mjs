@@ -16,7 +16,7 @@ export function checked(rollup) {
 }
 
 export const noCiGate = pr => `no-ci:${pr.baseRefName}:${pr.baseRefOid}`;
-export function ciOf(repo, pr, acknowledgements = [], read = gh) {
+export function ciOf(repo, pr, acknowledgements = [], read = gh, policy) {
   // Read every page; a successful front job does not imply its needs-dependent jobs or workflow have finished.
   const pages = read('api', `repos/${repo}/actions/runs?head_sha=${pr.headRefOid}&per_page=100`, '--paginate', '--slurp');
   if (!Array.isArray(pages) || pages.some(p => !Array.isArray(p.workflow_runs))) return 'pending';
@@ -34,6 +34,7 @@ export function ciOf(repo, pr, acknowledgements = [], read = gh) {
   const current = [...latest.values()];
   if (current.some(r => r.status !== 'completed')) return 'pending';
   if (current.some(r => r.conclusion !== 'success')) return 'failure';
+  if (!Array.isArray(pr.statusCheckRollup)) return 'pending';
   const visible = [];
   for (const check of pr.statusCheckRollup ?? []) {
     const match = /\/actions\/runs\/(\d+)(?:\/|$)/.exec(check.detailsUrl ?? '');
@@ -48,8 +49,11 @@ export function ciOf(repo, pr, acknowledgements = [], read = gh) {
   }
   const checks = checked(visible);
   if (checks) return checks;
-  // A path-filtered PR needs a registered independent reviewer's scoped acknowledgement, even with no Actions runs.
-  if (runs.length || pr.mergeable !== 'MERGEABLE' || !pr.baseRefName || !/^[a-f0-9]{40}$/.test(pr.baseRefOid ?? '')) return 'pending';
+  if (runs.length || pr.mergeable !== 'MERGEABLE') return 'pending';
+  // Registered repo policy is already explicit no-CI evidence, only for genuinely empty checks and runs.
+  if (policy?.repo === repo && policy.ci_required === false) return 'none';
+  // CI-required path-filtered PRs need an independent reviewer acknowledgement scoped to exact head and base.
+  if (!pr.baseRefName || !/^[a-f0-9]{40}$/.test(pr.baseRefOid ?? '')) return 'pending';
   return acknowledgements.some(a => a.change_id === `pr:${repo}#${pr.number}` && a.head_sha === pr.headRefOid && a.gate === noCiGate(pr)) ? 'none' : 'pending';
 }
 
@@ -58,6 +62,6 @@ export function beforeMerge(job, work) {
   if (pr.state !== 'OPEN' || pr.headRefOid !== job.sha || pr.mergeable !== 'MERGEABLE') throw new Error('CI: PR state/head/base is not mergeable');
   const held = work('changes');
   if (held.error) throw new Error(`CI: ${held.error}`);
-  const ci = ciOf(job.repo, pr, held.no_ci);
+  const ci = ciOf(job.repo, pr, held.no_ci, gh, held.repos?.find(r => r.repo === job.repo));
   if (!['success', 'none'].includes(ci)) throw new Error(`CI: ${ci}`);
 }

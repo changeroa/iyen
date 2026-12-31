@@ -34,6 +34,13 @@ test('C1/H4/H5: run identity, needs gaps, reruns, failure, and scoped no-CI evid
   for (const other of [{workflow_id: 11}, {event: 'push'}]) assert.equal(check([{...run, status: 'completed', conclusion: 'success'}, {...run, ...other, status: 'queued'}]), 'pending', 'names do not collapse workflows/events');
   const none = {...pr, statusCheckRollup: []}, ack = [{change_id: 'pr:o/r#1', head_sha: A, gate: `no-ci:main:${B}`}];
   assert.equal(check([], none), 'pending', 'elapsed time is not evidence');
+  const policy = {repo:'o/r',ci_required:false};
+  const withPolicy = (p, registered=policy) => ci.ciOf('o/r',p,[],() => [{total_count:0,workflow_runs:[]}],registered);
+  assert.equal(withPolicy(none),'none','registered false policy is explicit no-CI evidence');
+  assert.equal(withPolicy(none,{...policy,ci_required:true}),'pending','true policy needs scoped acknowledgement');
+  assert.equal(withPolicy(none,{...policy,repo:'other/repo'}),'pending','another repo policy cannot authorize no-CI');
+  assert.equal(withPolicy({...none,statusCheckRollup:undefined}),'pending','missing check evidence is not an empty list');
+
   assert.equal(check([], none, ack), 'none', 'explicit independent acknowledgement');
   for (const changed of [{baseRefName: 'other'}, {baseRefOid: A}, {headRefOid: B}, {mergeable: 'CONFLICTING'}]) assert.equal(check([], {...none, ...changed}, ack), 'pending');
   assert.equal(check([run], none, ack), 'pending', 'ack cannot hide an existing run');

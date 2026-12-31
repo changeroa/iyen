@@ -35,7 +35,7 @@ export function sync({work, repos, now = Date.now(), say = console.error}) {
     const listed = gh('pr', 'list', '--repo', repo, '--state', 'open', '--limit', '500', '--json', 'number,headRefName,headRefOid,body,baseRefName,baseRefOid,mergeable,statusCheckRollup');
     for (const pr of listed) one(`${repo}#${pr.number}`, () => {
       const subject = `pr:${repo}#${pr.number}`, known = open.get(subject);
-      const ci = ciOf(repo, pr, held.no_ci), author = maker(pr);
+      const ci = ciOf(repo, pr, held.no_ci, gh, held.repos?.find(r => r.repo === repo)), author = maker(pr);
       if (known && known.head_sha === pr.headRefOid && known.ci === ci && known.ci_sha === pr.headRefOid && (known.author ?? undefined) === (author ?? known.author ?? undefined)) return;
       const ticket = /\b(IYEN-\d+)\b/.exec(`${pr.headRefName}\n${String(pr.body ?? '').split('\n')[0]}`)?.[1];
       record('change.seen', subject, {repo, head_sha: pr.headRefOid, ci, ci_sha: pr.headRefOid, ...(ticket ? {ticket} : {}), ...(author ? {author} : {})});
