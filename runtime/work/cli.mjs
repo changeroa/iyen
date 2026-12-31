@@ -154,6 +154,15 @@ export const COMMANDS = {
     return record([fact('effect.settled', effect, {result: v.failed ? 'failed' : v.confirmed ? 'confirmed' : 'given_up', ref: v.confirmed ?? v['given-up']}, {nth: `${Date.now()}.${process.pid}`}), ...(intended ? [intended] : [])].reverse());
   }],
   quiet: [{until: S, why: S, run: S}, [], async v => { need(v, 'why'); return record([fact('run.quiet', (await command('run', caller(v))).run, {until: deadline(v.until, 'REFUSED'), why: cut(v.why, 300)})]); }],
+  changes: [{}, [], () => command('changes')],
+  // What a reviewer concluded about one commit of a pull request. The database refuses the maker's own pass.
+  verdict: [{ref: S, actor: S}, ['pass|fail', 'repo#PR', 'sha'], (v, result, pr, sha) => {
+    need(v, 'ref');
+    if (!['pass', 'fail'].includes(result)) throw new Refused('REFUSED', '판정은 pass나 fail이에요');
+    if (!/^[\w.-]+\/[\w.-]+#\d+$/.test(pr.replace(/^pr:/, ''))) throw new Refused('REFUSED', 'PR은 저장소#번호예요 (예: owner/repo#12)');
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Refused('REFUSED', '커밋은 40자 전체가 필요해요');
+    return record([fact('change.verdict', pre('pr:', pr), {head_sha: sha, gate: 'review', result, ref: cut(v.ref, 300)}, {actor: v.actor ?? me(), nth: `${Date.now()}.${process.pid}`})]);
+  }],
   gate: [{}, ['repo#PR', 'sha'], (_, pr, sha) => command('gate', {change: pre('pr:', pr), sha})],
   'job-on': [{every: S, to: S, 'used-by': M, title: S, grace: S}, ['이름'], async (v, name) => {
     need(v, 'every', 'to');

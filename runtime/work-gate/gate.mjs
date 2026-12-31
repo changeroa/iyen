@@ -8,7 +8,7 @@
 import {spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync} from 'node:fs';
-import {constants, homedir} from 'node:os';
+import {constants, homedir, userInfo} from 'node:os';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {openJournal} from './journal.mjs';
@@ -17,13 +17,31 @@ import {explain, workCommand} from './work.mjs';
 export const REFUSED = 75, UNKNOWN = 76;
 const HERE = dirname(fileURLToPath(import.meta.url));
 // The `work` beside this gate: a machine does not have to have it on PATH.
-const workBin = cfg => process.env.WORK_BIN || cfg.work || join(HERE, '../../bin/work');
-const configFile = () => process.env.WORK_GATE_CONFIG || join(homedir(), '.work/gate.json');
-export function loadConfig(file = configFile()) {
+const workBin = cfg => (!cfg.locked && process.env.WORK_BIN) || cfg.work || join(HERE, '../../bin/work');
+// This account's own file. Read from the account's home and not from $HOME, which a caller can set.
+const machineFile = () => join(userInfo().homedir, '.work/gate.json');
+const LEVEL = ['off', 'shadow', 'on'];
+/**
+ * WORK_GATE_CONFIG may only be as strict as the machine's own file, or stricter: otherwise naming another file would be a
+ * way around a gate that is on. While the machine's file says on, WORK_BIN is not listened to either.
+ */
+export function choose(machine = machineFile(), other = process.env.WORK_GATE_CONFIG) {
+  const level = file => { try { return LEVEL.indexOf(readConfig(file).mode); } catch { return 2; } };
+  const own = level(machine);
+  if (!other) return {file: existsSync(machine) ? machine : join(homedir(), '.work/gate.json'), locked: own === 2};
+  return own > level(other) || own === 2 ? {file: machine, locked: own === 2} : {file: other, locked: false};
+}
+const configFile = () => choose().file;
+function readConfig(file) {
   if (!existsSync(file)) return {mode: 'off'};
   const cfg = {waitMs: 2000, recheckMs: 120_000, marginMs: 30_000, ...JSON.parse(readFileSync(file, 'utf8'))};
   if (!['off', 'shadow', 'on'].includes(cfg.mode)) throw new Error('mode must be off, shadow or on');
   return {...cfg, journal: join(dirname(file), 'gate.db'), log: join(dirname(file), 'gate.jsonl')};
+}
+export function loadConfig(file) {
+  if (file) return readConfig(file);
+  const chosen = choose(), cfg = readConfig(chosen.file);
+  return chosen.locked ? {...cfg, locked: true} : cfg;
 }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const say = text => console.error(text);

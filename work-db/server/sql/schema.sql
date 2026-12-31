@@ -229,7 +229,8 @@ CREATE TABLE change (
   head_sha   text NOT NULL, head_at timestamptz NOT NULL,
   ci         text NOT NULL DEFAULT 'pending' CHECK (ci IN ('pending','success','failure','none')),
   ci_sha     text, seen_at timestamptz NOT NULL,       -- head_at은 이 커밋·검사 상태가 시작된 때, seen_at은 마지막으로 본 때
-  merged_at  timestamptz, merged_sha text, closed_at timestamptz
+  merged_at  timestamptz, merged_sha text, closed_at timestamptz,
+  author     text                        -- PR을 만든 이. 알 때만. 만든 이가 적은 통과는 세지 않는다
 );
 CREATE TABLE verdict (
   change_id text NOT NULL, head_sha text NOT NULL, gate text NOT NULL,
@@ -245,6 +246,7 @@ CREATE TABLE ticket (
 );
 
 -- ───────────── 밖으로 나가는 효과 (글, 병합, 배포). "했는지 모름"을 실패와 구별한다
+CREATE SEQUENCE effect_settled;          -- 결과가 DB에 반영된 순서. 기기 시계와 상관없이 '마지막 배포'를 가린다
 CREATE TABLE effect (
   effect_id   text PRIMARY KEY CHECK (effect_id ~ '^eff:'),   -- 멱등 키. 같은 뜻의 보내기는 같은 키
   kind        text NOT NULL,             -- slack_post, telegram, merge, deploy, linear …
@@ -254,6 +256,7 @@ CREATE TABLE effect (
   settled_at  timestamptz,
   result      text CHECK (result IN ('confirmed','failed','given_up')),  -- NULL = 결과 모름. given_up은 까닭을 ref에
   ref         text,                      -- 보낸 글 ts, 병합 SHA, 배포 번호
+  settled_no  bigint,
   CHECK ((settled_at IS NULL) = (result IS NULL)),
   CHECK (result = 'failed' OR result IS NULL OR ref IS NOT NULL)
 );
@@ -371,7 +374,7 @@ CREATE FUNCTION fields(k text) RETURNS text[] LANGUAGE sql IMMUTABLE AS $$ SELEC
   WHEN 'run.started' THEN '{kind,address,ob_id,max_silence,service}' WHEN 'run.quiet' THEN '{until,why}' WHEN 'run.ended' THEN '{outcome,detail}'
   WHEN 'decision.asked' THEN '{title,decider,ref}' WHEN 'decision.answered' THEN '{answer,ref,revision}' WHEN 'decision.withdrawn' THEN '{why}' WHEN 'decision.applied' THEN '{ref,revision}'
   WHEN 'schedule.set' THEN '{title,holder,node,every,grace,used_by,next_due_at}' WHEN 'schedule.ok' THEN '{next_due_at}' WHEN 'schedule.bad' THEN '{detail}' WHEN 'schedule.disabled' THEN '{why,consumers_checked}'
-  WHEN 'change.seen' THEN '{repo,ticket,head_sha,ci,ci_sha}' WHEN 'change.verdict' THEN '{head_sha,gate,result,ref}' WHEN 'change.merged' THEN '{sha}' WHEN 'change.closed' THEN '{}'
+  WHEN 'change.seen' THEN '{repo,ticket,head_sha,ci,ci_sha,author}' WHEN 'change.verdict' THEN '{head_sha,gate,result,ref}' WHEN 'change.merged' THEN '{sha}' WHEN 'change.closed' THEN '{}'
   WHEN 'ticket.seen' THEN '{state,title,updated_at}' WHEN 'hold.set' THEN '{resource,reason,decision_id}' WHEN 'hold.released' THEN '{ref}'
   WHEN 'effect.intended' THEN '{kind,target,ob_id,recipient}' WHEN 'effect.settled' THEN '{result,ref}' END::text[] $$;
 CREATE FUNCTION body_error(k text, b jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT CASE
@@ -537,11 +540,14 @@ BEGIN
   -- PR, 판정, 티켓, 막음
   WHEN 'change.seen' THEN                                -- PR 사실은 동기화 프로그램이나 이연이만 적는다
     IF ak NOT IN ('program','lead') THEN RETURN 'conflict:not_allowed'; END IF;
-    INSERT INTO change (change_id, repo, ticket, head_sha, head_at, seen_at, ci, ci_sha) VALUES (e.subject, b->>'repo', b->>'ticket', b->>'head_sha', e.occurred_at, e.occurred_at, coalesce(b->>'ci','pending'), b->>'ci_sha')
+    INSERT INTO change (change_id, repo, ticket, head_sha, head_at, seen_at, ci, ci_sha, author) VALUES (e.subject, b->>'repo', b->>'ticket', b->>'head_sha', e.occurred_at, e.occurred_at, coalesce(b->>'ci','pending'), b->>'ci_sha', b->>'author')
     ON CONFLICT (change_id) DO UPDATE SET head_sha = excluded.head_sha, head_at = CASE WHEN change.head_sha = excluded.head_sha AND change.ci = excluded.ci THEN change.head_at ELSE excluded.head_at END,
       seen_at = excluded.seen_at, ci_sha = excluded.ci_sha,                     -- 같은 시각에 엇갈린 관측이면 순서를 알 수 없으니 다음 관측까지 '아직'으로 둔다
-      ci = CASE WHEN change.seen_at = excluded.seen_at AND (change.head_sha, change.ci, change.ci_sha) IS DISTINCT FROM (excluded.head_sha, excluded.ci, excluded.ci_sha) THEN 'pending' ELSE excluded.ci END, ticket = coalesce(excluded.ticket, change.ticket) WHERE change.seen_at <= excluded.seen_at;   -- 늦게 온 옛 관측이 새 것을 덮지 않는다
+      ci = CASE WHEN change.seen_at = excluded.seen_at AND (change.head_sha, change.ci, change.ci_sha) IS DISTINCT FROM (excluded.head_sha, excluded.ci, excluded.ci_sha) THEN 'pending' ELSE excluded.ci END, ticket = coalesce(excluded.ticket, change.ticket),
+      author = coalesce(excluded.author, change.author), closed_at = CASE WHEN change.merged_at IS NULL THEN NULL ELSE change.closed_at END   -- 다시 연 PR은 열린 것으로 본다
+      WHERE change.seen_at <= excluded.seen_at;   -- 늦게 온 옛 관측이 새 것을 덮지 않는다
   WHEN 'change.verdict' THEN
+    IF b->>'result' = 'pass' AND EXISTS (SELECT FROM change WHERE change_id = e.subject AND author = e.actor_id) THEN RETURN 'conflict:self_verdict'; END IF;
     INSERT INTO verdict VALUES (e.subject, b->>'head_sha', b->>'gate', b->>'result', e.actor_id, b->>'ref', e.occurred_at) ON CONFLICT DO NOTHING;
   WHEN 'change.merged', 'change.closed' THEN
     IF ak NOT IN ('program','lead') THEN RETURN 'conflict:not_allowed'; END IF;
@@ -581,7 +587,7 @@ BEGIN
     IF f.result IS NULL AND b->>'result' = 'failed' AND e.occurred_at < f.intended_at THEN RETURN 'applied'; END IF;
     IF f.result = 'confirmed' OR (f.result = 'given_up' AND b->>'result' <> 'confirmed') OR (f.result = 'failed' AND b->>'result' <> 'confirmed' AND e.occurred_at < f.settled_at) THEN
       RETURN CASE WHEN f.result = b->>'result' THEN 'applied' ELSE 'conflict:already_' || f.result END; END IF;
-    UPDATE effect SET settled_at = e.occurred_at, result = b->>'result', ref = b->>'ref' WHERE effect_id = e.subject;
+    UPDATE effect SET settled_at = e.occurred_at, result = b->>'result', ref = b->>'ref', settled_no = nextval('work.effect_settled') WHERE effect_id = e.subject;
   ELSE RETURN 'conflict:unknown_kind';
   END CASE;
   RETURN 'applied';
@@ -825,11 +831,11 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = work, pg_temp AS $$
     CASE WHEN c.merged_at IS NOT NULL THEN 'already_merged' WHEN c.closed_at IS NOT NULL THEN 'closed' END,
     CASE WHEN p_sha IS DISTINCT FROM c.head_sha THEN 'head_moved:' || c.head_sha END,
     CASE WHEN y.repo IS NULL THEN 'no_policy:' || c.repo END,
-    CASE WHEN coalesce(y.ci_required, true) AND (c.ci <> 'success' OR c.ci_sha IS DISTINCT FROM c.head_sha) THEN 'ci:' || c.ci || CASE WHEN c.ci_sha IS DISTINCT FROM c.head_sha THEN '(다른 커밋)' ELSE '' END END,
+    CASE WHEN coalesce(y.ci_required, true) AND (c.ci NOT IN ('success','none') OR c.ci_sha IS DISTINCT FROM c.head_sha) THEN 'ci:' || c.ci || CASE WHEN c.ci_sha IS DISTINCT FROM c.head_sha THEN '(다른 커밋)' ELSE '' END END,
     (SELECT 'missing:' || string_agg(g, ',') FROM unnest(y.required) g                 -- 같은 시각에 엇갈린 판정이면 불통과로 본다
       -- 적은 기기의 시각으로도, DB가 받은 순서로도 마지막이 통과여야 한다. 시계가 느린 기기의 나중 불통과가 묻히지 않는다.
-      WHERE (SELECT v.result FROM verdict v WHERE v.change_id = c.change_id AND v.head_sha = c.head_sha AND v.gate = g ORDER BY v.at DESC, v.result LIMIT 1) IS DISTINCT FROM 'pass'
-         OR (SELECT v.result FROM verdict v WHERE v.change_id = c.change_id AND v.head_sha = c.head_sha AND v.gate = g ORDER BY v.received DESC LIMIT 1) IS DISTINCT FROM 'pass'),
+      WHERE (SELECT v.result FROM verdict v WHERE v.change_id = c.change_id AND v.head_sha = c.head_sha AND v.gate = g AND (v.result = 'fail' OR v.by_actor IS DISTINCT FROM c.author) ORDER BY v.at DESC, v.result LIMIT 1) IS DISTINCT FROM 'pass'
+         OR (SELECT v.result FROM verdict v WHERE v.change_id = c.change_id AND v.head_sha = c.head_sha AND v.gate = g AND (v.result = 'fail' OR v.by_actor IS DISTINCT FROM c.author) ORDER BY v.received DESC LIMIT 1) IS DISTINCT FROM 'pass'),
     (SELECT 'held:' || string_agg(h.reason, ',') FROM hold h WHERE h.released_at IS NULL AND h.resource_id IN (c.change_id, 'merge:' || c.repo))
   ], NULL) END FROM (SELECT 1) one LEFT JOIN change c ON c.change_id = p_change LEFT JOIN repo_policy y ON y.repo = c.repo $$;
 
@@ -913,7 +919,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = work, pg_temp AS $$
   SELECT 'ready_to_merge', c.change_id, c.head_sha, 'iyen', c.head_at, c.change_id || ' 병합해도 되는데 맡은 이가 없어요' FROM change c
     WHERE c.merged_at IS NULL AND c.closed_at IS NULL AND merge_blockers(c.change_id, c.head_sha) = '{}' AND NOT EXISTS (SELECT FROM live l WHERE l.kind = 'merge' AND l.source_ref = c.change_id)
   UNION ALL  -- 검사가 시작을 안 했거나 끝나지 않음
-  SELECT 'ci_stuck', c.change_id, c.head_sha, 'iyen', c.head_at, c.change_id || ' 검사가 40분 넘게 끝나지 않아요' FROM change c LEFT JOIN repo_policy y USING (repo) WHERE c.merged_at IS NULL AND c.closed_at IS NULL AND coalesce(y.ci_required, true) AND c.ci IN ('pending','none') AND c.head_at < p_now - interval '40 min'
+  SELECT 'ci_stuck', c.change_id, c.head_sha, 'iyen', c.head_at, c.change_id || ' 검사가 40분 넘게 끝나지 않아요' FROM change c LEFT JOIN repo_policy y USING (repo) WHERE c.merged_at IS NULL AND c.closed_at IS NULL AND coalesce(y.ci_required, true) AND c.ci = 'pending' AND c.head_at < p_now - interval '40 min'
   UNION ALL  -- 기록끼리 어긋남
   SELECT 'record_' || r.result, e.event_key, '1', 'iyen', r.at, e.kind || ' ' || e.subject || ' 반영 안 됨: ' || coalesce(r.detail,'') FROM event_result r JOIN event e USING (event_id)
     WHERE r.resolved_at IS NULL AND (r.result IN ('conflict','invalid') OR (r.result = 'parked' AND r.at < p_now - interval '5 min'))
@@ -974,7 +980,7 @@ DO $$ BEGIN
 END $$;
 GRANT USAGE ON SCHEMA work TO work_node, work_lead, work_watch, work_read;
 -- 이벤트 본문은 현황판에 주지 않는다.
-GRANT SELECT ON message, obligation, run, decision, schedule, resource, hold, change, verdict, ticket, effect, alert, node, actor, v_open, v_decisions TO work_node, work_watch, work_read;
+GRANT SELECT ON message, obligation, run, decision, schedule, resource, hold, repo_policy, change, verdict, ticket, effect, alert, node, actor, v_open, v_decisions TO work_node, work_watch, work_read;
 GRANT SELECT ON event, event_result, event_key_clash TO work_watch, work_lead;
 GRANT EXECUTE ON FUNCTION sync(text, jsonb, timestamptz), beat(text, jsonb, timestamptz), claim(text, text, interval, timestamptz), lease_take(text, text, text, text, interval, timestamptz),
   final_check(text, bigint, text, text, timestamptz, text), lease_release(text, bigint), merge_blockers(text, text), declare_tail(text, bigint) TO work_node;
