@@ -6,6 +6,8 @@ import {enqueue} from './inbox.mjs';
 // A `검수` ticket waits on observation, so quiet time says nothing there (IYEN-236): it is reported only when a role bot
 // mentioned in one of its attached threads has not posted for QUIET_MIN, stall-hold-until or not.
 // A ticket carrying the Linear `결정 대기` label waits on the owner and is skipped (contract v1, linear-decisions.mjs).
+// An In Progress ticket whose linked pull requests are merged and issues closed is reported once a day, whatever its
+// thread says, until it moves or a "남은 일:" line is written (IYEN-308, merged-check.mjs).
 // node stall-sweep.mjs [--dry-run]
 import {selectedConfigPath,config,secret,api,atomic,json} from './slack-common.mjs';
 import {everyPage,isWaiting,readGql,WAIT_LABEL_ID} from './linear-decisions.mjs';
@@ -14,8 +16,10 @@ import {idOf} from './aspects/personal.mjs';
 import {threadStatus,turnStateCommand} from './bridge-turn-state.mjs';
 import {readOracle} from './oracle-read.mjs';
 import {recordOld} from './work-watch/old-watch.mjs';
+import {ghGraphql,hasGithubLink,readyForReview} from './merged-check.mjs';
 
 export const QUIET_MIN=30,DEDUPE_MIN=60;
+const MERGED_DEDUPE_MS=24*60*60000;
 const ACTIVE_STATES=new Set(['To Do','Ready','In Progress']);
 const REVIEW_STATE='검수';
 const ROLE_NAMES={po:'PO',pm:'PM',plan:'기획',design:'디자인',dev:'개발'};
@@ -112,16 +116,46 @@ async function attachedMessages(token,thread){
 
 // A failed or partial page throws, so the sweep delivers nothing instead of judging an incomplete list.
 export async function linearIssues(read=readGql){
- const list=async after=>(await read(`{issues(first:100${after?`,after:${JSON.stringify(after)}`:''},filter:{team:{key:{eq:"IYEN"}},state:{type:{nin:["completed","canceled"]}}}){pageInfo{hasNextPage endCursor} nodes{identifier state{name} assignee{name} labels{nodes{id}} attachments{nodes{url}} description}}}`)).issues;
+ const list=async after=>(await read(`{issues(first:100${after?`,after:${JSON.stringify(after)}`:''},filter:{team:{key:{eq:"IYEN"}},state:{type:{nin:["completed","canceled"]}}}){pageInfo{hasNextPage endCursor} nodes{identifier url state{name} assignee{name} labels{nodes{id}} attachments{nodes{url}} description}}}`)).issues;
  return everyPage(await list(),list,'stall');
 }
 
-export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues,loadSignals=botSignals,roleBots=roleBotIds()}={}){
+async function deliver(cfg,now,flags){
+ const id='stall-'+now;const text=stallLine(flags);
+ const entry={id,source:'dori-watch',owner:true,status:'pending',ts:String(now/1000),receivedAt:new Date(now).toISOString(),text};
+ if(cfg.dispatch==='external')enqueue({...entry,source:'stall',config:selectedConfigPath()});else await atomic(cfg.stateDir+'/inbox/'+id+'.json',entry);
+ return {id,text};
+}
+
+// Once a day per ticket: one that should have moved to 검수, or one that could not be checked.
+async function mergedFlags(issues,seen,now,readers){
+ const flags=[];
+ for(const issue of issues){
+  if(issue.state?.name!=='In Progress'||!hasGithubLink(issue))continue;
+  let stop='merged '+issue.identifier,reason='병합됨, 검수 전환 확인';
+  try{if(!await readyForReview(issue,readers))continue;}
+  catch(e){stop='merged-unread '+issue.identifier;reason=`병합 확인 못 함 (${e.message})`;console.error(`stall-sweep: ${issue.identifier} ${reason}`);}
+  flags.push({stop,id:issue.identifier,url:issue.url,reason,at:now,merged:true,deduped:now-(seen[stop]??0)<MERGED_DEDUPE_MS});
+ }
+ return flags;
+}
+
+export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues,loadSignals=botSignals,roleBots=roleBotIds(),readGithub=ghGraphql,readLinear=readGql}={}){
  const cfg=await config();const token=await secret(cfg,cfg.userSecret);
  const botIds=new Set(cfg.trustedBotUserIds??[]);const owners=new Set([...botIds,cfg.selfUserId,...(cfg.ownerUserIds??[])]);
  const statePath=cfg.stateDir+'/stall-sweep.json';const seen=await lastAlerts(statePath,now);
  const flags=[],threads=[];
- for(const issue of await loadIssues()){
+ let issues;
+ try{issues=await loadIssues();}
+ catch(e){
+  const stop='merged-unread list';
+  if(!dryRun&&now-(seen[stop]??0)>=MERGED_DEDUPE_MS){
+   await deliver(cfg,now,[{id:'IYEN',url:'https://linear.app/iyen-team',reason:`병합 확인 못 함, 티켓 목록을 읽지 못함 (${e.message})`}]);
+   seen[stop]=now;await atomic(statePath,seen);
+  }
+  throw e;
+ }
+ for(const issue of issues){
   if(isWaiting(issue)){console.log(`skip owner-wait ${issue.identifier} (label ${WAIT_LABEL_ID.slice(0,8)})`);continue;}
   const deadline=holdDeadline(issue.description),held=deadline!==null&&now<deadline;
   const review=issue.state?.name===REVIEW_STATE;
@@ -168,17 +202,16 @@ export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues
   const newlyDue=waiting.some(w=>w.due>alerted);
   flags.push({stop,id:issue.identifier,url:thread.url,reason,at:Math.max(now,posted),deduped:sameStop||(!newlyDue&&now-alerted<DEDUPE_MIN*60000)});
  }
+ flags.push(...await mergedFlags(issues,seen,now,{github:readGithub,linear:readLinear}));
  const fresh=flags.filter(f=>!f.deduped);
  if(dryRun||!fresh.length)return {flags,delivered:null};
- if(recordOld('stall-sweep',fresh.map(f=>({key:f.stop,text:`${f.id} ${f.url} ${f.reason}`})),{now})){
-  for(const f of fresh)seen[f.stop]=f.at;await atomic(statePath,seen);
-  return {flags,delivered:null};
- }
- const id='stall-'+now;const text=stallLine(fresh);
- const entry={id,source:'dori-watch',owner:true,status:'pending',ts:String(now/1000),receivedAt:new Date(now).toISOString(),text};
- if(cfg.dispatch==='external')enqueue({...entry,source:'stall',config:selectedConfigPath()});else await atomic(cfg.stateDir+'/inbox/'+id+'.json',entry);
+ // The DB watch has no merged check, so those lines ring even while it takes over the stalls.
+ const stalls=fresh.filter(f=>!f.merged);
+ const recorded=recordOld('stall-sweep',stalls.map(f=>({key:f.stop,text:`${f.id} ${f.url} ${f.reason}`})),{now});
+ const ringing=recorded?fresh.filter(f=>f.merged):fresh;
+ const delivered=ringing.length?await deliver(cfg,now,ringing):null;
  for(const f of fresh)seen[f.stop]=f.at;await atomic(statePath,seen);
- return {flags,delivered:{id,text}};
+ return {flags,delivered};
 }
 
 if(import.meta.main??process.argv[1]?.endsWith('stall-sweep.mjs')){
