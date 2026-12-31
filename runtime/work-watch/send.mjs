@@ -21,8 +21,8 @@ export async function inboxSender(){
    for(const dir of dirs)for(const e of list(dir))for(const key of keys)if(e.text?.includes(mark(key))||e.wakeAlertKeys?.includes(key))found.set(key,'inbox:'+e.eventId);
    return found;
   },
-  async send({id,text}){
-   enqueue({source:'overdue',id,owner:true,config:selectedConfigPath(),text});
+  async send({id,text,alerts}){
+   enqueue({source:'overdue',id,owner:true,config:selectedConfigPath(),text,...(alerts?{alerts}:{})});
    return 'inbox:overdue-'+id;
   },
  };

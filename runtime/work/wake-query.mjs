@@ -29,9 +29,23 @@ export const WAKE_SNAPSHOT = `WITH health AS (
   ) x),'[]'::jsonb) AS ended
  FROM work.obligation o JOIN work.v_open v USING(ob_id)
  WHERE v.who='iyen'
+), busy AS (
+ -- Role bots at work on something in time. A live run on late, closed, undated or unnamed work leaves that unknown.
+ SELECT r.actor_id FROM work.run r JOIN work.actor a ON a.actor_id=r.actor_id AND a.kind='role_bot'
+  LEFT JOIN work.obligation o ON o.ob_id=r.ob_id
+ WHERE r.ended_at IS NULL AND r.service IS NULL AND r.last_seen_at >= clock_timestamp()-r.max_silence
+ GROUP BY r.actor_id
+ HAVING bool_and(coalesce(o.holder=r.actor_id AND o.state='open' AND o.due_at >= clock_timestamp(),false))
+), waiting AS (
+ -- The subjects a watch alert gives to their queue: the bot itself, or one work it has not started. That this work
+ -- is late does not count: waiting its turn is what made it late.
+ SELECT actor_id AS subject FROM busy
+ UNION ALL
+ SELECT o.ob_id FROM work.obligation o JOIN busy ON busy.actor_id=o.holder WHERE o.state='open' AND o.started_at IS NULL
 )
 SELECT jsonb_build_object('healthy',coalesce((SELECT healthy FROM health),false),
- 'at',clock_timestamp(),'turns',coalesce((SELECT jsonb_agg(to_jsonb(t)) FROM turns t),'[]'::jsonb)) AS snapshot`;
+ 'at',clock_timestamp(),'turns',coalesce((SELECT jsonb_agg(to_jsonb(t)) FROM turns t),'[]'::jsonb),
+ 'waiting',coalesce((SELECT jsonb_agg(subject) FROM waiting),'[]'::jsonb)) AS snapshot`;
 
 export async function wakeSnapshot(db, pending = 0) {
  if (!db.connected() || pending) return {healthy:false,reason:'db_unavailable'};

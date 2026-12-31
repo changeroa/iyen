@@ -43,13 +43,13 @@ function chunks(alerts){
 }
 
 /** Sends once per id. The state is written before the send, so a run that died half way is known on the next one. */
-async function sendOnce({state,save,sender,now},id,text,keys=[]){
+async function sendOnce({state,save,sender,now},id,text,keys=[],alerts){
  const before=state.sent[id];
  if(before?.ref)return before.ref;
  // A command that posts and then hangs must not post every other minute for good.
  if(before?.tries>=MAX_UNSURE)return 'unconfirmed:'+id;
  state.sent[id]={at:new Date(now).toISOString(),tries:(before?.tries??0)+1,keys};save();
- try{state.sent[id].ref=await sender.send({id,text});}
+ try{state.sent[id].ref=await sender.send({id,text,alerts});}
  catch(e){if(!e.unsure)delete state.sent[id];save();throw e;}
  save();
  return state.sent[id].ref;
@@ -85,7 +85,7 @@ async function deliver(ctx,db){
    // Inbox DB wakes and the watch share a short local lock. Recheck after acquiring it, before publishing.
    const known=await sender.find(group.map(alertKey)),unsent=group.filter(a=>!known.has(alertKey(a)));
    if(unsent.length){
-    const keys=unsent.map(alertKey),ref=await sendOnce(ctx,idOf(keys),HEAD+again+unsent.map(line).join('\n'),keys);
+    const keys=unsent.map(alertKey),ref=await sendOnce(ctx,idOf(keys),HEAD+again+unsent.map(line).join('\n'),keys,unsent.map(({rule,subject})=>({rule,subject})));
     for(const key of keys)known.set(key,ref);
    }
    return known;

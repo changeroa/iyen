@@ -11,10 +11,10 @@ import {claimLease} from './lease.ts';
 const T=Date.parse('2026-12-31T00:00:00Z'),MIN=60000;
 async function setup(t:any){
  const dir=await mkdtemp(join(tmpdir(),'work-wake-'));t.after(()=>rm(dir,{recursive:true,force:true}));
- let now=T,busy=false,mode='on',down=false,hang=false,healthy=true,turns:any[]=[];
+ let now=T,busy=false,mode='on',down=false,hang=false,healthy=true,turns:any[]=[],waiting:string[]=[];
  const out:any[]=[];
  await claimLease(dir,{pid:process.pid,sessionId:'test'},{started:async()=>null});
- const query=async()=>{if(hang)return new Promise(()=>{});if(down)throw Error('db down');return {healthy,at:new Date(now).toISOString(),turns};};
+ const query=async()=>{if(hang)return new Promise(()=>{});if(down)throw Error('db down');return {healthy,at:new Date(now).toISOString(),turns,waiting};};
  const config=()=>({mode,botUserIds:['BOT']});
  let tick:any;
  const restart=()=>tick=createDispatcher({dir,cfg:{leadPane:'lead',leadTransport:'pi',batch:true},clock:()=>now,
@@ -27,7 +27,7 @@ async function setup(t:any){
  const finish=async(id:string)=>{await command('accept',id,dir);await command('finish',id,dir);};
  await at(0); // obtain the first snapshot before incoming test posts
  return {dir,out,at,add,finish,restart,get:(id:string)=>readEvent(dir,id),
-  mode:(v:string)=>mode=v,busy:(v:boolean)=>busy=v,down:()=>down=true,silent:()=>healthy=false,hang:()=>hang=true,turns:(v:any[])=>turns=v};
+  mode:(v:string)=>mode=v,busy:(v:boolean)=>busy=v,down:()=>down=true,silent:()=>healthy=false,hang:()=>hang=true,turns:(v:any[])=>turns=v,waiting:(v:string[])=>waiting=v};
 }
 
 test('routine bot posts are held despite the plain name, exact mentions and DM bypass',async t=>{
@@ -108,4 +108,35 @@ test('the ten-minute maximum still submits a bounded batch while the lead is bus
  // Maintain fresh snapshots while a different task keeps the lead busy.
  for(let seconds=15;seconds<=600;seconds+=15){await h.at(seconds*1000);await h.at(seconds*1000+1);}
  assert.equal(h.out.length,1);assert.match(h.out[0].text,/slack-1/);assert.match(h.out[0].text,/slack-2/);
+});
+
+const queueAlert=(...subjects:string[])=>({source:'overdue',owner:true,user:undefined,channel:undefined,threadTs:undefined,ts:undefined,
+ text:'[감시] 이연이가 볼 것\n'+subjects.map(s=>`- [시작 안 함] ${s} 줄에 시작 못 한 일 9건. 가장 오래된 것: 완료 확인 요청`).join('\n'),
+ alerts:subjects.map(subject=>({rule:'not_started',subject}))});
+
+test('a watch alert about a normal queue waits ten minutes across a restart, then comes once under its own ID',async t=>{
+ const h=await setup(t);h.waiting(['dev']);await h.at(16000);
+ h.add('q',queueAlert('dev'));const text=h.get('overdue-q').text;await h.at(17000);h.restart();await h.at(18000);await h.at(19000);
+ assert.equal(h.out.length,0);assert.equal(h.get('overdue-q').wakeGate.verdict,'hold');
+ for(let s=30;s<=600;s+=15){await h.at(s*1000);if(s<600)assert.equal(h.out.length,0);}
+ await h.at(616000);assert.equal(h.out.length,1);assert.equal(h.out[0].eventId,'overdue-q');assert.equal(h.get('overdue-q').text,text);
+ await h.finish('overdue-q');await h.at(617000);await h.at(631000);assert.equal(h.out.length,1);
+});
+
+test('a held queue alert is let go once when the bot goes idle, the DB fails or the switch is off',async t=>{
+ for(const [variant,change] of [['idle',(h:any)=>h.waiting([])],['db',(h:any)=>h.down()],['silent',(h:any)=>h.silent()],['off',(h:any)=>h.mode('off')]] as any[])await t.test(variant,async st=>{
+  const h=await setup(st);h.waiting(['dev']);await h.at(16000);h.add('q',queueAlert('dev'));await h.at(17000);assert.equal(h.out.length,0);
+  change(h);await h.at(32000);await h.at(33000);
+  assert.equal(h.out.length,1);assert.equal(h.out[0].eventId,'overdue-q');
+  await h.finish('overdue-q');await h.at(34000);assert.equal(h.out.length,1);
+ });
+});
+
+test('a watch alert with any other line, or without its facts, comes at once',async t=>{
+ for(const [variant,more] of [['idle bot in it',queueAlert('dev','pm')],['deadline in it',{...queueAlert('dev'),alerts:[{rule:'not_started',subject:'dev'},{rule:'overdue',subject:'ob:x'}]}],
+  // The old watch: dev called the lead and the lead has not answered. It is the lead's turn, not dev's queue.
+  ['old watch',{...queueAlert('dev'),alerts:undefined,text:'[OVERDUE] 봇 확인 필요\nMENTION_UNACKED dev C1/1.0 2.0 이연이 멘션 11분째 답 없음'}]] as any[])await t.test(variant,async st=>{
+  const h=await setup(st);h.waiting(['dev']);await h.at(16000);h.add('q',more);await h.at(17000);
+  assert.equal(h.out.length,1);assert.equal(h.get('overdue-q').wakeGate,undefined);
+ });
 });

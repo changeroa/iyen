@@ -8,6 +8,8 @@ import {enqueue,list,save,settings} from './inbox.mjs';
 
 export const HOLD_MS=600000, REFRESH_MS=15000, SNAPSHOT_MS=30000;
 const SLACK=['slack','slack-dat'];
+// What the watch says about work nobody has started. Whether it only waits its turn is for the snapshot to say.
+const QUEUE_RULES=['not_started','overdue','overdue_up'];
 const urgentText=/(?:막힘|통과|실패|오류|질문|완료|결과 보고|차단|도움|승인|부탁|요청|해 주세요|해주세요|회장님|원문|오빠|blocker|blocked|failed|finished|done|error|question|please|\?)/i;
 const routine=/^\s*(?:착수|진행|지연)\s*:/;
 const alertKey=a=>a.id+'-'+Math.floor(Date.parse(a.raised_at)/1000).toString(36);
@@ -57,9 +59,12 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
   },()=>{snapshot=null;updated=clock();failed='db_unavailable';healthLog(failed);}).finally(()=>{flight=null;});
  }
  function eligible(e){return SLACK.includes(e.source)&&(options.botUserIds??[]).includes(e.user)&&e.class!=='owner'&&!e.principal&&!e.qa;}
+ // Every line of a watch alert must be a normal wait. The alert's own facts and the snapshot say so, never its text.
+ const queued=e=>Array.isArray(e.alerts)&&e.alerts.length>0&&e.alerts.every(a=>QUEUE_RULES.includes(a.rule)&&snapshot.waiting?.includes(a.subject));
  function reason(e,now){
   if(!mode())return 'disabled';
   if(!fresh(now))return failed;
+  if(e.source==='overdue')return queued(e)&&!e.restarted&&!e.owed&&!e.redispatchCount?null:'not_waiting';
   if(leadCall(e,cfg))return 'called';
   if(e.restarted||e.owed||e.redispatchCount||e.files?.length)return 'uncertain';
   if(urgentText.test(e.text??''))return 'action_or_uncertain';
@@ -110,12 +115,14 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
    });
   },
   gate(pending,resting,now,all){
-   const targets=e=>eligible(e)||e.wakeGate||e.source==='lane'&&e.helperParent;
+   const targets=e=>eligible(e)||e.wakeGate||e.source==='overdue'||e.source==='lane'&&e.helperParent;
    return pending.map(e=>{
     if(!targets(e))return e;
     if(e.wakeSignals?.length&&e.wakeGate?.reason?.startsWith('db_')&&mode()&&fresh(now))return e;
     const why=reason(e,now);
-    return update(e,why?'wake':'hold',why??'routine',now);
+    // A watch alert that was never held keeps the path it had before.
+    if(why&&e.source==='overdue'&&!e.wakeGate)return e;
+    return update(e,why?'wake':'hold',why??(e.source==='overdue'?'queued':'routine'),now);
    }).filter(e=>{
     if(e.wakeGate?.verdict!=='hold')return true;
     const until=Date.parse(e.wakeGate.until),heldAt=Date.parse(e.wakeGate.at);
