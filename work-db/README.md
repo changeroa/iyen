@@ -232,3 +232,32 @@ WORK_DB_PG=/tmp/pg18 test/run.sh           # schema(설계 시험 65개), upgrad
 ```
 
 서버와 같은 18.7을 임시 폴더에 띄우고(메모리 128MB 설정) 끝나면 지워요. Docker는 쓰지 않아요.
+
+### 005 두 번째 반박 자료 이행
+
+운영 적용은 별도 승인된 릴리스에서 해요. **문지기 OFF를 유지**하고 DB 백업을 보관한 뒤 001 → 002 → 003 → 004 → 005 → 새 코드 순서예요. 이후 앞 번호를 다시 넣지 않아요. 이번 구현 작업에서는 운영 SQL·재시작·설정 변경을 실행하지 않아요.
+
+005는 원본 event/event_result를 변경하지 않아요. 등록된 deploy_target과 `eff:deploy:<대상>:<sha>[:번호]`가 정확히 일치하며, 기존 target도 그 이름 또는 `deploy:`가 빠진 이름일 때만 보정해요. 다른 이름은 추정하지 않고 트랜잭션 전체를 실패시켜 ID를 알려요. confirmed의 현재 결과/근거/occurred_at과 정확히 일치하는 applied 이벤트 하나가 있어야 순번을 복원해요. occurred_at은 **일치 확인에만** 쓰고 순서는 event_result.at(DB 적용 시각, parked 재처리 때 갱신됨), 같은 기기 같은 시각은 event_id 순이에요. 서로 다른 기기의 적용 시각이 같거나 증거가 없거나 여러 개면 중단해요. 현대 순번과 이행 순서가 같은 대상에서 겹쳐 앞뒤를 보존할 수 없어도 중단해요. 보정 순번은 기존 현대 순번보다 앞에 두고 현대 순번/순서는 보존하며, 시퀀스는 최대값보다 다음 번호를 내요. 기존 NULL 순번이 있는 confirmed는 새 `work deployed`에서도 거절해요.
+
+```sh
+# 기존 db() 함수. gate OFF, 백업 보관, 001..004 완료 후에만 실행.
+db -Atq -c "SELECT pg_get_functiondef(p::regprocedure) || ';' FROM unnest('{work.apply_event(work.event),\"work.merge_blockers(text,text)\"}'::text[]) p" > /root/work-db-before-005.sql
+# 파생 상태의 보정 전 값을 보존 (원본 event는 건드리지 않음).
+db -c 'CREATE TABLE work.effect_before_005 AS TABLE work.effect; REVOKE ALL ON work.effect_before_005 FROM PUBLIC, work_node, work_watch, work_read'
+db -q -f - < sql/upgrade/005-gate-refute2.sql
+# 감사: NULL confirmed 0행, target 불일치 0행이어야 함. 모름 배포는 실물 대조 필요.
+db -c "SELECT effect_id,target,result,settled_no FROM work.effect WHERE kind='deploy' AND (result IS NULL OR (result='confirmed' AND settled_no IS NULL)) ORDER BY effect_id"
+db -c "SELECT effect_id,target FROM work.effect WHERE kind='deploy' AND target IS DISTINCT FROM 'deploy:' || substring(effect_id FROM '^eff:deploy:(.+):[0-9a-f]{40}(:[0-9]+)?$')"
+db -c "SELECT e.event_id,e.subject,e.occurred_at,r.at AS applied_at,r.result,e.body->>'result' AS outcome FROM work.event e JOIN work.event_result r USING(event_id) WHERE e.kind='effect.settled' ORDER BY r.at,e.event_id"
+db -c "SELECT target,effect_id,settled_no FROM work.effect WHERE kind='deploy' AND result='confirmed' ORDER BY target,settled_no DESC NULLS LAST"
+```
+
+005가 거절하면 OFF를 유지하고 출력 ID의 event/result와 실제 배포를 대조해요. 관리자 확인 없이 event나 시각을 고쳐 통과시키지 않아요. 복원 불가능한 현재 상태는 승인된 대조/복구 절차가 필요해요. 이행 성공만으로 활성화하지 않으며, 역할/레인 실물 확인과 새 코드의 shadow 검토가 남아요.
+
+되돌리기는 **OFF → 코드 되돌리기 → 저장한 함수 → 파생 보정 되돌리기** 순서예요. 아래 SQL은 005 뒤 새 효과/settle이 전혀 없을 때만 가능해요. 새 효과가 있으면 이 SQL로 덮지 말고 보관 백업과 새 이벤트를 대조하는 별도 복구가 필요해요.
+
+```sh
+db -q -1 -f - < /root/work-db-before-005.sql
+db -q -1 -c 'UPDATE work.effect f SET target=b.target, settled_no=b.settled_no FROM work.effect_before_005 b WHERE f.effect_id=b.effect_id; DROP FUNCTION work.review_pass(text,text,text)'
+# sequence는 되감지 않음. event/event_result와 백업 표는 보관, gate는 OFF 유지.
+```

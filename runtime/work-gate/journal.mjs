@@ -27,6 +27,7 @@ export async function openJournal(path) {
     db.exec('BEGIN IMMEDIATE');
     try { const out = work(); db.exec('COMMIT'); return out; } catch (error) { db.exec('ROLLBACK'); throw error; }
   };
+  atomic(() => { if (!db.prepare('PRAGMA table_info(attempt)').all().some(c => c.name === 'tell_error')) db.exec('ALTER TABLE attempt ADD COLUMN tell_error TEXT'); });
   const all = (sql, ...args) => db.prepare(sql).all(...args);
   const set = (id, fields) => db.prepare(`UPDATE attempt SET ${Object.keys(fields).map(k => `${k}=?`).join(', ')} WHERE id=?`).run(...Object.values(fields), id);
   // An attempt whose process is gone: nothing happened before the command was started, anything may have after.
@@ -55,8 +56,8 @@ export async function openJournal(path) {
     settle: (effect, resource, state, ref, now = Date.now()) => atomic(() => {
       reap(now);
       if (all("SELECT id FROM attempt WHERE effect=? AND state IN ('held','sent')", effect).length) return false;
-      const rows = all("SELECT id FROM attempt WHERE effect=? AND state='unknown'", effect);
-      for (const row of rows) set(row.id, {state, ref, told: 0});
+      const rows = all("SELECT id FROM attempt WHERE effect=? AND (state='unknown' OR (told=0 AND state IN ('confirmed','failed')))", effect);
+      for (const row of rows) set(row.id, {state, ref, told: 0, tell_error: null});
       if (!rows.length) db.prepare('INSERT INTO attempt (effect, resource, at, state, ref, intended) VALUES (?,?,?,?,?,1)').run(effect, resource, now, state, ref);
       return true;
     }),

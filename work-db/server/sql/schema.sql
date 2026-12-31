@@ -547,6 +547,7 @@ BEGIN
       author = coalesce(excluded.author, change.author), closed_at = CASE WHEN change.merged_at IS NULL THEN NULL ELSE change.closed_at END   -- 다시 연 PR은 열린 것으로 본다
       WHERE change.seen_at <= excluded.seen_at;   -- 늦게 온 옛 관측이 새 것을 덮지 않는다
   WHEN 'change.verdict' THEN
+    IF b->>'result' = 'pass' AND ak = 'program' THEN RETURN 'conflict:program_verdict'; END IF;
     IF b->>'result' = 'pass' AND EXISTS (SELECT FROM change WHERE change_id = e.subject AND author = e.actor_id) THEN RETURN 'conflict:self_verdict'; END IF;
     INSERT INTO verdict VALUES (e.subject, b->>'head_sha', b->>'gate', b->>'result', e.actor_id, b->>'ref', e.occurred_at) ON CONFLICT DO NOTHING;
   WHEN 'change.merged', 'change.closed' THEN
@@ -824,6 +825,18 @@ BEGIN
   PERFORM watch(); UPDATE db_state SET paused = false; INSERT INTO command_log (command, subject, note) VALUES ('resume', '-', array_to_string(p_skip, ','));
 END $$;
 
+-- Existing reviewer permissions; both the client clock and DB receipt order must conclude pass.
+CREATE FUNCTION review_pass(p_change text, p_sha text, p_gate text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = work, pg_temp AS $$
+  SELECT c.author IS NOT NULL AND p_sha = c.head_sha AND
+    (SELECT v.result FROM verdict v JOIN actor a ON a.actor_id = v.by_actor
+      WHERE v.change_id = c.change_id AND v.head_sha = p_sha AND v.gate = p_gate
+        AND (v.result = 'fail' OR (a.kind <> 'program' AND v.by_actor <> c.author)) ORDER BY v.at DESC, v.result LIMIT 1) = 'pass' AND
+    (SELECT v.result FROM verdict v JOIN actor a ON a.actor_id = v.by_actor
+      WHERE v.change_id = c.change_id AND v.head_sha = p_sha AND v.gate = p_gate
+        AND (v.result = 'fail' OR (a.kind <> 'program' AND v.by_actor <> c.author)) ORDER BY v.received DESC LIMIT 1) = 'pass'
+  FROM change c WHERE c.change_id = p_change $$;
+
 -- 병합해도 되나. 지금 머리 커밋을 기준으로만 본다. 되면 빈 배열, 아니면 까닭들.
 CREATE FUNCTION merge_blockers(p_change text, p_sha text) RETURNS text[]
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = work, pg_temp AS $$
@@ -834,8 +847,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = work, pg_temp AS $$
     CASE WHEN coalesce(y.ci_required, true) AND (c.ci NOT IN ('success','none') OR c.ci_sha IS DISTINCT FROM c.head_sha) THEN 'ci:' || c.ci || CASE WHEN c.ci_sha IS DISTINCT FROM c.head_sha THEN '(다른 커밋)' ELSE '' END END,
     (SELECT 'missing:' || string_agg(g, ',') FROM unnest(y.required) g                 -- 같은 시각에 엇갈린 판정이면 불통과로 본다
       -- 적은 기기의 시각으로도, DB가 받은 순서로도 마지막이 통과여야 한다. 시계가 느린 기기의 나중 불통과가 묻히지 않는다.
-      WHERE (SELECT v.result FROM verdict v WHERE v.change_id = c.change_id AND v.head_sha = c.head_sha AND v.gate = g AND (v.result = 'fail' OR v.by_actor IS DISTINCT FROM c.author) ORDER BY v.at DESC, v.result LIMIT 1) IS DISTINCT FROM 'pass'
-         OR (SELECT v.result FROM verdict v WHERE v.change_id = c.change_id AND v.head_sha = c.head_sha AND v.gate = g AND (v.result = 'fail' OR v.by_actor IS DISTINCT FROM c.author) ORDER BY v.received DESC LIMIT 1) IS DISTINCT FROM 'pass'),
+      WHERE (SELECT v.result FROM verdict v WHERE v.change_id = c.change_id AND v.head_sha = c.head_sha AND v.gate = g AND (v.result = 'fail' OR (v.by_actor IS DISTINCT FROM c.author AND EXISTS (SELECT FROM actor a WHERE a.actor_id = v.by_actor AND a.kind <> 'program'))) ORDER BY v.at DESC, v.result LIMIT 1) IS DISTINCT FROM 'pass'
+         OR (SELECT v.result FROM verdict v WHERE v.change_id = c.change_id AND v.head_sha = c.head_sha AND v.gate = g AND (v.result = 'fail' OR (v.by_actor IS DISTINCT FROM c.author AND EXISTS (SELECT FROM actor a WHERE a.actor_id = v.by_actor AND a.kind <> 'program'))) ORDER BY v.received DESC LIMIT 1) IS DISTINCT FROM 'pass'),
     (SELECT 'held:' || string_agg(h.reason, ',') FROM hold h WHERE h.released_at IS NULL AND h.resource_id IN (c.change_id, 'merge:' || c.repo))
   ], NULL) END FROM (SELECT 1) one LEFT JOIN change c ON c.change_id = p_change LEFT JOIN repo_policy y ON y.repo = c.repo $$;
 
@@ -986,3 +999,6 @@ GRANT EXECUTE ON FUNCTION sync(text, jsonb, timestamptz), beat(text, jsonb, time
   final_check(text, bigint, text, text, timestamptz, text), lease_release(text, bigint), merge_blockers(text, text), declare_tail(text, bigint) TO work_node;
 GRANT EXECUTE ON FUNCTION resolve_record(text, text) TO work_lead;
 GRANT EXECUTE ON FUNCTION problems(timestamptz), watch(timestamptz), alert_take(text, int, timestamptz), alert_sent(bigint, text, text, timestamptz) TO work_watch;
+
+REVOKE ALL ON FUNCTION work.review_pass(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION work.review_pass(text,text,text) TO work_node;

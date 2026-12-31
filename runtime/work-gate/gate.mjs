@@ -11,6 +11,7 @@ import {appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSyn
 import {constants, homedir, userInfo} from 'node:os';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {beforeMerge} from './ci.mjs';
 import {openJournal} from './journal.mjs';
 import {explain, workCommand} from './work.mjs';
 
@@ -46,7 +47,7 @@ export function loadConfig(file) {
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const say = text => console.error(text);
 // The three days are counted per version of the judging code, so every record says which one judged.
-const version = () => createHash('sha256').update(['gate', 'journal', 'work'].map(name => readFileSync(join(HERE, `${name}.mjs`))).join()).digest('hex').slice(0, 12);
+const version = () => createHash('sha256').update(['gate', 'journal', 'work', 'ci'].map(name => readFileSync(join(HERE, `${name}.mjs`))).join()).digest('hex').slice(0, 12);
 const cut = text => Array.from(String(text).replace(/\s+/g, ' ')).slice(0, 200).join('');
 
 const FULL_SHA = /^[0-9a-f]{40}$/;
@@ -123,10 +124,14 @@ function execute(command, limitMs) {
 /** Tells the database about results it has not heard. They stay on disk until it takes them. */
 function tell(journal, work) {
   for (const row of journal.untold()) {
-    const answer = work('settle', row.effect, ...(row.state === 'confirmed' ? ['--confirmed', row.ref] : ['--failed']));
-    // Told means the ledger took it: a machine whose records are switched off answers without an error and keeps nothing.
-    if (answer.error ? answer.error !== 'ALREADY_CONFIRMED' : answer.queued !== true) return;
-    journal.set(row.id, {told: 1});
+    try {
+      const answer = work('settle', row.effect, ...(row.state === 'confirmed' ? [`--confirmed=${row.ref}`] : ['--failed']));
+      // queued means the durable local work ledger accepted it; validate DB application before marking delivered.
+      const held = work('show', row.effect);
+      if ((!answer.error && answer.queued === true && held.result === row.state) ||
+          (answer.error === 'ALREADY_CONFIRMED' && row.state === 'confirmed')) journal.set(row.id, {told: 1, tell_error: null});
+      else journal.set(row.id, {tell_error: cut(`${answer.error ?? 'NOT_APPLIED'}: ${answer.result ?? ''} ${answer.text ?? ''}; DB=${held.error ?? held.result ?? 'unknown'}`)});
+    } catch (error) { journal.set(row.id, {tell_error: cut(error.message)}); }
   }
 }
 /** Looks up earlier merges of unknown result on GitHub. One that gh had accepted is never called failed from here. */
@@ -234,7 +239,7 @@ function ask(job, {work, journal, id, shadow}) {
 async function run(job, command, cfg) {
   const shadow = cfg.mode === 'shadow', started = Date.now();
   const work = workCommand(workBin(cfg), shadow ? 5000 : 15_000);
-  let reasons = [], effect = job?.effect, token, limit = 0, journal, id;
+  let answerLeaseAsked, reasons = [], effect = job?.effect, token, limit = 0, journal, id;
   // Nothing on the recording side may change what happens in shadow; when it counts, every trouble is a refusal.
   try {
     if (!job) reasons = ['TARGET_REQUIRED: 저장소, PR 번호나 배포 대상, 40자리 커밋이 모두 있어야 함'];
@@ -248,11 +253,19 @@ async function run(job, command, cfg) {
       if (id) {
         const answer = ask(job, {work, journal, id, shadow});
         ({token, effect} = answer);
+        answerLeaseAsked = answer.leaseAsked;
         // The command must be over before the lease is, or a second one could start beside it.
         if (!shadow) limit = ttlMs(job.ttl) - (Date.now() - answer.leaseAsked) - cfg.marginMs;
         reasons.push(...answer.reasons.filter(reason => !reasons.includes(reason)));
       }
       if (!reasons.length && !shadow && limit < 1000) reasons.push('LEASE_SHORT: 확인하는 데 오래 걸려 남은 자리 시간이 모자람');
+      if (job.kind === 'merge' && !reasons.length) {
+        beforeMerge(job, work);
+        if (!shadow) {
+          limit = ttlMs(job.ttl) - (Date.now() - answerLeaseAsked) - cfg.marginMs;
+          if (limit < 1000) reasons.push('LEASE_SHORT: CI 확인 뒤 남은 자리 시간이 모자람');
+        }
+      }
       if (id && (shadow || !reasons.length)) journal.set(id, {state: 'sent'});
     }
   } catch (error) { reasons.push(`GATE_ERROR: ${cut(error.message)}`); }
@@ -314,7 +327,7 @@ async function main(argv) {
   const [verb, ...rest] = argv, cfg = loadConfig();
   if (verb === 'mode') { console.log(cfg.mode); return 0; }
   const split = rest.indexOf('--'), args = split < 0 ? rest : rest.slice(0, split), command = split < 0 ? [] : rest.slice(split + 1);
-  const option = name => args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
+  const option = name => args.find(a => a.startsWith(`${name}=`))?.slice(name.length + 1) ?? (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   if (['merge', 'deploy'].includes(verb) && command.length) {
     const job = verb === 'merge' ? mergeTarget(command) : deployTarget(args[0], args[1], {ttl: option('--ttl'), verify: option('--verify')});
     return cfg.mode === 'off' ? (await execute(command, 0)).code : run(job, command, cfg);
@@ -336,10 +349,11 @@ async function main(argv) {
     }
     const left = journal.unknown();
     for (const row of left) console.log(`RESULT_UNKNOWN ${row.effect} ${new Date(row.at).toISOString()}`);
-    const untold = journal.untold().length;
+    const pending = journal.untold(), untold = pending.length;
+    for (const row of pending) if (row.tell_error) console.log(`TELL_ERROR ${row.effect}: ${row.tell_error}`);
     if (untold) console.log(`DB에 아직 못 알린 결과 ${untold}건. 다음에 다시 보냄`);
-    if (!left.length) console.log('결과를 모르는 실행 없음');
-    return left.length ? UNKNOWN : 0;
+    if (!left.length && !untold) console.log('결과를 모르는 실행 없음');
+    return left.length || untold ? UNKNOWN : 0;
   }
   say('usage: work-gate merge|deploy ... -- <command>, recheck, settle, report');
   return 2;

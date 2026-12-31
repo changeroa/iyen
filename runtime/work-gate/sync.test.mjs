@@ -20,7 +20,7 @@ test('the checks of a commit', () => {
   assert.equal(checked([run('a', 'SUCCESS'), run('b')]), 'pending');
   assert.equal(checked([run('a', 'FAILURE'), run('b')]), 'failure');
   assert.equal(checked([{context: 'deploy', state: 'PENDING'}]), 'pending');
-  assert.equal(checked([run('a', 'CANCELLED'), run('a', 'SUCCESS', {startedAt: '2026-01-01T00:01:00Z'})]), 'success');
+  assert.equal(checked([run('a', 'CANCELLED'), run('a', 'SUCCESS', {startedAt: '2026-01-01T00:01:00Z'})]), 'failure', 'ambiguous same-name checks stay conservative');
 });
 
 test('who made a pull request', () => {
@@ -63,7 +63,7 @@ async function start(t) {
     const out = v => console.log(JSON.stringify(v));
     if (a[0] === 'pr' && a[1] === 'list') out(s.open);
     else if (a[0] === 'pr') out(s.view[a[2]] ?? {state: 'OPEN'});
-    else if (a[1].includes('/actions/runs')) out({total_count: s.runs ?? 0});
+    else if (a[1].includes('/actions/runs')) out([{workflow_runs: s.runs ? [{id:1,workflow_id:1,run_number:1,run_attempt:1,head_sha:s.open[0].headRefOid,head_branch:'fix/x',event:'pull_request',status:'queued'}] : s.open.filter(p => p.statusCheckRollup.length).map(p => ({id:p.number,workflow_id:p.number,run_number:1,run_attempt:1,head_sha:p.headRefOid,head_branch:'fix/x',event:'pull_request',status:'completed',conclusion:'success'})).filter(r => a[1].includes(r.head_sha))}]);
     else out({commit: {message: s.message ?? 'x'}});\n`);
   chmodSync(join(bin, 'gh'), 0o755);
   const env = {...process.env, HOME: m.home, WORK_DIR: m.dir, HC_TERMINAL_ID: '', IYEN_PRIVATE_DIR: join(repo, 'private.example'), PATH: [bin, process.env.PATH].join(delimiter)};
@@ -86,7 +86,7 @@ test('what GitHub shows becomes what the gate answers from', {skip}, async t => 
   const sync = async () => { const r = await sh(process.execPath, [join(repo, 'runtime/work-gate/github-sync.mjs'), '--repo', 'example/app']); assert.equal(r.status, 0, r.out); return r.out; };
   const gate = async (n, sha) => JSON.parse((await sh(join(repo, 'bin/work'), ['gate', `example/app#${n}`, sha])).out).blockers;
   const verdict = async (n, sha, actor, result = 'pass') => JSON.parse((await sh(join(repo, 'bin/work'), ['verdict', result, `example/app#${n}`, sha, '--ref', 'slack:C1/1.2', '--actor', actor])).out);
-  const pr = (number, headRefName, headRefOid, statusCheckRollup) => ({number, headRefName, headRefOid, body: 'IYEN-1\n', mergeable: 'MERGEABLE', statusCheckRollup});
+  const pr = (number, headRefName, headRefOid, statusCheckRollup) => ({number, headRefName, headRefOid, body: 'IYEN-1\n', baseRefName:'main', baseRefOid:A, mergeable: 'MERGEABLE', statusCheckRollup});
 
   // A role bot's pull request and a lane's one, as GitHub lists them.
   github([pr(1, 'role-agents/IYEN-1-x', A, [run('t', 'SUCCESS')]), pr(2, 'fix/lane', A, [run('t', 'FAILURE')])]);
@@ -104,7 +104,7 @@ test('what GitHub shows becomes what the gate answers from', {skip}, async t => 
   assert.deepEqual(await gate(1, B), [`head_moved:${A}`]);
   assert.match(await sync(), /"wrote":0/, 'nothing changed, nothing written');
 
-  // No check at all: not started until ten minutes passed, then none applies, and that does not block.
+  // No check at all stays pending regardless of elapsed time; independent scoped acknowledgement permits docs-only PRs.
   github([pr(3, 'fix/docs', B, [])]);
   await sync();
   assert.equal((await verdict(3, B, 'plan')).result, 'applied');
@@ -123,6 +123,10 @@ test('what GitHub shows becomes what the gate answers from', {skip}, async t => 
   // #1 and #2 are no longer listed: one was merged and one closed elsewhere.
   github([pr(3, 'fix/docs', B, [])], {view: {1: {state: 'MERGED', mergeCommit: {oid: MERGED}}, 2: {state: 'CLOSED'}}});
   db.sql(`UPDATE work.change SET head_at = head_at - interval '11 min', closed_at = NULL, merged_at = NULL WHERE change_id IN ('pr:example/app#1','pr:example/app#2','pr:example/app#3')`);
+  await sync();
+  assert.deepEqual(await gate(3, B), ['ci:pending']);
+  db.sql(`UPDATE work.change SET author='dev' WHERE change_id='pr:example/app#3'`);
+  assert.equal(JSON.parse((await sh(join(repo, 'bin/work'), ['record','change.verdict','pr:example/app#3','--body',JSON.stringify({head_sha:B,gate:`no-ci:main:${A}`,result:'pass',ref:'reviewed workflow filters and changed paths'}),'--actor','plan'])).out).result, 'applied');
   await sync();
   assert.deepEqual(await gate(3, B), []);
   assert.deepEqual(await gate(1, A), ['already_merged']);

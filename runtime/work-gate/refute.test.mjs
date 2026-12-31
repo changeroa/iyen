@@ -141,3 +141,30 @@ test('high 7: the gate finds its own work command without it on PATH', {skip}, a
   const a = await start(t), result = await a.deploy(target('h7'), ONE);
   assert.equal(result.status, 0, result.out);
 });
+
+test('second H1: a given_up conflict cannot starve independent results and can be repaired in place', {skip}, async t => {
+  const a = await start(t), name = target('second-h1'), id = `eff:deploy:${name}:${ONE}`;
+  assert.equal((await a.deploy(name, ONE, 'false')).status, 76);
+  free(name);
+  assert.equal((await a.work('settle', id, '--given-up', 'unknown')).status, 0);
+  assert.equal((await a.gate(['settle', id, '--failed', 'saw'])).status, 76);
+  assert.equal((await a.deploy(name, TWO)).status, 0);
+  assert.equal(effect(name, TWO), `confirmed deploy:${name}`, 'second result reaches DB despite first refusal');
+  const recheck = await a.gate(['recheck']);
+  assert.equal(recheck.status, 76, recheck.out);
+  assert.match(recheck.out, /TELL_ERROR.*already_given_up/);
+  assert.doesNotMatch(recheck.out, /결과를 모르는 실행 없음/);
+  assert.equal((await a.gate(['settle', id, '--confirmed=- viewed'])).status, 0);
+  assert.equal((await a.gate(['recheck'])).status, 0);
+  const {openJournal} = await import('./journal.mjs'), journal = await openJournal(join(a.dir, 'gate.db'));
+  assert.equal(journal.untold().length, 0);
+  journal.close();
+});
+
+test('second H1: a hyphen-starting confirmation is a value, never a work option', {skip}, async t => {
+  const a = await start(t), name = target('second-hyphen'), id = `eff:deploy:${name}:${ONE}`;
+  assert.equal((await a.deploy(name, ONE, 'false')).status, 76);
+  const result = await a.gate(['settle', id, '--confirmed', '- 화면에서 봄']);
+  assert.equal(result.status, 0, result.out);
+  assert.equal(effect(name, ONE), `confirmed deploy:${name}`);
+});

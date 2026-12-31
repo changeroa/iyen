@@ -14,12 +14,12 @@ const SHA = 'c'.repeat(40), OID = 'e'.repeat(40), PR = 'example/app#12', EFFECT 
 const GH = `#!/usr/bin/env node
 const fs = require('node:fs'), [a, b, ...rest] = process.argv.slice(2), at = n => process.env.WORLD + '/' + n;
 const has = n => fs.existsSync(at(n)), HEAD = '${SHA}';
-if (a === 'api') console.log('{"total_count":0,"workflow_runs":[]}');
+if (a === 'api') { const runs = {workflow_runs:[{id:1,workflow_id:1,run_number:1,run_attempt:1,head_sha:HEAD,head_branch:'fix/x',event:'pull_request',status:has('ci-running')?'in_progress':'completed',conclusion:has('ci-failed')?'failure':'success'}]}; console.log(JSON.stringify(rest.includes('--slurp') ? [runs] : runs)); }
 else if (b === 'checks') console.log('[{"name":"ci","bucket":"pass"}]');
 else if (b === 'view') {
   if (has('gh-down')) process.exit(1);
-  const merged = has('merged'), pr = {state: merged ? 'MERGED' : 'OPEN', headRefOid: HEAD, mergeable: 'MERGEABLE',
-    mergeCommit: merged ? {oid: '${OID}'} : null, statusCheckRollup: [{name: 'ci', conclusion: 'SUCCESS'}]};
+  const merged = has('merged'), pr = {number:12, baseRefName:'main', baseRefOid:HEAD, state: merged ? 'MERGED' : 'OPEN', headRefOid: HEAD, mergeable: 'MERGEABLE',
+    mergeCommit: merged ? {oid: '${OID}'} : null, statusCheckRollup: [{name: 'ci', status:'COMPLETED', conclusion: 'SUCCESS'}]};
   console.log(rest.includes('-q') ? pr.state + ' ' + (pr.mergeCommit?.oid ?? '') : JSON.stringify(pr));
 } else if (b === 'merge') {
   fs.appendFileSync(at('merges'), 'gh ' + process.argv.slice(2).join(' ') + '\\n');
@@ -38,6 +38,7 @@ const file = n => at(n + '-' + encodeURIComponent(subject)), opt = n => rest[res
 const say = o => { console.log(JSON.stringify(o)); process.exit(o.error ? 1 : 0); };
 const script = fs.existsSync(at('answers')) ? JSON.parse(fs.readFileSync(at('answers'), 'utf8')) : {};
 if (script[verb]) say(script[verb]);
+if (verb === 'changes') say({no_ci:[],repos:[],open:[]});
 if (verb === 'gate') say({ok: true, blockers: []});
 if (verb === 'lease') { try { fs.mkdirSync(file('lease')); say({token: 7, until: 'later'}); } catch { say({error: 'BUSY', detail: 'run:other until later'}); } }
 if (verb === 'check') say({ok: true, blockers: []});
@@ -55,7 +56,7 @@ if (verb === 'record') {
 if (verb === 'show') { if (!fs.existsSync(effect)) say({error: 'NOT_FOUND', detail: subject}); const {key, ...row} = JSON.parse(fs.readFileSync(effect, 'utf8')); say(row); }
 const place = t => at('last-' + encodeURIComponent(t));
 if (verb === 'deployed') say({sha: fs.existsSync(place(subject)) ? fs.readFileSync(place(subject), 'utf8') : null});
-if (verb === 'settle') { fs.writeFileSync(effect, JSON.stringify({result: rest[0].slice(2), ref: rest[1] ?? null}));
+if (verb === 'settle') { if (rest[0].startsWith('--confirmed=')) rest.splice(0,1,'--confirmed',rest[0].slice(12)); fs.writeFileSync(effect, JSON.stringify({result: rest[0].slice(2), ref: rest[1] ?? null}));
   const [, target, sha] = /^eff:(deploy:.+?):([0-9a-f]{40})/.exec(subject) ?? []; if (target && rest[0] === '--confirmed') fs.writeFileSync(place(target), sha);
   say({queued: true}); }
 say({error: 'REFUSED'});`;
@@ -103,7 +104,7 @@ test('on: a merge the database agrees with goes out once, in the order the desig
   assert.match(result.out, new RegExp(`MERGED ${OID}`));
   assert.equal(w.merges().length, 1);
   assert.deepEqual(w.calls().map(line => line.split(' ').slice(0, 2).join(' ')),
-    [`gate ${PR}`, 'lease merge:example/app', `show ${EFFECT}`, 'record effect.intended', 'check merge:example/app', `settle ${EFFECT}`, 'record change.merged', 'free merge:example/app']);
+    [`gate ${PR}`, 'lease merge:example/app', `show ${EFFECT}`, 'record effect.intended', 'check merge:example/app', 'changes ', `settle ${EFFECT}`, `show ${EFFECT}`, 'record change.merged', 'free merge:example/app']);
   assert.match(w.calls().find(line => line.startsWith('record effect.intended')), / --key effect\.intended:\S+:\d+\.\d+$/);
   assert.ok(w.calls().includes(`gate ${PR} ${SHA}`));
   assert.ok(w.calls().includes(`check merge:example/app 7 --pr ${PR} --sha ${SHA}`));
@@ -387,4 +388,12 @@ test('the merge is judged by what the command itself says', () => {
   assert.equal(at('12', '-R', 'example/app', `--match-head-commit=${SHA}`).resource, 'merge:example/app');
   for (const args of [['12', '--repo', 'example/app'], ['12', '--match-head-commit', SHA], ['--repo', 'example/app', '--match-head-commit', SHA], ['12', '--repo', 'example/app', '--match-head-commit', 'ccccccc']]) assert.equal(at(...args), null);
   assert.equal(deployTarget('app-prod', SHA.slice(0, 7)), null);
+});
+
+// A stale DB success must never authorize these entry points after a rerun/needs gap.
+for (const state of ['ci-running', 'ci-failed']) for (const entry of ['merge.sh', 'guarded-gh']) test(`second C1: ${entry} refuses ${state} even with cached DB success`, async t => {
+  const w = world(t); w.touch(state);
+  const result = entry === 'merge.sh' ? await w.merge() : await w.start('/bin/bash', [join(repo,'bin/guarded-gh'),'pr','merge','12','--repo','example/app','--squash','--match-head-commit',SHA]);
+  assert.equal(result.status, 75, result.out);
+  assert.equal(w.merges().length, 0);
 });
