@@ -197,6 +197,15 @@ db -q -1 -f - < /root/work-db-before-002.sql
 db -c 'REVOKE ALL ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) FROM PUBLIC; GRANT EXECUTE ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) TO work_node'
 ```
 
+### 코드를 받은 뒤 `workd` 다시 띄우기
+
+떠 있는 `workd`는 옛 코드를 그대로 돌려요. 문지기나 `runtime/work/`를 고친 코드를 받으면 **쓰는 기기마다** 다시 띄워요. 옛 `workd`는 `--effect`를 버려서, 문지기를 켠 상태라면 배포가 자기 기록 때문에 거절돼요.
+
+```sh
+systemctl --user restart workd && systemctl --user is-active workd          # oracle-1, jomarchy: active
+launchctl kickstart -k "gui/$(id -u)/com.iyen.dori.workd" && launchctl list | grep com.iyen.dori.workd   # 맥미니: 첫 칸에 PID
+```
+
 ## 시험
 
 ```sh
