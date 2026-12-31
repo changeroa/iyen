@@ -17,6 +17,9 @@ export async function emitFailure(errorKind = 'startup', { model, scope, session
   const dir = join(home, '.local/state/iyen-subscription'), file = join(dir, runId + '.json');
   let prior;
   try { prior = JSON.parse(await readFile(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  // A delayed launcher timeout must not replace the machine observer's successful first response.
+  if (errorKind === 'startup' && prior?.runId === runId && prior.responseAt && !prior.errorKind)
+    return { runId, skipped: 'response_already_observed' };
   // A provider failure already acknowledged by the final lead inbox must not be announced a second time by its parent.
   if (prior?.runId === runId && prior.errorKind && (prior.receipt?.eventId || prior.failureReceipt?.eventId)) return prior.failureReceipt || prior.receipt;
   const event = safeEvent({ ...prior, runId, sequence: (prior?.sequence ?? 0) + 1, type: 'failure',

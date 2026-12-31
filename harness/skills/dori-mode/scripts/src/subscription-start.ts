@@ -22,7 +22,7 @@ export function workerCommandFor(agent: string, command: readonly string[], home
 function subscriptionReader(hc: string, on: readonly string[], home: string, run: Runner): SubscriptionStateReader {
   return async (_ref, runId) => {
     const path = `${home}/.local/state/iyen-subscription/${runId}.json`;
-    const result = await run([hc, "exec", ...on, "--timeout", "2", "--", "cat", path], { timeoutMs: 3000 });
+    const result = await run([hc, "exec", ...on, "--timeout", "9", "--", "cat", path], { timeoutMs: 10000 });
     if (result.code !== 0) return null;
     try {
       return JSON.parse(result.out);
@@ -74,12 +74,16 @@ export const piStartupCheck = async (
     }
   };
   if (!deps.subscriptionState)
-    return reportFailure(`STARTUP_UNCONFIRMED ${key} ${ref.id}: first-response observer unavailable`);
+    return `STARTUP_UNCONFIRMED ${key} ${ref.id}: observation unavailable (확인 못 함); run ${runId}`;
   const end = deps.clock.now() + deps.config.startupWaitSeconds * 1000;
   const requested = model.replace(/^anthropic-subscription\//, "claude-sdk/");
+  let readable = false;
   while (deps.clock.now() <= end) {
-    const state = await deps.subscriptionState(ref, runId);
+    const state = await deps.subscriptionState(ref, runId).catch(() => null);
     if (state?.runId === runId) {
+      readable = true;
+      if (state.errorKind === "observer_unavailable")
+        return `STARTUP_UNCONFIRMED ${key} ${ref.id}: observation unavailable (확인 못 함); run ${runId}`;
       if (state.errorKind) return reportFailure(`STARTUP_ERROR ${key} ${ref.id}: ${state.errorKind}; run ${runId}`);
       if (state.responseAt) {
         if (!state.actualModel || state.actualModel === "확인 불가")
@@ -94,6 +98,7 @@ export const piStartupCheck = async (
     if (deps.clock.now() >= end) break;
     await deps.clock.sleep(Math.min(1000, end - deps.clock.now()));
   }
+  if (!readable) return `STARTUP_UNCONFIRMED ${key} ${ref.id}: observation unreadable (확인 못 함); run ${runId}`;
   return reportFailure(
     `STARTUP_UNCONFIRMED ${key} ${ref.id}: no first model response within ${deps.config.startupWaitSeconds} s; run ${runId}`,
   );

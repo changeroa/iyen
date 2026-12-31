@@ -1,7 +1,7 @@
 // No provider error text, payload, headers or credential identifiers may leave the running process.
 import { recognizeFailure } from '../../cron/lib/model-selection.mjs';
 
-export const kinds = new Set(['auth', 'text_quota', 'image_quota', 'startup', 'model_mismatch']);
+export const kinds = new Set(['auth', 'text_quota', 'image_quota', 'startup', 'model_mismatch', 'observer_unavailable']);
 const atom = (value, fallback = '확인 불가') => typeof value === 'string' && /^[a-zA-Z0-9_./:@-]{1,200}$/.test(value) ? value : fallback;
 const time = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
 export function failureKind(text) {
@@ -36,12 +36,18 @@ export function sameAccount(events, event) {
   const latest = new Map();
   for (const other of events) if (!latest.has(other.runId) || latest.get(other.runId).sequence < other.sequence) latest.set(other.runId, other);
   return [...latest.values()].filter((other) => other.account === event.account && other.runId !== event.runId && other.type !== 'finished')
-    .map(({ runId, device, scope, errorKind }) => ({ runId, device, scope, failed: errorKind !== null, errorKind }));
+    .map(({ runId, device, scope, errorKind }) => ({ runId, device, scope, failed: errorKind !== null && errorKind !== 'observer_unavailable', errorKind }));
 }
 export function notification(event, affected = []) {
-  return `[구독 실행 오류] ${event.errorKind}\n기기 ${event.device} / 실행 ${event.runId} / 세션 ${event.sessionId}\n` +
+  const title = event.errorKind === 'observer_unavailable'
+    ? '[구독 관찰 안 됨] 실행은 계속할 수 있으나 시작·실제 모델 확인 불가'
+    : `[구독 실행 오류] ${event.errorKind}`;
+  return `${title}\n기기 ${event.device} / 실행 ${event.runId} / 세션 ${event.sessionId}\n` +
     `계정 ${event.account} / 범위 ${event.scope}\n지정 ${event.specifiedModel} / 선택 ${event.selectedModel}\n` +
     `실제 ${event.actualModel} (출처 ${event.actualModelSource})\n한도 ${event.quotaKind ?? '해당 없음'} / 복구 예정 ${event.resetAt ?? '확인 불가'}\n` +
     `재개 ${event.resume} / 재개 불가 사유 ${event.resumeReason ?? '해당 없음'} / 실제 재개 ${event.resumedAt ?? '미재개'} / 외부 효과 ${event.uncertainEffects ? '확인 필요' : '진행 기록 확인 후 재개'}\n` +
-    `같은 계정 실행(개별 실패와 구분): ${JSON.stringify(affected)}`;
+    `같은 계정 실행(개별 실패와 구분): ${JSON.stringify(affected)}\n` +
+    (event.errorKind === 'observer_unavailable'
+      ? '관찰기 설치·로드를 확인하세요. 작업은 실행 중일 수 있으므로 확인 없이 다시 실행하지 마세요.'
+      : '대화형 재개: /subscription-resume PROVIDER/MODEL [--effects-checked]. 원격 hc에서는 hc send 대신 hc keys로 문자 입력 후 Enter를 보내세요(README 참고).');
 }
