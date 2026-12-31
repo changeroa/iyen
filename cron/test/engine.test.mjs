@@ -8,7 +8,8 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 // On macOS each pi run ends by reading the sandbox's reports from the system log. The real log can be late or drop a
-// report (IYEN-390), so the runs here read a fixed one. A log without the run's own mark is waited for about 12 seconds.
+// report (IYEN-390). Fixed-log fixtures replace only their 2-second sleeps; the old-record case below
+// keeps the real sleeps and reads delayed real system logs so removing the production wait is still detected.
 setDefaultTimeout(90000);
 const cron = fileURLToPath(new URL('../', import.meta.url));
 const node = Bun.which('node');
@@ -31,12 +32,12 @@ const snapshot = root => Object.fromEntries(readdirSync(root, {recursive: true, 
   .filter(entry => entry.isFile() && !entry.parentPath.startsWith(join(root, 'dry-runs')) && entry.name !== 'calls')
   .map(entry => join(entry.parentPath, entry.name)).sort().map(path => [path, readFileSync(path, 'utf8')]));
 
-async function fixture(jobEnv = '') {
+async function fixture(jobEnv = '', {realLog = false} = {}) {
   const root = await temp();
   for (const dir of ['bin', 'state/missed', 'jobs/check', 'work']) await mkdir(join(root, dir), {recursive: true});
   await symlink(node, join(root, 'bin/node'));
   await symlink(join(cron, 'lib'), join(root, 'lib'));
-  await writeFile(join(root, 'jobs/check/job.env'), `TARGET=\nWORKDIR=${root}/work\nREPLAY_MISSED=1\n${jobEnv}\n`);
+  await writeFile(join(root, 'jobs/check/job.env'), `TARGET=\nWORKDIR=${root}/work\nREPLAY_MISSED=1\n${realLog ? '' : 'sleep() { if [ "$1" != 2 ]; then command sleep "$@"; fi; }'}\n${jobEnv}\n`);
   await writeFile(join(root, 'jobs/check/prompt.md'), 'Do the job.');
   await writeFile(join(root, 'state/check.alert'), '9999999999\n');
   // `log show` with the run's own mark (not with NO_MARK) and, with DENIED, one refused read.
@@ -44,6 +45,17 @@ async function fixture(jobEnv = '') {
 tag=\${7##*CONTAINS \\"}; tag=\${tag%\\"}
 [ -n "$NO_MARK" ] || echo "Sandbox: bash(1) deny(1) file-write-create \${DORI_PROTECTED_HOME:-$HOME}/Downloads/.$tag"
 [ -z "$DENIED" ] || echo "Sandbox: cat(2) deny(1) file-read-data $DENIED"
+`, {mode: 0o755});
+  if (realLog) await writeFile(join(root, 'log'), `#!${node}
+const fs = require('fs'), {spawnSync} = require('child_process');
+// Each run has its own predicate/tag. Force at least one real retry before exposing the real reports.
+const key = require('crypto').createHash('sha256').update(process.argv.at(-1)).digest('hex');
+const start = ${JSON.stringify(root)} + '/log-start-' + key;
+if (!fs.existsSync(start)) fs.writeFileSync(start, String(Date.now()));
+if (Date.now() - Number(fs.readFileSync(start, 'utf8')) < 1900) process.exit(0);
+const result = spawnSync('/usr/bin/log', process.argv.slice(2), {encoding: 'utf8'});
+process.stdout.write(result.stdout || ''); process.stderr.write(result.stderr || '');
+process.exit(result.status ?? 1);
 `, {mode: 0o755});
   for (const name of ['omo', 'pi']) {
     await writeFile(join(root, name), `#!${node}
@@ -139,7 +151,7 @@ exec ${node} "$@"
 });
 
 test.skipIf(process.platform !== 'darwin')('reading an old record that quotes a refusal is a success', async () => {
-  const f = await fixture();
+  const f = await fixture('', {realLog: true});
   await f.engine('pi');
   const home = join(realpathSync(f.root), 'home');
   await mkdir(join(home, 'Downloads'), {recursive: true});
