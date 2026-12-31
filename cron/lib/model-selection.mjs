@@ -82,7 +82,7 @@ export function recognizeFailure(text,now=Date.now()){
    if(at<now-180*86400000)at=Date.UTC(++year,month,Number(reset[2]),hour-9,Number(reset[4]||0));
    if(at>now)until=at;
   }
- }else if(/unauthorized|authentication|invalid.*token|refresh_failed|401\b|403\b/i.test(text))cause='authentication_failed';
+ }else if(/unauthorized|authentication|invalid.*token|invalid_grant|OAuth login unavailable|refresh_failed|401\b|403\b/i.test(text))cause='authentication_failed';
  else if(/timeout|timed out/i.test(text))cause='probe_timeout';
  else if(/rate_limit|rate limit|429\b/i.test(text))cause='rate_limited';
  return {cause,until};

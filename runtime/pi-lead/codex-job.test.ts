@@ -24,13 +24,17 @@ test('GPT runner retains the supplied session and prompt, loads the observer and
   t.after(() => rm(home, { recursive: true, force: true }));
   await mkdir(join(home, '.pi/agent'), { recursive: true });
   await writeFile(join(home, '.pi/agent/auth.json'), JSON.stringify({ 'openai-codex': { type: 'oauth' } }));
-  await writeFile(join(home, 'pi'), `#!/bin/sh\n[ "$1" = --version ] && exec echo 1.11.0\nprintf '%s\\n' "$@" > "$HOME/args"\n`);
+  await writeFile(join(home, 'pi'), `#!/bin/sh\n[ "$1" = --version ] && exec echo 1.11.0\nprintf '%s\\n' "$@" > "$HOME/args"\nprintf '%s\\n' "$IYEN_SUBSCRIPTION_RUN_ID" "$IYEN_SUBSCRIPTION_RESUMING" > "$HOME/identity"\n`);
   await chmod(join(home, 'pi'), 0o755);
   // There is deliberately no claude binary: the GPT route must use its own subscription check.
   const session = join(home, 'task.jsonl');
   await writeFile(session, [ { type: 'session', id: 'saved-task' }, { type: 'message', message: { role: 'user', content: 'Original task and progress.' } } ].map(value => JSON.stringify(value)).join('\n') + '\n');
   await exec(process.execPath, [runner, '-p', '--model', 'openai-codex/gpt-6.1-sol', '--session', session, '--resume-checked',
-    'Continue saved work; verify uncertain external effects first.'], { env: { HOME: home, PATH: `${home}:/usr/bin:/bin` } });
+    'Continue saved work; verify uncertain external effects first.'], { env: { HOME: home, PATH: `${home}:/usr/bin:/bin`, IYEN_SUBSCRIPTION_RUN_ID: '00000000-0000-0000-0000-000000000001' } });
+  const identity = (await readFile(join(home, 'identity'), 'utf8')).split('\n');
+  assert.match(identity[0], /^[a-f0-9-]{36}$/);
+  assert.notEqual(identity[0], '00000000-0000-0000-0000-000000000001');
+  assert.equal(identity[1], '1');
   const args = (await readFile(join(home, 'args'), 'utf8')).split('\n');
   assert.equal(args[args.indexOf('--model') + 1], 'openai-codex/gpt-6.1-sol');
   assert.equal(args[args.indexOf('--session') + 1], session);

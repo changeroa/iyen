@@ -100,3 +100,23 @@ export const startupScreen = (rts: Runtimes, ref: SessionRef): Promise<string> =
 export const startupFailure = (screen: string): string | null => {
   return firstFailure(screen.replace(EXTENSION_WARNING, ""));
 };
+
+// Goal status belongs in the footer, not quoted agent output. A clipped footer is supplemented by the lane's own
+// active goal record in launch (#122); an empty goal marker disables that requirement for non-goal agents.
+export const goalShown = (screen: string, marker: string): boolean =>
+  screen
+    .split("\n")
+    .filter((s) => s.trim())
+    .slice(-3)
+    .join("\n")
+    .includes(marker);
+
+export const lastLines = (screen: string): string =>
+  screen
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(-3)
+    .join(" / ")
+    .replace(/\/(Users|home|Volumes|private)\/\S+/g, "(local path)")
+    .slice(0, 240) || "(blank)";

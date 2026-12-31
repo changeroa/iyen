@@ -25,7 +25,7 @@ export async function emitFailure(errorKind = 'startup', { model, scope, session
     account: prior?.account || config.accounts?.[provider],
     errorKind: prior?.errorKind || (kinds.has(errorKind) ? errorKind : 'startup'),
     // If it died before any observer record, it may still have executed work. Treat the outcome as uncertain.
-    uncertainEffects: prior?.uncertainEffects ?? true,
+    uncertainEffects: prior?.errorKind ? prior.uncertainEffects : true,
   });
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await atomic(file, event);

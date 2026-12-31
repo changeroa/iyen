@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { settings } from "../inbox.mjs";
@@ -103,7 +104,7 @@ export function codexSubscriptionProblem(auth: Record<string, { type?: string }>
   return auth?.["openai-codex"]?.type === "oauth" ? null : "GPT subscription OAuth login unavailable; no API fallback";
 }
 
-async function runJob(args: string[]): Promise<void> {
+async function runJob(args: string[], runId: string): Promise<void> {
   const translated = jobArgs(args);
   const selector = translated[translated.indexOf("--model") + 1];
   const codex = selector?.startsWith("openai-codex/");
@@ -137,8 +138,8 @@ async function runJob(args: string[]): Promise<void> {
   const continuation = resuming ? ["--append-system-prompt", "기존 지시·대화·산출물과 진행 위치를 보존하세요. 이미 끝난 외부 효과는 반복하지 말고 불명확한 실행 결과는 실제 상태를 먼저 확인하세요."] : [];
   const all = [...base, "-e", guardrail, ...(dryRun.length ? [] : ["-e", monitor]), "-e", self, ...dryRun, ...continuation, ...translated];
   const env: NodeJS.ProcessEnv = { GUARDRAIL_SUBJECT: "lane:cron", ...jobEnv(process.env),
-    IYEN_SUBSCRIPTION_MODEL: selector, IYEN_SUBSCRIPTION_SCOPE: "cron",
-    ...(resuming ? { IYEN_SUBSCRIPTION_RESUMING: "1" } : {}) }; 
+    IYEN_SUBSCRIPTION_RUN_ID: runId, IYEN_SUBSCRIPTION_MODEL: selector, IYEN_SUBSCRIPTION_SCOPE: "cron",
+    IYEN_SUBSCRIPTION_RESUMING: resuming ? "1" : "0" };
   const path = await upstreamPi(env);
   let problem: string | null;
   if (codex) {
@@ -158,13 +159,15 @@ async function runJob(args: string[]): Promise<void> {
   process.exitCode = await new Promise((resolve, reject) => pi.once("error", reject).once("exit", (code) => resolve(code ?? 1)));
 }
 
-if (import.meta.main)
-  runJob(process.argv.slice(2)).catch(async (error: Error) => {
+if (import.meta.main) {
+  const runId = randomUUID();
+  runJob(process.argv.slice(2), runId).catch(async (error: Error) => {
     const args = process.argv.slice(2);
     const kind = failureKind(error.message);
     // Billing/auth checks and spawn failures happen before the pi extension can observe anything.
-    try { if (!process.env.DORI_DRY_RUN_DIR) await emitFailure(kind, { model: args[args.indexOf("--model") + 1], scope: "cron" }); }
+    try { if (!process.env.DORI_DRY_RUN_DIR) await emitFailure(kind, { model: args[args.indexOf("--model") + 1], scope: "cron", env: { ...process.env, IYEN_SUBSCRIPTION_RUN_ID: runId } }); }
     catch { console.error("subscription parent failure final delivery unconfirmed"); }
     console.error(error.message);
     process.exitCode = 1;
   });
+}

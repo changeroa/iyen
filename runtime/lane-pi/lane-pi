@@ -2,6 +2,9 @@
 # lane-pi <workdir> <brief>: a pi session on the Claude subscription for a worker lane, shown in its hc window.
 # Installed to ~/.local/bin/lane-pi by bin/lane-pi-setup; this machine's paths come from ~/.config/iyen/lane-pi.env.
 child_started=0
+# A shell tool can inherit its parent agent's identity. Only an explicit launch handoff may reuse an ID.
+[ "${IYEN_SUBSCRIPTION_LAUNCH-}" = 1 ] || unset IYEN_SUBSCRIPTION_RUN_ID
+unset IYEN_SUBSCRIPTION_RESUMING
 early_failure() {
   status=$?
   if [ "$status" -ne 0 ] && [ "$child_started" -eq 0 ]; then

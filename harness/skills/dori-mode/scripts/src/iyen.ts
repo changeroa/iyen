@@ -22,6 +22,7 @@ import { ensureIyenSpace } from "./iyen-space.ts";
 import { launchLane } from "./launch.ts";
 import { installOutbox, outboxPaths } from "./outbox.ts";
 import { Registry } from "./registry.ts";
+import { workerCommandFor, subscriptionCallbacks } from "./subscription-start.ts";
 import { ChosenRuntimes, realClock, run } from "./run.ts";
 import { isOpsCommand, opsUsageLines, runOps } from "./iyen-ops/index.ts";
 import { checkWorkerNames, shownCommand } from "./worker-commands.ts";
@@ -109,27 +110,13 @@ async function runLaunch(rest: string[]) {
     const { laneLaunched: _, ...hooks } = config.hooks;
     const worker = { ...config, hooks, agentCommand };
     checkCommand(machine, evidence);
-    // Every lane runs on the hub's core or one it routes to (`--on`), never on the lead's machine: the agent reads the
-    // brief by path, so it gets a copy under its machine's home, since the lead's path may not exist there (another OS,
-    // another user). Its report and claim-done are a script beside that copy, except on the lead's own machine,
-    // where the footer calls this CLI by path.
+    // Copy the brief to the target's home; the hub's path may belong to another OS/user.
+    // Outside macmini, reports and claim-done use an outbox beside it; on macmini the footer calls this CLI.
     const on = remote ? ["--on", remote] : [];
     const home = await run([hc, "exec", ...on, "--", "printenv", "HOME"]);
     if (home.code !== 0 || !home.out.trim().startsWith("/"))
       throw new AdmissionError("PLACEMENT_UNAVAILABLE", `Cannot read the home folder on ${machine}`, evidence);
-    // `~` is the target's home: launchLane quotes each word, so the shell there would not expand it.
-    if (workerCommand)
-      worker.agentCommand = (agent === "pi" ? piModelCommand(workerCommand) : workerCommand).map((part) =>
-        expandHome(part, home.out.trim()),
-      );
-    if (agent === "pi" && !worker.agentCommand[0]!.endsWith("lane-pi")) {
-      worker.agentCommand = [
-        worker.agentCommand[0]!,
-        "-e",
-        `${home.out.trim()}/.local/share/iyen-subscription/monitor.mjs`,
-        ...worker.agentCommand.slice(1),
-      ];
-    }
+    worker.agentCommand = workerCommandFor(agent, workerCommand || worker.agentCommand, home.out.trim());
     if (values.machine === undefined) {
       cwd = expandHome(cwd ?? config.defaultCwd, home.out.trim());
       await checkFolder(hc, machine, cwd, evidence);
@@ -186,16 +173,7 @@ async function runLaunch(rest: string[]) {
         run,
         clock: realClock,
         registry: new Registry(config.stateDir),
-        subscriptionState: async (_ref, runId) => {
-          const path = `${home.out.trim()}/.local/state/iyen-subscription/${runId}.json`;
-          const result = await run([hc, "exec", ...on, "--timeout", "2", "--", "cat", path], { timeoutMs: 3000 });
-          if (result.code !== 0) return null;
-          try {
-            return JSON.parse(result.out);
-          } catch {
-            return null;
-          }
-        },
+        ...subscriptionCallbacks(hc, on, home.out.trim(), run),
       },
       {
         key,

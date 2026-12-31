@@ -6,11 +6,16 @@ import { piModelCommand } from "../src/iyen-placement.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
 
-async function launch(observe?: FlowDeps["subscriptionState"]) {
+async function launch(observe?: FlowDeps["subscriptionState"], subscriptionFailure?: FlowDeps["subscriptionFailure"]) {
   const state = withState(),
     world = newWorld(),
-    clock = fakeClock(Date.parse("2026-01-01T00:00:00Z"));
-  clock.sleep = async (ms: number) => { clock.at += ms; };
+    fake = fakeClock(Date.parse("2026-01-01T00:00:00Z"));
+  const clock = {
+    now: fake.now,
+    sleep: async (ms: number) => {
+      fake.at += ms;
+    },
+  };
   try {
     const brief = join(state.dir, "brief.md");
     writeFileSync(brief, "Keep the existing task and files.");
@@ -22,7 +27,11 @@ async function launch(observe?: FlowDeps["subscriptionState"]) {
     });
     return (
       await launchLane(
-        { ...base, ...(observe ? { subscriptionState: observe } : {}) },
+        {
+          ...base,
+          ...(observe ? { subscriptionState: observe } : {}),
+          ...(subscriptionFailure ? { subscriptionFailure } : {}),
+        },
         { key: "sub-test", agent: "pi", title: "test", brief, done: "closed acme/app#3" },
       )
     ).startup;
@@ -49,6 +58,25 @@ test("a fresh first response needs a matching provider model; unknown and mismat
   expect(
     await launch(async (_ref, runId) => ({ runId, responseAt: "now", actualModel: "openai-codex/gpt-6.1-sol" })),
   ).toStartWith("STARTUP_OK");
+});
+
+test("a first-response timeout invokes the priority reporter, and a missing receipt remains explicit", async () => {
+  const calls: string[] = [];
+  await launch(
+    async () => null,
+    async (_ref, runId) => {
+      calls.push(runId);
+    },
+  );
+  expect(calls).toHaveLength(1);
+  expect(
+    await launch(
+      async () => null,
+      async () => {
+        throw new Error("missing");
+      },
+    ),
+  ).toContain("priority delivery unconfirmed");
 });
 
 test("a configured pi wrapper must receive exactly the requested model, not its saved default", () => {
