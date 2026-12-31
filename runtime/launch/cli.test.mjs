@@ -308,12 +308,12 @@ test('iyen launch starts an admitted pi with pi itself when the config names the
   writeFileSync(config, JSON.stringify({ agentCommand: ['/Users/someone/.local/bin/omo', '--model', '{model}', '{prompt}'] }));
   const brief = join(c.dir, 'pi-a.md');
   writeFileSync(brief, 'brief of pi-a\n');
-  const result = spawnSync(cli, ['launch', 'pi-a', '--task', 'coding', '--machine', 'jomarchy', '--agent', 'pi',
+  const result = spawnSync(cli, ['launch', 'pi-a', '--task', 'coding', '--machine', 'jomarchy', '--agent', 'pi', '--model', 'openai-codex/gpt-6.1-sol',
     '--title', 'Check', '--brief', brief, '--done', 'merged o/r#1', '--cwd', '/tmp'], { encoding: 'utf8', timeout: 12000,
     env: { ...c.env, DORI_CONFIG: config, IYEN_HC_BIN: join(c.dir, 'hc'), IYEN_LAUNCH_HUB: 'oracle-1', IYEN_SPAWN_POLICY: policy } });
   assert.equal(result.status, 3, result.stderr);
   const send = c.calls().find(([command]) => command === 'send');
-  assert.match(send.at(-1), /^exec pi '/);
+  assert.equal(send.at(-1).split(" '")[0], 'exec pi -e /home/tester/.local/share/iyen-subscription/monitor.mjs --model openai-codex/gpt-6.1-sol');
   assert.ok(!send.at(-1).includes('omo'));
 });
 
@@ -359,7 +359,7 @@ test('iyen launch starts the command configured for the agent on that machine, a
   const brief = join(c.dir, 'wrapped.md');
   writeFileSync(brief, 'brief of wrapped\n');
   const launch = (key, machine, agent, ...extra) => spawnSync(cli, ['launch', key, '--task', 'coding', '--machine', machine,
-    '--agent', agent, '--title', 'Check', '--brief', brief, '--done', 'merged o/r#1', '--cwd', '/tmp', ...extra], { encoding: 'utf8',
+    ...(extra.includes('--model') ? [] : ['--model', 'openai-codex/gpt-6.1-sol']), '--agent', agent, '--title', 'Check', '--brief', brief, '--done', 'merged o/r#1', '--cwd', '/tmp', ...extra], { encoding: 'utf8',
     timeout: 12000, env: { ...c.env, DORI_CONFIG: config, IYEN_HC_BIN: join(c.dir, 'hc'), IYEN_LAUNCH_HUB: 'oracle-1',
       IYEN_SPAWN_POLICY: policy } });
   const sent = () => c.calls().filter(([command]) => command === 'send').at(-1).at(-1);
@@ -378,7 +378,8 @@ test('iyen launch starts the command configured for the agent on that machine, a
 
   // `~` is the target's home (/home/tester in the fake), not the lead's.
   assert.equal(launch('wrapped', 'jomarchy', 'pi').status, 3);
-  assert.match(sent(), /^exec \/home\/tester\/\.local\/bin\/lane-pi \. '[^']*wrapped\.md in full/);
+  assert.equal(sent().split(" '")[0], 'exec /home/tester/.local/bin/lane-pi . --model openai-codex/gpt-6.1-sol');
+  assert.ok(sent().includes('wrapped.md in full'));
   // lane-pi is not named pi: the skill lines follow the agent the launch asked for.
   assert.match(readFileSync(brief, 'utf8'), /search_skills/);
   assert.equal(launch('other', 'jomarchy', 'agy', '--model', 'some-model').status, 3);
@@ -388,7 +389,7 @@ test('iyen launch starts the command configured for the agent on that machine, a
   // No entry for the machine keeps the default; a misspelt machine is refused rather than started with it.
   configure({ jomarchy: {} });
   assert.equal(launch('default', 'oracle-1', 'pi').status, 3);
-  assert.match(sent(), /^exec pi '/);
+  assert.equal(sent().split(" '")[0], 'exec pi -e /home/tester/.local/share/iyen-subscription/monitor.mjs --model openai-codex/gpt-6.1-sol');
   configure({ jomarchi: { pi: false } });
   const misspelt = launch('misspelt', 'jomarchy', 'pi');
   assert.equal(misspelt.status, 1);
@@ -408,9 +409,9 @@ test('iyen launch starts the command configured for the agent on that machine, a
   // A dry run names the command, without the prompt.
   const shown = (...args) => JSON.parse(launch('shown', ...args, '--dry-run').stdout).command;
   configure({ jomarchy: { pi: ['~/.local/bin/lane-pi', '.', '{prompt}'], agy: ['agy', '--model', '{model}', '--prompt={prompt}'] } });
-  assert.deepEqual(shown('jomarchy', 'pi'), ['~/.local/bin/lane-pi', '.']);
+  assert.deepEqual(shown('jomarchy', 'pi'), ['~/.local/bin/lane-pi', '.', '--model', 'openai-codex/gpt-6.1-sol']);
   assert.deepEqual(shown('jomarchy', 'agy', '--model', 'some-model'), ['agy', '--model', 'some-model', '--prompt=']);
-  assert.equal(shown('oracle-1', 'pi'), 'default');
+  assert.deepEqual(shown('oracle-1', 'pi'), ['pi', '--model', 'openai-codex/gpt-6.1-sol']);
 });
 
 test('iyen launch sends the documented agy-worker command for agy', t => {

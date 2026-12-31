@@ -11,7 +11,7 @@ async function setup(t) {
   const home = await mkdtemp(join(tmpdir(), 'lane-model-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   await mkdir(join(home, '.config/iyen'), { recursive: true });
-  await writeFile(join(home, 'pi'), '#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)))\n', { mode: 0o755 });
+  await writeFile(join(home, 'pi'), '#!/usr/bin/env node\nif (process.env.PI_CODING_AGENT_DIR !== process.argv[process.argv.indexOf("--agent-dir") + 1]) process.exit(90);\nconsole.log(JSON.stringify(process.argv.slice(2)))\n', { mode: 0o755 });
   await writeFile(join(home, '.config/iyen/lane-pi.env'), `LANE_PI_PATH=${process.env.PATH}\nLANE_PI_BIN=$HOME/pi\nLANE_PI_SUBSCRIPTION_EXT=$HOME/subscription.ts\n`);
   return (args) => exec('bash', [wrapper, home, ...args], { env: { HOME: home, PATH: process.env.PATH } }).then(({ stdout }) => JSON.parse(stdout));
 }

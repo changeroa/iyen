@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { atomic } from '../slack-common.mjs';
 import { failureKind, safeEvent } from './events.mjs';
 import { report, routing } from './report.mjs';
+import { accountAlias, agentDirectory } from './accounts.mjs';
 
 const canonical = (model) => model?.replace(/^anthropic-subscription\//, 'claude-sdk/');
 const modelOf = (ctx) => ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
@@ -18,8 +19,10 @@ export function wireModel(data) {
 
 export function observe(pi, {
   env = process.env, home = homedir(), device = hostname(), now = Date.now,
-  deliver = report, route = routing, persist = atomic,
+  deliver = report, route = routing, persist = atomic, argv = process.argv.slice(2),
 } = {}) {
+  const loginDirectory = agentDirectory(env, home, argv);
+  const account = provider => accountAlias(config, provider, loginDirectory);
   const runId = env.IYEN_SUBSCRIPTION_RUN_ID || randomUUID();
   const file = join(home, '.local/state/iyen-subscription', runId + '.json');
   let sequence = 0, config, state, timer, queue = Promise.resolve(), started = false, response = false, failed = false, recovering = env.IYEN_SUBSCRIPTION_RESUMING === '1';
@@ -58,23 +61,24 @@ export function observe(pi, {
     if (failed && state?.errorKind === kind) return queue;
     failed = true; failureReceipt = undefined;
     clearTimeout(timer); timer = undefined;
-    return publish('failure', { errorKind: kind, resume: tools.size || uncertain.size ? '확인 필요' : '미재개', ...fields });
+    return publish('failure', { errorKind: kind, resumedAt: null, resume: tools.size || uncertain.size ? '확인 필요' : '미재개', ...fields });
   }
   function firstResponse(message) {
     if (message.role !== 'assistant' || !content(message) || message.stopReason === 'error' || message.stopReason === 'aborted') return;
     if (response && !recovering) return;
     response = true; clearTimeout(timer); timer = undefined;
     const at = new Date(now()).toISOString();
-    const resumed = recovering;
-    recovering = false; failed = state?.errorKind === 'model_mismatch';
-    return publish(resumed ? 'resumed' : 'response', { responseAt: at, errorKind: state?.errorKind === 'model_mismatch' ? 'model_mismatch' : null,
-      ...(resumed ? { resumedAt: at, resume: '재개' } : {}) });
+    const mismatch = state?.errorKind === 'model_mismatch';
+    const resumed = recovering && !mismatch;
+    recovering = false; failed = mismatch;
+    return publish(mismatch ? 'failure' : resumed ? 'resumed' : 'response', { responseAt: at, errorKind: mismatch ? 'model_mismatch' : null,
+      ...(mismatch ? { resumedAt: null, resume: '미재개' } : resumed ? { resumedAt: at, resume: '재개' } : {}) });
   }
   pi.on('session_start', async (_event, ctx) => {
     config = await route();
     started = true; response = false;
     const selectedModel = modelOf(ctx);
-    await publish(recovering ? 'resuming' : 'started', { sessionId: ctx.sessionManager.getSessionId(), account: config.accounts?.[ctx.model?.provider],
+    await publish(recovering ? 'resuming' : 'started', { sessionId: ctx.sessionManager.getSessionId(), account: account(ctx.model?.provider),
       specifiedModel: canonical(env.IYEN_SUBSCRIPTION_MODEL) || selectedModel, selectedModel, ...(recovering ? { resume: '재개 중' } : {}) });
     if (canonical(state.specifiedModel) !== canonical(selectedModel)) await failure('model_mismatch');
   });
@@ -148,7 +152,7 @@ export function observe(pi, {
       if (checked === '--effects-checked') { tools.clear(); uncertain.clear(); }
       recovering = true; response = false;
       state = { ...state, specifiedModel: selector, selectedModel: selector, actualModel: undefined, actualModelSource: undefined,
-        account: config.accounts?.[provider] };
+        account: account(provider) };
       await publish('resuming', { resume: '재개 중', errorKind: null });
       pi.sendUserMessage('기존 지시·대화·산출물과 진행 위치를 유지하여 이어가세요. 이미 끝난 외부 효과는 반복하지 말고, 실행 결과가 불분명하면 먼저 실제 상태를 확인하세요.');
     },

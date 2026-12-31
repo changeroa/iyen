@@ -3,6 +3,7 @@ import { chmod, mkdir, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { validAccounts } from './accounts.mjs';
 
 const { values } = parseArgs({ options: { local: { type: 'boolean' }, machine: { type: 'string' },
   node: { type: 'string' }, receiver: { type: 'string' }, accounts: { type: 'string' } } });
@@ -10,9 +11,8 @@ if ((!values.local && !values.machine) || values.local && values.machine || valu
     (!['mac-mini', 'oracle', 'jomarchy'].includes(values.machine) || !values.node?.startsWith('/') || !values.receiver?.startsWith('/')))
   throw new Error('use --local on the lead, or --machine NAME --node /absolute/node --receiver /absolute/receive.mjs');
 const accounts = JSON.parse(values.accounts || '{}');
-if (!accounts || Array.isArray(accounts) || Object.entries(accounts).some(([provider, alias]) =>
-    !['claude-sdk', 'openai-codex'].includes(provider) || typeof alias !== 'string' || !/^[\w.-]{1,64}$/.test(alias)))
-  throw new Error('accounts must contain public account aliases only');
+if (!validAccounts(accounts))
+  throw new Error('accounts must map subscription providers and absolute pi login directories to public aliases');
 const home = homedir(), configDir = join(home, '.config/iyen'), monitorDir = join(home, '.local/share/iyen-subscription');
 await mkdir(configDir, { recursive: true, mode: 0o700 });
 await mkdir(monitorDir, { recursive: true, mode: 0o700 });

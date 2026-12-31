@@ -17,6 +17,8 @@ trap early_failure EXIT
 for v in ${!ANTHROPIC_@} ${!CLAUDE_CODE_USE_@} ${!DORI_@} ${!PI_@} ${!LANE_PI_@} AWS_BEARER_TOKEN_BEDROCK ROLE; do unset "$v"; done
 . "$HOME/.config/iyen/lane-pi.env" || exit 1
 A=${LANE_PI_AGENT_DIR:-$HOME/.local/share/iyen-lane-agent}
+# Parent failure reporting and the observer must identify the same login selected by --agent-dir.
+export PI_CODING_AGENT_DIR=$A
 # The setup script asks here, so it writes the MCP settings where lanes read them.
 if [ "${1-}" = --print-agent-dir ]; then printf '%s\n' "$A"; exit 0; fi
 export PATH=$LANE_PI_PATH

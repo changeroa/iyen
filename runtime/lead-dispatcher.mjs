@@ -212,6 +212,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   if(result==='busy')await stuck(next,'lead_busy',now);
   else if(next.status==='blocked')await stuck(next,'blocked',now);
   else trackers.delete(e.eventId);
+  return next;
  }
  // Several items in one message. With a pi lead the batch id marks it in the session log, and the items stay
  // 'dispatching' until the log holds it; a repeated ask rebuilds the list from the items that are still waiting for that.

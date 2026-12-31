@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { atomic } from '../slack-common.mjs';
 import { report, routing } from './report.mjs';
 import { kinds, safeEvent } from './events.mjs';
+import { accountAlias, agentDirectory } from './accounts.mjs';
 
 export async function emitFailure(errorKind = 'startup', { model, scope, sessionId, env = process.env } = {}) {
   const config = await routing(), home = homedir();
@@ -22,7 +23,7 @@ export async function emitFailure(errorKind = 'startup', { model, scope, session
     observedAt: prior?.errorKind ? prior.observedAt : new Date().toISOString(), device: hostname(),
     scope: scope || env.IYEN_SUBSCRIPTION_SCOPE || 'startup', sessionId: prior?.sessionId || sessionId,
     specifiedModel: selector, selectedModel: prior?.selectedModel, actualModel: prior?.actualModel,
-    account: prior?.account || config.accounts?.[provider],
+    account: prior?.account || accountAlias(config, provider, agentDirectory(env, home, [])),
     errorKind: prior?.errorKind || (kinds.has(errorKind) ? errorKind : 'startup'),
     // If it died before any observer record, it may still have executed work. Treat the outcome as uncertain.
     uncertainEffects: prior?.errorKind ? prior.uncertainEffects : true,

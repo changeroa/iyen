@@ -93,7 +93,7 @@ test('an auth failure before first response stays failed; explicit subscription 
   const pi = piStub(), dir = await temporary(t), delivered = [], prompts = [], selected = [];
   pi.sendUserMessage = (text) => prompts.push(text);
   pi.setModel = async (model) => { selected.push(model); return true; };
-  const monitor = observe(pi, { home: dir, env: {}, route: async () => ({ accounts: { 'openai-codex': 'account-a' } }),
+  const monitor = observe(pi, { home: dir, env: {}, route: async () => ({ accounts: { 'openai-codex': { [join(dir, '.pi/agent')]: 'account-a' } } }),
     persist: async () => {}, deliver: async (state) => { delivered.push(state); return { runId: state.runId, receivedAt: at }; } });
   await pi.emit('session_start', {}, context());
   const session = monitor.getState().sessionId;
@@ -132,7 +132,7 @@ test('HTTP quota is reported before retry delays, with only the provided recover
 
 test('image tool quota is an independent unknown-account event and does not declare text work failed', async (t) => {
   const pi = piStub(), dir = await temporary(t), delivered = [];
-  const monitor = observe(pi, { home: dir, env: {}, route: async () => ({ accounts: { 'openai-codex': 'text-account' } }), persist: async () => {},
+  const monitor = observe(pi, { home: dir, env: {}, route: async () => ({ accounts: { 'openai-codex': { [join(dir, '.pi/agent')]: 'text-account' } } }), persist: async () => {},
     deliver: async (event) => { delivered.push(event); return { runId: event.runId, receivedAt: at }; } });
   await pi.emit('session_start', {}, context());
   await pi.emit('tool_execution_end', { toolCallId: 'image', toolName: 'generate_image', isError: true,

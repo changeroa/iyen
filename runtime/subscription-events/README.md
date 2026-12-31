@@ -23,13 +23,13 @@
 리드 기기에서는 다음처럼 기존 수신함으로 설정합니다. 맥미니에서 PATH에 node가 없으면 기존 `cron/bin/node` 런처의 절대 경로로 실행합니다.
 
 ```sh
-node runtime/subscription-events/setup.mjs --local --accounts '{"claude-sdk":"shared-claude","openai-codex":"shared-gpt"}'
+node runtime/subscription-events/setup.mjs --local --accounts '{"claude-sdk":{"/home/lead/.pi/agent":"lead-claude"},"openai-codex":{"/home/lead/.pi/agent":"shared-gpt"}}'
 ```
 
-다른 기기에서는 기존 hc 연결과 리드의 검증된 receiver·node 절대 경로를 지정합니다. 계정 별칭은 실제 공유 관계를 확인한 공개 이름이어야 하며 인증값·이메일을 넣지 않습니다.
+다른 기기에서는 기존 hc 연결과 리드의 검증된 receiver·node 절대 경로를 지정합니다. 계정 별칭은 실제 공유 관계를 확인한 공개 이름이어야 하며 인증값·이메일을 넣지 않습니다. 제공자 아래 실제 pi 로그인 디렉터리의 절대 경로를 키로 둡니다. `--agent-dir`가 우선하고, 없으면 `PI_CODING_AGENT_DIR`, 기본 `~/.pi/agent` 순입니다. 같은 기기의 기본 로그인과 lane-pi 로그인은 별도로 매핑합니다. 같은 계정임을 확인한 디렉터리들에만 같은 별칭을 줍니다. 매핑되지 않은 경로나 옛 제공자 단위 별칭은 확인 불가로 처리하며 다른 로그인으로 추정하지 않습니다.
 
 ```sh
-node runtime/subscription-events/setup.mjs --machine mac-mini --node /absolute/node --receiver /absolute/iyen/runtime/subscription-events/receive.mjs --accounts '{"claude-sdk":"shared-claude","openai-codex":"shared-gpt"}'
+node runtime/subscription-events/setup.mjs --machine mac-mini --node /absolute/node --receiver /absolute/iyen/runtime/subscription-events/receive.mjs --accounts '{"claude-sdk":{"/Users/lead/.pi/agent":"claude-a","/Users/lead/.local/share/iyen-lane-agent":"claude-b"},"openai-codex":{"/Users/lead/.pi/agent":"shared-gpt"}}'
 ```
 
 이후 기존 `runtime/lane-pi/setup.mjs <host>`로 lane-pi를 반영합니다. agent-team의 `runtime/bridge/bin/pi-wrap`과 브리지 수정도 함께 반영합니다. 브리지는 설치된 monitor를 역할 창에 연결하고, 역할 일꾼은 저장된 task.model을 lane-pi에 전달합니다. 레인·일꾼 wrapper와 예약 작업 부모는 pi 확장 로드 전 실패도 같은 receiver로 보고합니다. 관찰 확장 설치가 없으면 pi 시작 성공을 증명할 수 없습니다.
