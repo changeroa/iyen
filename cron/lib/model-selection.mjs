@@ -116,6 +116,8 @@ export function probeModel(model,omo=process.env.DORI_OMO_BIN||'/Users/iyen/.loc
  });
 }
 
+const confirmedBlock=cause=>['authentication_failed','usage_exhausted','rate_limited'].includes(cause);
+
 export async function selectModel({root,candidates,override='',now=Date.now(),probe=probeModel}){
  return locked(root,async()=>{
   const file=join(root,'model-selection.json');
@@ -124,18 +126,29 @@ export async function selectModel({root,candidates,override='',now=Date.now(),pr
   // Provider-wide failures skip every sibling, including explicit overrides.
   for(const model of override?[override]:candidates){
    const key=provider(model),block=state.blocks[key];
-   if(block?.until>now){reasons.push(`${key}: ${block.cause} until ${new Date(block.until).toISOString()}`);continue;}
+   if(block?.until>now&&confirmedBlock(block.cause)){reasons.push(`${key}: ${block.cause} until ${new Date(block.until).toISOString()}`);continue;}
+   // A failed availability check is not evidence that the subscription is unavailable.
+   if(block&&!confirmedBlock(block.cause))delete state.blocks[key];
    if(!(state.verified[model]>now-freshFor)){
-    const result=await probe(model);
+    let result;
+    try{result=await probe(model);}catch{result={ok:false,text:'probe failed'};}
     if(!result.ok){
-     state.blocks[key]=recognizeFailure(result.text,now);
+     const failure=recognizeFailure(result.text,now);
      delete state.verified[model];
-     if(state.selected&&provider(state.selected)===key)state.selected=null;
-     reasons.push(`${key}: ${state.blocks[key].cause} until ${new Date(state.blocks[key].until).toISOString()}`);
-     continue;
+     if(confirmedBlock(failure.cause)){
+      state.blocks[key]=failure;
+      if(state.selected&&provider(state.selected)===key)state.selected=null;
+      reasons.push(`${key}: ${failure.cause} until ${new Date(failure.until).toISOString()}`);
+      continue;
+     }
+     delete state.blocks[key];
+     state.probeUnknown??={};
+     state.probeUnknown[model]={cause:failure.cause,observedAt:now};
+    }else{
+     delete state.blocks[key];
+     if(state.probeUnknown)delete state.probeUnknown[model];
+     state.verified[model]=now;
     }
-    delete state.blocks[key];
-    state.verified[model]=now;
    }
    if(!override)state.selected=model;
    await atomic(file,state);
