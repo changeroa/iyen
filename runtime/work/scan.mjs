@@ -41,7 +41,11 @@ export async function scanInbox({dir, cfg, spool, write, since, seen}) {
       events = finish && !spool.has(`message.closed:${got.subject}:1`) ? finished(item, finish, sentFor(item), cfg) : [got, handed(item, cfg)].filter(Boolean);
     } catch { continue; }                              // one odd item does not hide the others
     const missing = events.filter(e => !spool.has(e.key));
-    if (missing.length) { write(missing); added += missing.length; }
+    // What happened before this machine began to record is not something a program missed.
+    const lost = missing.filter(e => Date.parse(e.at) >= since), early = missing.filter(e => !lost.includes(e));
+    if (early.length) write(early);
+    if (lost.length) write(lost, {scanned: true});
+    added += missing.length;
   }
   return added;
 }

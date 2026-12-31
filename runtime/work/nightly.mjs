@@ -22,15 +22,20 @@ const readTurns = path => readFileSync(path, 'utf8').split('\n').flatMap(line =>
 });
 const ago = text => { const ms = duration(text); return ms ? Date.now() - ms : Date.parse(when(text) ?? NaN); };
 
+const COLUMN = {'message.received': 'received_at', 'message.handed': 'handed_at', 'message.closed': 'closed_at'};
 /** Each comparison: what the files have (key → what must be true of its row) and what the database says. */
-export async function reconcile({cfg, query, places = sources(cfg), from, until}) {
+export async function reconcile({cfg, query, spool, places = sources(cfg), from, until}) {
   const {actor, node} = who(cfg), inside = at => at >= from && at < until, out = {};
+  // A row that is there only because workd read the file later still counts as missing.
+  const filled = new Map();
+  for (const {kind, subject} of spool.scanned()) if (COLUMN[kind]) filled.set(subject, [...(filled.get(subject) ?? []), COLUMN[kind]]);
   const compare = async (name, files, rows, extraRows) => {
     const have = new Map((files.size ? await query(rows, [[...files.keys()]]) : []).map(row => [row.key, row]));
     const missing = [];
     for (const [key, wants] of files) {
-      const row = have.get(key), lacks = row ? wants.filter(column => row[column] === null) : ['row'];
-      if (lacks.length) missing.push({key, lacks});
+      const row = have.get(key), late = (filled.get(key) ?? []).filter(column => wants.includes(column));
+      const lacks = row ? wants.filter(column => row[column] === null || late.includes(column)) : ['row'];
+      if (lacks.length) missing.push({key, lacks, ...(late.length ? {filled: late} : {})});
     }
     const extra = extraRows ? (await query(...extraRows)).map(row => row.key).filter(key => !files.has(key)) : [];
     out[name] = {files: files.size, matched: files.size - missing.length, missing, extra};
@@ -140,14 +145,14 @@ export async function run(name, args) {
       if (found.length) process.exitCode = 1;
       return;
     }
-    const result = await reconcile({cfg, query: db.query, from, until}), pending = spool.pending();
+    const result = await reconcile({cfg, query: db.query, spool, from, until}), pending = spool.pending();
     const records = await db.query("SELECT rule, subject FROM work.alert WHERE cleared_at IS NULL AND (rule LIKE 'record\\_%' OR rule = 'key_clash')");
     const missing = Object.values(result).reduce((n, r) => n + r.missing.length, 0);
     const alive = await call({op: 'ping'}).catch(() => null);
     if (values.json) console.log(JSON.stringify({node: who(cfg).node, from: new Date(from), until: new Date(until), pending, workd: alive, records, missing, ...result}));
     else console.log([`밤 대조 ${who(cfg).node} (${new Date(from).toISOString()} ~ ${new Date(until).toISOString()})`,
       ...Object.entries(NAMES).map(([key, label]) => result[key] ? `- ${label}: 파일 ${result[key].files}건, 맞음 ${result[key].matched}건, 빠짐 ${result[key].missing.length}건, DB에만 ${result[key].extra.length}건` : `- ${label}: 이 기기에 파일 없음`),
-      ...Object.values(result).flatMap(r => r.missing.slice(0, 20).map(m => `  빠짐 ${m.key} (${m.lacks.join(', ')})`)),
+      ...Object.values(result).flatMap(r => r.missing.slice(0, 20).map(m => `  빠짐 ${m.key} (${m.lacks.join(', ')}${m.filled ? '; 다시 훑어 채움' : ''})`)),
       `- 아직 안 보낸 기록 ${pending}건, 어긋난 기록 알림 ${records.length}건${alive ? '' : ', workd가 답하지 않음'}`,
       ...records.slice(0, 20).map(r => `  ${r.rule} ${r.subject}`)].join('\n'));
     if (missing) process.exitCode = 1;

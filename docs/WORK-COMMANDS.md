@@ -105,7 +105,7 @@ work reconcile [--since 24h|ISO] [--until ISO] [--json]
 work audit [--json]
 ```
 
-`reconcile`은 이 기기의 수신함↔message, 레인 장부↔run, `turns.jsonl`↔run을 건수와 빠진 키로 적어요. 막 들어온 2분은 빼요. `turns.jsonl`의 턴은 역할과 시작 시각으로 찾고, `ran: false`인 줄은 세지 않아요. `audit`는 장부와 DB의 글자 칸을 모두 훑어 긴 글, 줄바꿈, 비밀값 모양, 수신함 본문을 찾아요(값은 찍지 않아요). 빠진 것이나 걸린 칸이 있으면 종료 코드 1이에요. 둘 다 읽기만 하고, 스레드에 올리는 것은 돌린 사람이 해요.
+`reconcile`은 이 기기의 수신함↔message, 레인 장부↔run, `turns.jsonl`↔run을 건수와 빠진 키로 적어요. 막 들어온 2분은 빼요. 훅이 놓쳐 `workd`가 수신함을 다시 훑어 채운 기록은 DB에 있어도 빠진 것으로 세요(`workd`가 죽었을 때 남긴 파일은 프로그램이 적은 것이라 세지 않아요). `turns.jsonl`의 턴은 역할과 시작 시각으로 찾고, `ran: false`인 줄은 세지 않아요. `audit`는 장부와 DB 표 12개의 글자 칸을 훑어(`event`, `event_result`, `event_key_clash`, `command_log`는 기기 계정에 조회 권한이 없어 보지 않아요) 긴 글, 줄바꿈, 비밀값 모양, 수신함 본문을 찾아요(값은 찍지 않아요). 빠진 것이나 걸린 칸이 있으면 종료 코드 1이에요. 둘 다 읽기만 하고, 스레드에 올리는 것은 돌린 사람이 해요.
 
 ## 오류 코드
 

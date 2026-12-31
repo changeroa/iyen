@@ -93,6 +93,7 @@ test('with the database down, then workd killed, nothing changes for the program
   await until(() => h.workd.connected && h.workd.spool.pending() === 0, 'everything sent');
   await h.workd.catchUp();
   await until(() => h.workd.spool.pending() === 0, 'everything sent');
+  assert.deepEqual(h.workd.spool.scanned(), []);       // what waited in files was recorded by the programs
   assert.deepEqual(pg.rows('SELECT received_at IS NOT NULL r, handed_at IS NOT NULL h, outcome FROM work.message').map(r => [r.r, r.h, r.outcome]), Array(6).fill([true, true, 'replied']));
   assert.deepEqual(pg.rows('SELECT kind, count(*) FROM work.event GROUP BY kind ORDER BY kind'), ['effect.intended', 'effect.settled', 'message.closed', 'message.handed', 'message.received', 'run.ended', 'run.started'].map(kind => ({kind, count: 6})));
   assert.equal(pg.sql("SELECT max(node_seq) = count(*) AND max(node_seq) = (SELECT last_seq FROM work.node WHERE node_id = 'mac-test') FROM work.event"), 't');
@@ -131,6 +132,19 @@ test('messages no hook recorded are found in the inbox files; older ones are lef
   assert.equal(await h.workd.catchUp(), 0);
   await sent(h);
   assert.deepEqual(pg.rows('SELECT sender, outcome FROM work.message ORDER BY msg_key'), [{sender: 'owner', outcome: 'replied'}, {sender: 'slack:U1', outcome: null}]);
+});
+
+test('a record the look made first is not missing once the program\'s own arrives', options, async t => {
+  const h = await setup(t);
+  await h.start(); await sent(h);
+  delete process.env.WORK_DIR;
+  const item = owner(h, 1), id = take(h, item);
+  process.env.WORK_DIR = h.dir;
+  await h.workd.catchUp();                              // before the hook got through
+  assert.deepEqual(h.workd.spool.scanned().map(row => row.kind), ['message.received', 'message.handed']);
+  await command('finish', id, h.inbox);                 // its hook records the whole item again
+  await sent(h);
+  assert.deepEqual(h.workd.spool.scanned(), []);
 });
 
 const lane = (h, key, more = {}) => writeFileSync(join(h.state, 'lanes', key + '.json'), JSON.stringify({key, title: `IYEN-9 ${key}`, task: 'coding', thread: 'slack:C1/1.1', done: 'merged o/r#1', brief: '/secret/brief.md',
@@ -234,7 +248,7 @@ test('the nightly comparison names what is missing, and the audit finds text tha
   await sent(h);
   const db = await connect(pg.config()); t.after(() => db.end());
   const at = Date.now() - 30_000, turns = join(h.home, 'turns.jsonl');
-  const compare = () => reconcile({cfg: h.cfg, query: db.query, places: {inboxes: [h.inbox], lanes: [], turns}, from: at - 1000, until: Date.now() + 60_000});
+  const compare = () => reconcile({cfg: h.cfg, query: db.query, spool: h.workd.spool, places: {inboxes: [h.inbox], lanes: [], turns}, from: at - 1000, until: Date.now() + 60_000});
 
   // Two lines of one batched turn, one turn nobody recorded, one that never started.
   const line = (startedAt, more) => JSON.stringify({role: 'dev', key: 'C1/1.000000', startedAt, endedAt: startedAt + 5, ...more}) + '\n';
@@ -253,6 +267,11 @@ test('the nightly comparison names what is missing, and the audit finds text tha
   enqueue(owner(h, 2), h.inbox);
   process.env.WORK_DIR = h.dir;
   assert.deepEqual((await compare()).inbox.missing, [{key: 'msg:slack:C1/1798600002.000001#iyen', lacks: ['row']}]);
+  // The next look fills it in. That the row is there now does not mean the hook recorded it.
+  assert.equal(await h.workd.catchUp(), 1);
+  await sent(h);
+  assert.equal(pg.sql('SELECT count(*) FROM work.message'), '2');
+  assert.deepEqual((await compare()).inbox, {files: 2, matched: 1, missing: [{key: 'msg:slack:C1/1798600002.000001#iyen', lacks: ['received_at'], filled: ['received_at']}], extra: []});
   await work(h, ['open', '--kind', 'followup', '--title', '비밀스러운 본문이 여기 있어요 1', '--to', 'iyen', '--by', '1h', '--source', 'xoxb-1234567890-abc']);
   const {found} = await audit({cfg: h.cfg, query: db.query, spool: h.workd.spool});
   assert.ok(found.some(f => f.field === 'title' && f.why.includes('message_text')) && found.some(f => f.field === 'source_ref' && f.why.includes('looks_secret')));

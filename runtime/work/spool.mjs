@@ -17,6 +17,7 @@ export class Spool {
       CREATE TABLE IF NOT EXISTS ev (seq INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, subject TEXT NOT NULL, x TEXT NOT NULL, sent TEXT, sent_at INTEGER);
       CREATE INDEX IF NOT EXISTS ev_subject ON ev (subject);
       CREATE INDEX IF NOT EXISTS ev_unsent ON ev (seq) WHERE sent IS NULL;
+      CREATE TABLE IF NOT EXISTS scanned (key TEXT PRIMARY KEY, kind TEXT NOT NULL, subject TEXT NOT NULL, found_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);`);
     const sql = text => this.db.prepare(text);
     this.sql = {
@@ -25,18 +26,26 @@ export class Spool {
       unsent: sql('SELECT seq, x FROM ev WHERE sent IS NULL ORDER BY seq LIMIT ?'),
       mark: sql('UPDATE ev SET sent = ?, sent_at = ? WHERE seq = ?'),
       ofSubject: sql('SELECT seq, x, sent FROM ev WHERE subject = ? ORDER BY seq'),
+      mine: sql('INSERT OR IGNORE INTO scanned VALUES (?, ?, ?, ?)'),
+      theirs: sql('DELETE FROM scanned WHERE key = ?'),
       get: sql('SELECT v FROM meta WHERE k = ?'),
       set: sql('INSERT INTO meta VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v'),
     };
   }
-  /** All or none, committed before it returns. A known key is not written again; `clash` says its content differs. */
-  write(events) {
+  /**
+   * All or none, committed before it returns. A known key is not written again; `clash` says its content differs.
+   * `scanned`: workd read these from the files because no program had recorded them. A key is kept as such until a
+   * program's own record of it arrives, which may be after the look (a slow hook, a fallback file not yet read).
+   */
+  write(events, {scanned = false} = {}) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const out = events.map(raw => {
         const event = {key: raw.key, kind: raw.kind, subject: raw.subject, actor: raw.actor, at: raw.at, body: clean(raw.body ?? {})};
         for (const name of ['key', 'kind', 'subject', 'actor', 'at']) if (typeof event[name] !== 'string' || !event[name]) throw new TypeError(`event_${name}_required`);
         const old = this.sql.byKey.get(event.key);
+        if (!scanned) this.sql.theirs.run(event.key);
+        else if (!old) this.sql.mine.run(event.key, event.kind, event.subject, Date.now());
         if (old) return {key: event.key, seq: old.seq, known: true, ...(content(JSON.parse(old.x)) === content(event) ? {} : {clash: true})};
         this.sql.add.run(event.key, event.kind, event.subject, JSON.stringify(event));
         return {key: event.key, seq: this.sql.byKey.get(event.key).seq};
@@ -48,6 +57,8 @@ export class Spool {
       throw error;
     }
   }
+  /** What only the look at the files recorded: those programs missed it. */
+  scanned() { return this.db.prepare('SELECT key, kind, subject FROM scanned').all(); }
   has(key) { return this.sql.byKey.get(key) !== undefined; }
   result(key) {
     const row = this.sql.byKey.get(key);
@@ -66,7 +77,10 @@ export class Spool {
   /** After a restore the database is behind: everything past what it has goes out again. */
   resend(after) { return this.db.prepare('UPDATE ev SET sent = NULL WHERE seq > ? AND sent IS NOT NULL').run(after).changes; }
   /** Messages, runs and posts go after 30 days. The newest row always stays, or numbering would start over. */
-  prune(now = Date.now()) { return this.db.prepare("DELETE FROM ev WHERE sent_at < ? AND seq < (SELECT max(seq) FROM ev) AND (kind GLOB 'message.*' OR kind GLOB 'run.*' OR kind GLOB 'effect.*' OR kind IN ('schedule.ok', 'schedule.bad'))").run(now - KEEP_MS).changes; }
+  prune(now = Date.now()) {
+    this.db.prepare('DELETE FROM scanned WHERE found_at < ?').run(now - KEEP_MS);
+    return this.db.prepare("DELETE FROM ev WHERE sent_at < ? AND seq < (SELECT max(seq) FROM ev) AND (kind GLOB 'message.*' OR kind GLOB 'run.*' OR kind GLOB 'effect.*' OR kind IN ('schedule.ok', 'schedule.bad'))").run(now - KEEP_MS).changes;
+  }
   *all() { for (const {seq, x} of this.db.prepare('SELECT seq, x FROM ev ORDER BY seq').iterate()) yield {seq, ...JSON.parse(x)}; }
   get(name) { const row = this.sql.get.get(name); return row ? JSON.parse(row.v) : undefined; }
   set(name, value) { this.sql.set.run(name, JSON.stringify(value)); }
