@@ -30,4 +30,7 @@ for(const order of ['DB first','watch first','overlap'])test('same deadline epis
  else await Promise.all([gate.collect(),watch()]);
  assert.equal(list(inbox).length,1);assert.equal(delivered,'inbox');
  await gate.collect();await watch();assert.equal(list(inbox).length,1);
+ const item=list(inbox)[0];
+ assert.equal(item.wakeGate.reason,'db_overdue');
+ assert.equal(gate.urgent(item),true); // a pending watch copy still steers a working lead within the DB deadline
 });

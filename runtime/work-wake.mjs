@@ -85,7 +85,13 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
    for(const signal of signalsOf(snapshot,now)){
     if(all.some(e=>e.wakeSignals?.includes(signal.key)))continue;
     // A watch has already delivered this episode. Do not replay it after DB recovery.
-    if(signal.alertKeys.length&&all.some(e=>signal.alertKeys.some(k=>e.text?.includes('(알림 '+k+')'))))continue;
+    const alerted=signal.alertKeys.length&&all.find(e=>signal.alertKeys.some(k=>e.text?.includes('(알림 '+k+')')));
+    if(alerted){
+     const more={wakeSignals:[...(alerted.wakeSignals??[]),signal.key],wakeAlertKeys:signal.alertKeys};
+     const next=alerted.status==='pending'?update(alerted,'wake','db_'+signal.reason,now,more):{...alerted,...more};
+     if(alerted.status!=='pending')save(dir,next);
+     Object.assign(alerted,next);continue;
+    }
     // The recording layer also opens reply obligations on a plain name call. It is not an explicit bot mention.
     // Already handed original messages likewise must not get a second synthetic wake while close records catch up.
     const original=signal.kind==='reply'&&signal.ob_id.startsWith('ob:reply:msg:')?all.find(e=>sameWork(e,signal)):null;
