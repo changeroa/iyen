@@ -8,10 +8,12 @@ import {test} from 'node:test';
 
 const script = join(import.meta.dirname, 'pendant-reply.mjs');
 
-async function receiver(t, status) {
+async function receiver(t, status, tokens = {spdy: 'test-token'}) {
   const home = mkdtempSync(join(tmpdir(), 'pr-'));
-  mkdirSync(join(home, '.config/memoryown'), {recursive: true});
-  writeFileSync(join(home, '.config/memoryown/calls.token'), 'test-token\n');
+  for (const [dir, token] of Object.entries(tokens)) {
+    mkdirSync(join(home, '.config', dir), {recursive: true});
+    writeFileSync(join(home, '.config', dir, 'calls.token'), token + '\n');
+  }
   writeFileSync(join(home, 'telegram.json'), '{}');
   const got = [];
   const server = createServer((req, res) => {
@@ -31,6 +33,14 @@ test('the words go to the call once, with the token that answers calls', async t
   const {got, send} = await receiver(t, 200);
   assert.deepEqual(await send('call-1', '일곱 시에 회의가 있어요'), {code: 0, stdout: 'SENT call-1\n'});
   assert.deepEqual(got, [['POST', '/v1/calls/reply', 'Bearer test-token', {id: 'call-1', text: '일곱 시에 회의가 있어요'}]]);
+});
+
+test('the token is read from the old folder until the new one exists, and the new one wins', async t => {
+  for (const [tokens, used] of [[{memoryown: 'old'}, 'old'], [{memoryown: 'old', spdy: 'new'}, 'new']]) {
+    const {got, send} = await receiver(t, 200, tokens);
+    assert.equal((await send('call-1', '답')).code, 0);
+    assert.equal(got[0][2], `Bearer ${used}`);
+  }
 });
 
 test('a refusal says why and is not sent again', async t => {

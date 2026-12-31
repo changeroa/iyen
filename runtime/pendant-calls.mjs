@@ -40,11 +40,18 @@ export async function poll({http, seenFile, print}) {
   return fresh.length;
 }
 
+// spdy.ai 이름 바꾸기(IYEN-371): 기기마다 옮기는 때가 달라, 새 파일이 없으면 옛 파일을 읽는다.
+function callsToken() {
+  try { return readFileSync(HOME + '/.config/spdy/calls.token', 'utf8').trim(); }
+  catch (e) { if (e.code !== 'ENOENT') throw e; }
+  return readFileSync(HOME + '/.config/memoryown/calls.token', 'utf8').trim();
+}
+
 /** The receiver, asked with the token that only takes and answers calls. */
 export function calls(cfg = telegramConfig()) {
   const base = process.env.PENDANT_BASE ?? cfg.pendantBase;
   if (!base) throw new Error('pendant_config_missing: pendantBase');
-  const token = readFileSync(HOME + '/.config/memoryown/calls.token', 'utf8').trim();
+  const token = callsToken();
   return (path, init) => fetch(base + path, {...init, redirect: 'error', signal: AbortSignal.timeout(12000),
     headers: {'content-type': 'application/json', authorization: `Bearer ${token}`}});
 }
