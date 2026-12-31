@@ -10,8 +10,9 @@ import {database, machine, NODE, PG, until} from '../work/fixtures.mjs';
 const repo = join(import.meta.dirname, '../..');
 const SHA = 'c'.repeat(40), OID = 'e'.repeat(40);
 const GH = `#!/usr/bin/env node
-const fs = require('node:fs'), [, b, n] = process.argv.slice(2), at = f => process.env.SHARED + '/' + f + '-' + n;
-if (b === 'view') { const merged = fs.existsSync(at('merged')); console.log(JSON.stringify({state: merged ? 'MERGED' : 'OPEN', headRefOid: '${SHA}', mergeCommit: merged ? {oid: '${OID}'} : null})); }
+const fs = require('node:fs'), [a, b, n] = process.argv.slice(2), at = f => process.env.SHARED + '/' + f + '-' + n;
+if (a === 'api') console.log(JSON.stringify([{total_count: 1, workflow_runs: [{id: 1, workflow_id: 1, run_number: 1, run_attempt: 1, head_sha: '${SHA}', head_branch: 'fix/x', event: 'pull_request', status: 'completed', conclusion: 'success'}]}]));
+if (b === 'view') { const merged = fs.existsSync(at('merged')); console.log(JSON.stringify({number: Number(n), state: merged ? 'MERGED' : 'OPEN', headRefOid: '${SHA}', baseRefName: 'main', baseRefOid: '${SHA}', mergeable: 'MERGEABLE', statusCheckRollup: [{__typename: 'CheckRun', name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS', detailsUrl: 'https://github.com/example/app/actions/runs/1/job/1'}], mergeCommit: merged ? {oid: '${OID}'} : null})); }
 if (b === 'merge') { fs.appendFileSync(at('merges'), 'x'); if (process.env.GH_HOW === 'refused') process.exit(1); fs.writeFileSync(at('merged'), ''); }`;
 
 let db;

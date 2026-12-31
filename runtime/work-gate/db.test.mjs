@@ -11,7 +11,7 @@ const PG = process.env.WORK_DB_PG, repo = join(import.meta.dirname, '../..');
 const SHA = 'c'.repeat(40), NEW = 'd'.repeat(40), OID = 'e'.repeat(40), OLD = 'b'.repeat(40);
 const WORK = `#!/usr/bin/env node
 const fs = require('node:fs'), {spawnSync} = require('node:child_process');
-const [verb, a, b, ...rest] = process.argv.slice(2), opt = n => process.argv[process.argv.indexOf(n) + 1], role = process.env.DB_ROLE;
+const [verb, a, b, ...rest] = process.argv.slice(2), opt = n => process.argv.find(v => v.startsWith(n + '='))?.slice(n.length + 1) ?? (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : undefined), role = process.env.DB_ROLE;
 const say = o => { console.log(JSON.stringify(o)); process.exit(o.error ? 1 : 0); };
 const q = v => v === undefined ? 'NULL' : "'" + String(v).replaceAll("'", "''") + "'";
 const sql = text => {
@@ -27,6 +27,7 @@ const event = (kind, subject, body) => {
   const nth = kind === 'effect.settled' ? seq : 1, e = {seq, key: kind === 'effect.intended' ? opt('--key') : kind + ':' + subject + ':' + nth, kind, subject, actor: 'iyen', at: new Date().toISOString(), body};
   return {queued: true, key: e.key, result: sql("SELECT concat_ws(':', result, detail) FROM work.sync('node-" + role.slice(-1) + "', " + q(JSON.stringify([e])) + ")")};
 };
+if (verb === 'changes') say({repos: JSON.parse(sql("SELECT coalesce(json_agg(r), '[]'::json) FROM (SELECT repo, ci_required FROM work.repo_policy) r")), open: [], no_ci: []});
 if (verb === 'gate') say(blockers('work.merge_blockers(' + q('pr:' + a) + ',' + q(b) + ')'));
 if (verb === 'lease') {
   const token = sql('SELECT work.lease_take(' + q(a) + ',' + q('run:' + role) + ",'iyen')");
@@ -37,11 +38,12 @@ if (verb === 'check') say(blockers('work.final_check(' + [q(a), b, rest.includes
 if (verb === 'free') say({ok: sql('SELECT work.lease_release(' + q(a) + ',' + b + ')') === 't'});
 if (verb === 'record') say(event(a, b, JSON.parse(opt('--body'))));
 if (verb === 'show') { const row = sql('SELECT row_to_json(e) FROM work.effect e WHERE effect_id=' + q(a)); say(row ? JSON.parse(row) : {error: 'NOT_FOUND'}); }
-if (verb === 'settle') { event('effect.settled', a, b === '--confirmed' ? {result: 'confirmed', ref: rest[0]} : {result: 'failed'}); say({queued: true}); }
-if (verb === 'deployed') say({sha: sql("SELECT substring(effect_id from ':([0-9a-f]{40})') FROM work.effect WHERE kind = 'deploy' AND target = " + q(a) + " AND result = 'confirmed' ORDER BY settled_at DESC LIMIT 1") || null});`;
+if (verb === 'settle') { const ref = opt('--confirmed'); event('effect.settled', a, ref !== undefined ? {result: 'confirmed', ref} : {result: 'failed'}); say({queued: true}); }
+if (verb === 'deployed') say({sha: sql("SELECT substring(effect_id from ':([0-9a-f]{40})') FROM work.effect WHERE kind = 'deploy' AND target = " + q(a) + " AND result = 'confirmed' ORDER BY settled_no DESC NULLS LAST, settled_at DESC LIMIT 1") || null});`;
 const GH = `#!/usr/bin/env node
-const fs = require('node:fs'), [, b, n, ...rest] = process.argv.slice(2), at = f => process.env.HOME + '/../' + f + '-' + n;
-if (b === 'view') { const merged = fs.existsSync(at('merged')); console.log(JSON.stringify({state: merged ? 'MERGED' : 'OPEN', headRefOid: '${SHA}', mergeCommit: merged ? {oid: '${OID}'} : null})); }
+const fs = require('node:fs'), [a, b, n, ...rest] = process.argv.slice(2), at = f => process.env.HOME + '/../' + f + '-' + n;
+if (a === 'api') console.log(JSON.stringify([{total_count: 1, workflow_runs: [{id: 1, workflow_id: 1, run_number: 1, run_attempt: 1, head_sha: '${SHA}', head_branch: 'fix/x', event: 'pull_request', status: 'completed', conclusion: 'success'}]}]));
+if (b === 'view') { const merged = fs.existsSync(at('merged')); console.log(JSON.stringify({number: Number(n), state: merged ? 'MERGED' : 'OPEN', headRefOid: '${SHA}', baseRefName: 'main', baseRefOid: '${SHA}', mergeable: 'MERGEABLE', statusCheckRollup: [{__typename: 'CheckRun', name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS', detailsUrl: 'https://github.com/example/app/actions/runs/1/job/1'}], mergeCommit: merged ? {oid: '${OID}'} : null})); }
 if (b === 'merge') { fs.appendFileSync(at('merges'), 'x'); setTimeout(() => { if (process.env.GH_HOW !== 'queued') fs.writeFileSync(at('merged'), ''); }, 800); }`;
 
 if (!PG) test('the gate against the real database', {skip: 'WORK_DB_PG is not set'}, () => {});
