@@ -80,7 +80,7 @@ test('C2: program passes, including existing verdicts, cannot satisfy independen
   } finally { db.stop(); }
 });
 
-test('C3/C4: actual old schema through 001..005 repairs numbered targets and skewed deployment order without losing events', {skip}, () => {
+test('C3/C4: actual old schema through 001..005 repairs a sole confirmation and targets without guessing order', {skip}, () => {
   const db = database();
   try {
     db.sql('CREATE DATABASE legacy', 'postgres');
@@ -91,7 +91,7 @@ test('C3/C4: actual old schema through 001..005 repairs numbered targets and ske
     q("INSERT INTO work.repo_policy VALUES ('o/r','{review}'); INSERT INTO work.deploy_target VALUES ('deploy:app','o/r')");
     let seq = 0;
     const event = (kind, subject, body, at = '2026-01-01T00:00:00Z') => q(`SELECT work.sync('node-a', $J$${JSON.stringify([{seq: ++seq, key: `old:${seq}`, kind, subject, actor: 'iyen', at, body}])}$J$)`);
-    const effects = [A, B].map(sha => `eff:deploy:app:${sha}:2`);
+    const effects = [B].map(sha => `eff:deploy:app:${sha}:2`);
     for (const [i, id] of effects.entries()) {
       event('effect.intended', id, {kind: 'deploy', target: 'app'}, '2026-01-01T00:00:00Z');
       event('effect.settled', id, {result: 'confirmed', ref: 'seen'}, i ? '2026-01-01T00:05:00Z' : '2026-01-01T00:10:00Z');
@@ -105,16 +105,14 @@ test('C3/C4: actual old schema through 001..005 repairs numbered targets and ske
     for (const name of ['003-gate-refute', '004-gate-sync']) q(sqlFile(`upgrade/${name}.sql`));
     q(migration());
     assert.equal(q('SELECT string_agg(DISTINCT target,\',\') FROM work.effect'), 'deploy:app');
-    assert.equal(q("SELECT effect_id FROM work.effect WHERE result='confirmed' ORDER BY settled_no DESC NULLS LAST, settled_at DESC LIMIT 1"), effects[1]);
+    assert.equal(q("SELECT effect_id FROM work.effect WHERE result='confirmed' ORDER BY settled_no DESC NULLS LAST, settled_at DESC LIMIT 1"), effects[0]);
     assert.match(q(`SELECT work.final_check('deploy:app',work.lease_take('deploy:app','run:test','iyen'),NULL,'${A}')`), /deploy_unknown/);
     const state = q('SELECT string_agg(e::text,\'|\' ORDER BY effect_id) FROM work.effect e');
     q(migration());
     assert.equal(q('SELECT string_agg(e::text,\'|\' ORDER BY effect_id) FROM work.effect e'), state, '005 idempotent');
     assert.equal(events(), hash, 'immutable events preserved');
-    // Apply order can differ from receipt order when an earlier received event was parked.
-    q(`UPDATE work.effect SET settled_no=NULL WHERE effect_id IN ('${effects[0]}','${effects[1]}'); UPDATE work.event_result SET at=(SELECT at+interval '1 microsecond' FROM work.event_result WHERE event_id=4) WHERE event_id=2`);
-    q(migration());
-    assert.equal(q("SELECT effect_id FROM work.effect WHERE effect_id IN ('"+effects.join("','")+"') ORDER BY settled_no DESC LIMIT 1"), effects[0], 'application time beats receive ID and sender clock');
+    // Relative legacy order is deliberately not guessed; legacy-order.test.mjs
+    // covers the real parked-retry batch and the atomic refusal for multiple confirmations.
     // Modern settled numbers remain unchanged; the sequence must exceed all assigned values.
     event('effect.settled', unknown, {result: 'confirmed', ref: 'modern'});
     const modern = q(`SELECT settled_no FROM work.effect WHERE effect_id='${unknown}'`);
@@ -136,7 +134,7 @@ test('C3/C4: actual old schema through 001..005 repairs numbered targets and ske
       q(`SELECT work.sync('${node}', $J$${JSON.stringify(events)}$J$)`);
     }
     q("UPDATE work.effect SET settled_no=NULL WHERE target='deploy:tie'; UPDATE work.event_result SET at='2026-01-01T00:02:00Z' WHERE subject LIKE 'eff:deploy:tie:%'");
-    assert.throws(() => q(migration()), /ambiguous cross-node application order/);
+    assert.throws(() => q(migration()), /ambiguous legacy deployment order/);
     // Preserve ambiguous rows for the failed-closed assertion; target preflight runs first below.
     q(`UPDATE work.effect SET target='mystery' WHERE effect_id='${unknown}'`);
     assert.throws(() => q(migration()), /unmappable\/ambiguous/);

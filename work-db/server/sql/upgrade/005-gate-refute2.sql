@@ -18,10 +18,11 @@ DO $$ DECLARE bad text; BEGIN
 END $$;
 UPDATE effect f SET target = m.normalized FROM gate_effect_map m WHERE f.effect_id = m.effect_id AND f.target IS DISTINCT FROM m.normalized;
 
--- Match the event that actually produced the current state, excluding parked/conflicting events and stale no-ops.
--- at is DB application time (retry_parked updates it), not the sender clock. event_id breaks same-batch receipt ties.
+-- Identify evidence for the current state, not its relative application order.
+-- Old sync stored its batch start in event_result.at, while retry_parked stored
+-- clock_timestamp(). Thus neither at nor event_id proves settlement order.
 CREATE TEMP TABLE gate_settlement ON COMMIT DROP AS
-SELECT f.effect_id, f.target, f.settled_no, e.event_id, r.at AS applied_at, e.node_id, e.node_seq
+SELECT f.effect_id, f.target, f.settled_no, e.event_id
 FROM effect f JOIN event e ON e.subject = f.effect_id AND e.kind = 'effect.settled'
 JOIN event_result r USING (event_id)
 WHERE f.kind = 'deploy' AND f.result = 'confirmed'
@@ -32,18 +33,20 @@ DO $$ DECLARE bad text; BEGIN
     WHERE f.kind = 'deploy' AND f.result = 'confirmed'
       AND (SELECT count(*) FROM gate_settlement s WHERE s.effect_id = f.effect_id) <> 1;
   IF bad IS NOT NULL THEN RAISE EXCEPTION '005 unrecoverable settlement evidence: %', bad; END IF;
-  -- Cross-node application timestamps tied at the same instant have no persisted serial ordering. Do not invent one.
-  SELECT string_agg(DISTINCT a.effect_id, ', ') INTO bad FROM gate_settlement a JOIN gate_settlement b
-    ON a.applied_at = b.applied_at AND a.effect_id <> b.effect_id AND a.node_id <> b.node_id
-    WHERE a.settled_no IS NULL OR b.settled_no IS NULL;
-  IF bad IS NOT NULL THEN RAISE EXCEPTION '005 ambiguous cross-node application order: %', bad; END IF;
-  SELECT string_agg(DISTINCT a.effect_id, ', ') INTO bad FROM gate_settlement a JOIN gate_settlement b ON a.target = b.target
-    WHERE a.settled_no IS NULL AND b.settled_no IS NOT NULL
-      AND (a.applied_at, a.event_id) >= (b.applied_at, b.event_id);
-  IF bad IS NOT NULL THEN RAISE EXCEPTION '005 legacy application order overlaps modern settlements: %', bad; END IF;
+  -- Without a persisted number, any second confirmed effect on the same target
+  -- needs an ordering proof the old schema did not retain. Even distinct times,
+  -- one node, or a mixture of numbered and legacy rows cannot supply that proof.
+  SELECT string_agg(format('%s target=%s event=%s settled_no=%s', s.effect_id,
+      s.target, s.event_id, coalesce(s.settled_no::text, 'NULL')), '; ' ORDER BY s.target, s.effect_id)
+    INTO bad FROM gate_settlement s
+    WHERE s.target IN (SELECT target FROM gate_settlement GROUP BY target
+      HAVING count(*) > 1 AND bool_or(settled_no IS NULL));
+  IF bad IS NOT NULL THEN RAISE EXCEPTION '005 ambiguous legacy deployment order: %. Keep gate OFF; reconcile against deployment evidence before retrying.', bad; END IF;
 END $$;
--- Put legacy before modern rows without changing modern settled_no ordering or values.
-WITH ranked AS (SELECT effect_id, row_number() OVER (ORDER BY applied_at, event_id) AS n, count(*) OVER () AS total FROM gate_settlement WHERE settled_no IS NULL),
+-- Each remaining legacy target has only one confirmed effect: no relative
+-- order to reconstruct. IDs allocate numbers across unrelated targets only.
+-- Existing modern settled_no values and their relative order stay untouched.
+WITH ranked AS (SELECT effect_id, row_number() OVER (ORDER BY effect_id) AS n, count(*) OVER () AS total FROM gate_settlement WHERE settled_no IS NULL),
 base AS (SELECT least(coalesce(min(settled_no), 1), 1) AS first FROM effect WHERE settled_no IS NOT NULL)
 UPDATE effect f SET settled_no = base.first - ranked.total - 1 + ranked.n FROM ranked, base WHERE f.effect_id = ranked.effect_id;
 SELECT setval('work.effect_settled', greatest((SELECT last_value FROM work.effect_settled), coalesce((SELECT max(settled_no) FROM effect), 1)), true);

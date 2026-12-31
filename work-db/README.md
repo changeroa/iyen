@@ -237,7 +237,11 @@ WORK_DB_PG=/tmp/pg18 test/run.sh           # schema(설계 시험 65개), upgrad
 
 운영 적용은 별도 승인된 릴리스에서 해요. **문지기 OFF를 유지**하고 DB 백업을 보관한 뒤 001 → 002 → 003 → 004 → 005 → 새 코드 순서예요. 이후 앞 번호를 다시 넣지 않아요. 이번 구현 작업에서는 운영 SQL·재시작·설정 변경을 실행하지 않아요.
 
-005는 원본 event/event_result를 변경하지 않아요. 등록된 deploy_target과 `eff:deploy:<대상>:<sha>[:번호]`가 정확히 일치하며, 기존 target도 그 이름 또는 `deploy:`가 빠진 이름일 때만 보정해요. 다른 이름은 추정하지 않고 트랜잭션 전체를 실패시켜 ID를 알려요. confirmed의 현재 결과/근거/occurred_at과 정확히 일치하는 applied 이벤트 하나가 있어야 순번을 복원해요. occurred_at은 **일치 확인에만** 쓰고 순서는 event_result.at(DB 적용 시각, parked 재처리 때 갱신됨), 같은 기기 같은 시각은 event_id 순이에요. 서로 다른 기기의 적용 시각이 같거나 증거가 없거나 여러 개면 중단해요. 현대 순번과 이행 순서가 같은 대상에서 겹쳐 앞뒤를 보존할 수 없어도 중단해요. 보정 순번은 기존 현대 순번보다 앞에 두고 현대 순번/순서는 보존하며, 시퀀스는 최대값보다 다음 번호를 내요. 기존 NULL 순번이 있는 confirmed는 새 `work deployed`에서도 거절해요.
+005는 원본 event/event_result를 변경하지 않아요. 등록된 deploy_target과 `eff:deploy:<대상>:<sha>[:번호]`가 정확히 일치하며, 기존 target도 그 이름 또는 `deploy:`가 빠진 이름일 때만 보정해요. 다른 이름은 추정하지 않고 트랜잭션 전체를 실패시켜 ID를 알려요. confirmed의 현재 결과/근거/occurred_at과 정확히 일치하는 applied 이벤트 하나가 있어야 해요. 증거가 없거나 여러 개면 중단해요.
+
+옛 `event_result.at`은 일반 적용에는 sync 시작 시각, parked 재처리에는 재처리 순간이 적혀 **실제 적용 순서가 아니에요**. `event_id`도 받은 순서라 적용 순서를 증명하지 못해요. 같은 대상에 confirmed가 둘 이상이고 그중 `settled_no`가 없는 행이 하나라도 있으면 `005 ambiguous legacy deployment order`로 전체 이행을 거절하고, 관련 effect·target·event ID와 기존 settled_no를 출력해요. 한 기기에서 시각이 서로 다른 기록이나 현대 순번과 옛 기록이 섞인 경우도 추정하지 않아요.
+
+대상에 confirmed가 하나뿐인 옛 기록은 비교할 순서가 없으므로 번호를 채워요. 서로 다른 대상의 번호 배정에는 effect_id를 쓰며, 대상 간 실제 배포 순서를 뜻하지 않아요. 기존 현대 순번/순서는 보존하고 시퀀스는 최대값 다음 번호를 내요. 이행 거절 때 target 보정과 번호 배정도 모두 롤백돼요. 거절을 무시하고 코드 반영·문지기 켜기를 진행하지 않아요. 기존 NULL 순번이 있는 confirmed는 정규화된 해당 target으로 조회하는 새 `work deployed`에서도 거절하지만, 이것은 이행 거절을 무시해도 된다는 뜻이 아니에요.
 
 ```sh
 # 기존 db() 함수. gate OFF, 백업 보관, 001..004 완료 후에만 실행.
