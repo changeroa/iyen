@@ -13,12 +13,14 @@
 | `{"mode":"on"}` | 하나라도 어긋나거나 DB에 닿지 않으면 실행하지 않음 |
 
 - `bin/work-gate report`: 막았을 것의 목록. 판정 코드가 바뀌면 묶음이 새로 시작해요. 사흘은 마지막 묶음에서 세요.
+- `work` 명령은 `WORK_BIN`, `gate.json`의 `work` 칸, 문지기 옆의 `bin/work` 순서로 골라요. `PATH`에 없어도 돼요.
+- `~/.work/disabled`는 문지기를 끄는 방법이 아니에요. 켠 상태에서는 병합·배포가 `OFFLINE: disabled`로 거절돼요. 실행 중에 켜지면 결과는 이 기기에 남았다가, 지운 뒤 다음 실행이나 `bin/work-gate recheck` 때 DB에 가요.
 - 설정 파일을 읽을 수 없으면 글에 `"shadow"`나 `"off"`가 보일 때만 실행하고, 아니면 막아요.
-- 설치: 코드를 먼저 옮기고 설정 파일은 마지막에 만들어요. 옮길 것은 `runtime/work-gate/`, `bin/work-gate`, `bin/guarded-gh`, `bin/merge.sh`, `bin/skillar-npm-publish.sh`, `bin/skillar-deploy.sh`예요. 의존성은 늘지 않아요. Node 22.13 이상이어야 해요(`node:sqlite`). 코드를 옮긴 뒤에는 [`workd`를 다시 띄워요](../work-db/README.md#코드를-받은-뒤-workd-다시-띄우기).
+- 설치: 코드를 먼저 옮기고 설정 파일은 마지막에 만들어요. 옮길 것은 `runtime/work-gate/`, `bin/work`, `runtime/work/`, `bin/work-gate`, `bin/guarded-gh`, `bin/merge.sh`, `bin/skillar-npm-publish.sh`, `bin/skillar-deploy.sh`예요. 의존성은 늘지 않아요. Node 22.13 이상이어야 해요(`node:sqlite`). 코드를 옮긴 뒤에는 [`workd`를 다시 띄워요](../work-db/README.md#코드를-받은-뒤-workd-다시-띄우기).
 
 ## 순서
 
-`work gate`(병합만) → `work lease` → `effect.intended` → `work check` → 명령 → 결과 확인 → `work settle` → `work free`
+`work gate`(병합만) → `work lease` → `work deployed`(배포만) → `effect.intended` → `work check` → 명령 → 결과 확인 → `work settle` → `work free`
 
 | 종료 코드 | 뜻 |
 | --- | --- |
@@ -34,7 +36,8 @@
 work-gate deploy <대상> <병합된 커밋 40자> [--ttl 30m] [--verify '<명령>'] -- <배포 명령>
 ```
 
-- `--verify`는 배포된 실물이 그 커밋인지 보는 명령이에요. 0이면 맞음, 1이면 아님, 그 밖은 모름. 없으면 배포 명령이 0으로 끝난 것만 성공으로 보고, 실패는 "모름"이 돼요.
+- `--verify`는 배포된 실물이 그 커밋인지 보는 명령이에요. 0이면 맞음, 1이면 아님, 그 밖은 모름. 실행하기 전에도 한 번 봐요. 없으면 배포 명령이 0으로 끝난 것만 성공으로 보고, 실패는 "모름"이 돼요.
+- 실행한 명령이 일을 시작하기 전에 멈췄으면 `$WORK_GATE_NOT_STARTED` 파일을 만들고 0이 아닌 코드로 끝내요. "모름"이 아니라 "실패"로 적혀요(`skillar-deploy.sh`가 workflow를 띄우기 전에 멈출 때).
 - 켜면 명령이 자리 시간(`--ttl`)보다 30초 먼저 끊기고, 터미널 입력은 받지 못해요.
 - 대상은 DB의 `deploy_target`에 `deploy:<대상>`으로, 저장소는 `repo_policy`에 관리자가 먼저 넣어야 해요.
 
@@ -60,7 +63,11 @@ work-gate deploy <대상> <병합된 커밋 40자> [--ttl 30m] [--verify '<명�
 
 - 마지막 확인과 실제 병합 사이의 짧은 틈은 남아요. 병합은 `--match-head-commit`이 커밋을 한 번 더 지켜요.
 - DB의 PR 사본은 5분마다 맞춰져요. 방금 올린 커밋이나 방금 끝난 CI는 그때까지 막힐 수 있어요.
-- 같은 커밋을 다시 배포하면(되돌리기) 키 끝에 `:2`, `:3`이 붙어요. 확정된 효과는 DB에서 바뀌지 않기 때문이에요.
+- 그 대상에 마지막으로 확정된 커밋과 같은 커밋은 `ALREADY_DONE`으로 거절해요. `--verify`가 "아님"(1)이라고 답할 때만 다시 나가요. 실물을 볼 수 없는 배포를 같은 커밋으로 일부러 다시 해야 하면 문지기로는 못 해요.
+- 다른 커밋을 배포한 뒤 되돌리면 키 끝에 `:2`, `:3`이 붙어요. 확정된 효과는 DB에서 바뀌지 않기 때문이에요.
+- 보류는 `merge:<repo_policy의 저장소>`, `deploy:<deploy_target의 대상>`에만 걸려요. 없는 이름은 아는 이름을 보여 주며 거절해요. skillar 전체를 한 번에 막는 이름은 없어 대상마다 걸어요.
+- 통과 판정은 적은 기기의 시각으로도 DB가 받은 순서로도 마지막이어야 해요. 늦게 도착한 옛 불통과가 막으면 통과를 다시 적어요.
+- DB에 `upgrade/003-gate-refute.sql`을 넣고, 코드를 받은 뒤 `workd`를 다시 띄워야 해요. 옛 `workd`는 `deployed`를 몰라 켠 상태의 배포가 거절돼요.
 
 ## 결과를 모르는 배포와 다시 실행
 

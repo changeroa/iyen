@@ -79,6 +79,10 @@ export function createCommands({cfg, dir, db, spool, write}) {
       const [{blockers}] = await ask('SELECT work.final_check($1, $2, $3, $4, p_effect => $5) AS blockers', [place, token, change, sha, effect]);
       return {ok: blockers.length === 0, blockers};
     },
+    async deployed({place}) {
+      const [row] = await ask("SELECT effect_id FROM work.effect WHERE kind = 'deploy' AND target = $1 AND result = 'confirmed' ORDER BY settled_at DESC LIMIT 1", [place]);
+      return {sha: /:([0-9a-f]{40})(?::\d+)?$/.exec(row?.effect_id ?? '')?.[1] ?? null};
+    },
     free: async ({place, token}) => ({ok: (await ask('SELECT work.lease_release($1, $2) AS ok', [place, token]))[0].ok}),
     async gate({change, sha}) {
       const [{blockers}] = await ask('SELECT work.merge_blockers($1, $2) AS blockers', [change, sha]);

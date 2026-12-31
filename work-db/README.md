@@ -168,7 +168,7 @@ started | diff /root/langfuse-before.txt - && echo 'Langfuse는 그대로'
 
 ## 8. 이미 설치한 서버에 규칙 고친 것 넣기
 
-`install-schema.sh`는 이미 올라간 DB에서는 멈춰요. 그 뒤에 고친 것은 `server/sql/upgrade/`의 파일을 번호 순서로 넣어요. 함수와 뷰의 정의만 바꾸므로 멈추거나 다시 띄울 것이 없고, 같은 파일을 다시 돌려도 돼요. 단, 나중 번호를 넣은 뒤에 앞 번호를 다시 넣지는 않아요.
+`install-schema.sh`는 이미 올라간 DB에서는 멈춰요. 그 뒤에 고친 것은 `server/sql/upgrade/`의 파일을 번호 순서로 넣어요. 함수와 뷰의 정의를 바꾸므로(003은 `verdict`에 칸 하나를 더해요) 서버는 멈추거나 다시 띄울 것이 없고, 같은 파일을 다시 돌려도 돼요. 단, 나중 번호를 넣은 뒤에 앞 번호를 다시 넣지는 않아요.
 
 새 `server/sql/`을 `/opt/work-pg/sql/`로 복사한 뒤 서버에서 root로 해요.
 
@@ -195,6 +195,15 @@ db -q -f - < sql/upgrade/002-unknown-deploy.sql
 db -c 'DROP FUNCTION work.final_check(text,bigint,text,text,timestamptz,text)'
 db -q -1 -f - < /root/work-db-before-002.sql
 db -c 'REVOKE ALL ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) FROM PUBLIC; GRANT EXECUTE ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) TO work_node'
+```
+
+003은 문지기 반박 검토에서 나온 규칙이에요(IYEN-353). 002를 넣은 뒤, 코드보다 먼저 해요. 이 뒤로는 `repo_policy`와 `deploy_target`에 없는 `merge:`·`deploy:` 보류가 거절되니, 두 표를 채운 다음에 넣어요.
+
+```sh
+db -Atq -c "SELECT pg_get_functiondef(p::regprocedure) || ';' FROM unnest('{work.apply_event(work.event),\"work.merge_blockers(text,text)\"}'::text[]) p" > /root/work-db-before-003.sql
+db -q -f - < sql/upgrade/003-gate-refute.sql
+# 되돌리기
+db -q -1 -f - < /root/work-db-before-003.sql && db -c 'ALTER TABLE work.verdict DROP COLUMN received'
 ```
 
 ### 코드를 받은 뒤 `workd` 다시 띄우기

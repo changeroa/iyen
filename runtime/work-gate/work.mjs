@@ -20,7 +20,7 @@ const MEANING = [
   [/^missing:/, '이 커밋에 통과 판정이 없음'], [/^head_moved:/, '판정이나 검사를 받은 커밋이 병합할 커밋과 다름'],
   [/^ci:.*다른 커밋/, 'CI가 다른 커밋의 것'], [/^ci:failure/, 'CI 실패'], [/^ci:/, 'CI가 아직 성공이 아님'], [/^(HELD|held:)/, '보류 중'],
   [/^BUSY/, '자리를 쓰는 중'], [/^lease_lost/, '자리를 잃음'], [/^deploy_unknown:/, '이 대상에 결과를 모르는 배포가 있음'], [/^OFFLINE/, 'DB에 닿지 않음'], [/^RESULT_UNKNOWN/, '결과를 확인하기 전에는 다시 실행하지 않음'],
-  [/^(already_merged|ALREADY_DONE)/, '이미 병합됨'], [/^closed/, '닫힌 PR'], [/^unknown_change/, 'DB가 모르는 PR'], [/^no_policy:/, '통과 기준이 정해지지 않은 저장소'],
+  [/^ALREADY_DONE: eff:deploy:/, '이 대상에 이미 배포된 커밋'], [/^(already_merged|ALREADY_DONE)/, '이미 병합됨'], [/^closed/, '닫힌 PR'], [/^unknown_change/, 'DB가 모르는 PR'], [/^no_policy:/, '통과 기준이 정해지지 않은 저장소'],
   [/^sha_not_merged_in_this_repo/, '이 저장소에 병합된 커밋이 아님'], [/^unknown_deploy_target/, 'DB에 없는 배포 대상'],
 ];
 export const explain = reason => {

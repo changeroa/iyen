@@ -7,7 +7,7 @@
 // down what it would have stopped. Exit 75: not run. Exit 76: it ran and the result is unknown.
 import {spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync} from 'node:fs';
+import {appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync} from 'node:fs';
 import {constants, homedir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -16,6 +16,8 @@ import {explain, workCommand} from './work.mjs';
 
 export const REFUSED = 75, UNKNOWN = 76;
 const HERE = dirname(fileURLToPath(import.meta.url));
+// The `work` beside this gate: a machine does not have to have it on PATH.
+const workBin = cfg => process.env.WORK_BIN || cfg.work || join(HERE, '../../bin/work');
 const configFile = () => process.env.WORK_GATE_CONFIG || join(homedir(), '.work/gate.json');
 export function loadConfig(file = configFile()) {
   if (!existsSync(file)) return {mode: 'off'};
@@ -104,7 +106,8 @@ function execute(command, limitMs) {
 function tell(journal, work) {
   for (const row of journal.untold()) {
     const answer = work('settle', row.effect, ...(row.state === 'confirmed' ? ['--confirmed', row.ref] : ['--failed']));
-    if (answer.error && answer.error !== 'ALREADY_CONFIRMED') return;
+    // Told means the ledger took it: a machine whose records are switched off answers without an error and keeps nothing.
+    if (answer.error ? answer.error !== 'ALREADY_CONFIRMED' : answer.queued !== true) return;
     journal.set(row.id, {told: 1});
   }
 }
@@ -142,14 +145,29 @@ function ask(job, {work, journal, id, shadow}) {
 
   // A key of this run's own: the work record repeats its first answer to a repeated key, so another run would look new.
   const write = effect => work('record', 'effect.intended', effect, '--body', JSON.stringify({kind: job.kind, target: job.kind === 'merge' ? job.change : job.resource}), '--key', `effect.intended:${effect}:${process.pid}.${Date.now()}`);
+  // A commit that is what the target has now does not go out again. What the deploy's own check sees comes first; without
+  // a clear answer from it, the last deploy to this target that the database holds as confirmed decides.
+  let there = null, already = false;
+  if (job.kind === 'deploy') {
+    there = seen(job);
+    if (there === 0) already = true;
+    else if (there !== 1) {
+      const last = work('deployed', job.resource);
+      if (last.error) { if (failed(last)) return done(); }
+      else already = last.sha === job.sha;
+    }
+    if (already && shadow) no('ALREADY_DONE', job.effect);
+  }
+  const stop = already && !shadow;
   // The intention goes in before the effect, under a key made from what is done. A second deploy of a commit that was
-  // already deployed (a rollback) is a new effect and gets the next number.
+  // already deployed (a rollback, after another one) is a new effect and gets the next number.
   for (let nth = 1; nth <= 20; nth++) {
     const effect = nth === 1 ? job.effect : `${job.effect}:${nth}`;
     got.effect = effect;
     // Look first and write only what is not there: a second intention stays in the database as a conflict somebody has to resolve.
     let known = work('show', effect);
     if (known.error === 'NOT_FOUND') {
+      if (stop) { journal.set(id, {intended: 0}); no('ALREADY_DONE', effect); break; }
       const wrote = write(effect);
       const result = String(wrote.result ?? '');
       if (!wrote.error) journal.set(id, {effect, intended: 1});
@@ -162,7 +180,7 @@ function ask(job, {work, journal, id, shadow}) {
     }
     if (known.error) { if (failed(known)) return done(); break; }
     if (known.result === 'confirmed') {
-      if (job.kind === 'deploy' && nth < 20) continue;
+      if (job.kind === 'deploy' && !stop && nth < 20) continue;
       journal.set(id, {intended: 0}); // its result belongs to the attempt that did it
       if (no('ALREADY_DONE', effect)) return done();
       break;
@@ -170,8 +188,11 @@ function ask(job, {work, journal, id, shadow}) {
     // Tried before. It goes again only when the record says it failed: then the intention is written once more, which opens
     // the effect again, so that an unknown end of this run is unknown to every machine and is told about.
     // Before that a deploy is looked up where it runs, when there is a way to look.
-    if (job.kind === 'deploy' && seen(job) === 0) {
+    if (there === 0) {
       work('settle', effect, '--confirmed', `실물 확인 ${job.sha}`);
+      journal.set(id, {intended: 0});
+      no('ALREADY_DONE', effect);
+    } else if (stop) {
       journal.set(id, {intended: 0});
       no('ALREADY_DONE', effect);
     } else if (known.result === 'failed') {
@@ -194,7 +215,7 @@ function ask(job, {work, journal, id, shadow}) {
 
 async function run(job, command, cfg) {
   const shadow = cfg.mode === 'shadow', started = Date.now();
-  const work = workCommand(process.env.WORK_BIN || cfg.work || 'work', shadow ? 5000 : 15_000);
+  const work = workCommand(workBin(cfg), shadow ? 5000 : 15_000);
   let reasons = [], effect = job?.effect, token, limit = 0, journal, id;
   // Nothing on the recording side may change what happens in shadow; when it counts, every trouble is a refusal.
   try {
@@ -236,11 +257,16 @@ async function run(job, command, cfg) {
     return REFUSED;
   }
 
+  // A command that stops before it starts the work makes this file, so that a run that never began is not called unknown.
+  const notStarted = journal && `${cfg.journal}.not-started.${process.pid}`;
+  if (notStarted) { rmSync(notStarted, {force: true}); process.env.WORK_GATE_NOT_STARTED = notStarted; }
   const ran = await execute(command, limit);
   let end = {state: 'unknown'};
   try {
     if (job) {
-      end = ran.started ? await outcome(job, {code: ran.code, timedOut: ran.timedOut || ran.killed}, cfg.waitMs) : {state: 'failed', ref: '명령을 시작하지 못함'};
+      const never = !ran.started ? '명령을 시작하지 못함' : ran.code && notStarted && existsSync(notStarted) ? '시작 전에 멈춤' : null;
+      end = never ? {state: 'failed', ref: never} : await outcome(job, {code: ran.code, timedOut: ran.timedOut || ran.killed}, cfg.waitMs);
+      if (notStarted) rmSync(notStarted, {force: true});
       if (id) journal.set(id, {state: end.state, ref: end.ref ?? null, accepted: ran.code === 0 ? 1 : 0});
       if (end.state !== 'unknown') { // an unknown one keeps the place until the lease runs out
         if (id) tell(journal, work);
@@ -278,7 +304,7 @@ async function main(argv) {
   const files = {journal: join(dirname(configFile()), 'gate.db'), log: join(dirname(configFile()), 'gate.jsonl'), recheckMs: 120_000, ...cfg};
   if (verb === 'report') { report(files); return 0; }
   if (verb === 'recheck' || verb === 'settle') {
-    const journal = await openJournal(files.journal), work = workCommand(process.env.WORK_BIN || cfg.work || 'work', 15_000);
+    const journal = await openJournal(files.journal), work = workCommand(workBin(cfg), 15_000);
     if (verb === 'settle') {
       const effect = args[0], [, resource] = /^eff:(merge:[^#]+|deploy:.+?)(?:#\d+)?:[0-9a-f]{40}(?::\d+)?$/.exec(effect ?? '') ?? [];
       const confirmed = option('--confirmed'), ref = confirmed ?? option('--failed');
@@ -286,6 +312,10 @@ async function main(argv) {
       if (!journal.settle(effect, resource, confirmed ? 'confirmed' : 'failed', cut(ref))) { say('WORK_REFUSED 아직 실행 중'); return REFUSED; }
     } else recheck(journal, files);
     tell(journal, work);
+    if (verb === 'settle') {
+      const wanted = option('--confirmed') ? 'confirmed' : 'failed', held = work('show', args[0]);
+      if (held.result !== wanted) { say(`WORK_UNKNOWN ${args[0]}: DB에 ${wanted}로 적히지 않았어요. DB의 지금 값: ${held.error ?? held.result ?? '모름'}`); return UNKNOWN; }
+    }
     const left = journal.unknown();
     for (const row of left) console.log(`RESULT_UNKNOWN ${row.effect} ${new Date(row.at).toISOString()}`);
     const untold = journal.untold().length;

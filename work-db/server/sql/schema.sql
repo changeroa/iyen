@@ -235,6 +235,7 @@ CREATE TABLE verdict (
   change_id text NOT NULL, head_sha text NOT NULL, gate text NOT NULL,
   result text NOT NULL CHECK (result IN ('pass','fail')),
   by_actor text NOT NULL, ref text NOT NULL, at timestamptz NOT NULL,
+  received bigint GENERATED ALWAYS AS IDENTITY,   -- DB가 받은 순서
   PRIMARY KEY (change_id, head_sha, gate, by_actor, at, result)
 );
 
@@ -553,6 +554,11 @@ BEGIN
     INSERT INTO ticket VALUES (e.subject, b->>'state', left(b->>'title',200), (b->>'updated_at')::timestamptz, e.occurred_at)
     ON CONFLICT (ticket) DO UPDATE SET state = excluded.state, title = excluded.title, updated_at = excluded.updated_at, synced_at = excluded.synced_at WHERE ticket.updated_at <= excluded.updated_at;
   WHEN 'hold.set' THEN
+    -- 병합·배포 자리는 아는 이름에만 건다. 없는 이름에 걸면 아무것도 막지 않는데 걸린 줄 안다.
+    IF b->>'resource' LIKE 'merge:%' AND NOT EXISTS (SELECT FROM repo_policy WHERE 'merge:' || repo = b->>'resource') THEN
+      RETURN 'conflict:unknown_place 아는 이름: ' || coalesce((SELECT string_agg('merge:' || repo, ', ' ORDER BY repo) FROM repo_policy), '없음'); END IF;
+    IF b->>'resource' LIKE 'deploy:%' AND NOT EXISTS (SELECT FROM deploy_target WHERE resource_id = b->>'resource') THEN
+      RETURN 'conflict:unknown_place 아는 이름: ' || coalesce((SELECT string_agg(resource_id, ', ' ORDER BY resource_id) FROM deploy_target), '없음'); END IF;
     INSERT INTO hold (hold_id, resource_id, reason, decision_id, set_by, set_at) VALUES (e.subject, b->>'resource', b->>'reason', b->>'decision_id', e.actor_id, e.occurred_at) ON CONFLICT DO NOTHING;
     IF NOT FOUND THEN RETURN 'conflict:hold_id_used'; END IF;         -- 새 막음은 새 번호로. 조용히 사라지지 않는다
   WHEN 'hold.released' THEN
@@ -821,7 +827,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = work, pg_temp AS $$
     CASE WHEN y.repo IS NULL THEN 'no_policy:' || c.repo END,
     CASE WHEN coalesce(y.ci_required, true) AND (c.ci <> 'success' OR c.ci_sha IS DISTINCT FROM c.head_sha) THEN 'ci:' || c.ci || CASE WHEN c.ci_sha IS DISTINCT FROM c.head_sha THEN '(다른 커밋)' ELSE '' END END,
     (SELECT 'missing:' || string_agg(g, ',') FROM unnest(y.required) g                 -- 같은 시각에 엇갈린 판정이면 불통과로 본다
-      WHERE (SELECT v.result FROM verdict v WHERE v.change_id = c.change_id AND v.head_sha = c.head_sha AND v.gate = g ORDER BY v.at DESC, v.result LIMIT 1) IS DISTINCT FROM 'pass'),
+      -- 적은 기기의 시각으로도, DB가 받은 순서로도 마지막이 통과여야 한다. 시계가 느린 기기의 나중 불통과가 묻히지 않는다.
+      WHERE (SELECT v.result FROM verdict v WHERE v.change_id = c.change_id AND v.head_sha = c.head_sha AND v.gate = g ORDER BY v.at DESC, v.result LIMIT 1) IS DISTINCT FROM 'pass'
+         OR (SELECT v.result FROM verdict v WHERE v.change_id = c.change_id AND v.head_sha = c.head_sha AND v.gate = g ORDER BY v.received DESC LIMIT 1) IS DISTINCT FROM 'pass'),
     (SELECT 'held:' || string_agg(h.reason, ',') FROM hold h WHERE h.released_at IS NULL AND h.resource_id IN (c.change_id, 'merge:' || c.repo))
   ], NULL) END FROM (SELECT 1) one LEFT JOIN change c ON c.change_id = p_change LEFT JOIN repo_policy y ON y.repo = c.repo $$;
 
