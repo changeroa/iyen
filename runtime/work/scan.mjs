@@ -10,6 +10,16 @@ import {finished, handed, received} from './events.mjs';
 const NOT_ITEMS = ['active-event.json', 'dispatcher-health.json', 'lead-lease.json'];
 const time = item => Date.parse(item.receivedAt ?? item.at);
 
+/**
+ * The item with the time the lead took it. A quick finish leaves none in the item: the dispatcher copies it from the
+ * accept receipt on its next tick, and by then the item is closed.
+ */
+export const withAccept = (dir, item) => {
+  if (item.acceptedAt) return item;
+  const acceptedAt = readJson(receipt(dir, item.eventId, 'accept'))?.at;
+  return acceptedAt ? {...item, acceptedAt} : item;
+};
+
 /** Items of one inbox with their finish receipt. `seen` skips files that did not change. */
 export async function* inboxItems(dir, seen = new Map()) {
   let names;
@@ -27,7 +37,7 @@ export async function* inboxItems(dir, seen = new Map()) {
       item = readJson(path);
       seen.set(path, mtimeMs);
     } catch { continue; }                              // read again next time
-    if (item?.source && item.id && Number.isFinite(time(item))) yield {item, finish: readJson(receipt(dir, item.eventId, 'finish'))};
+    if (item?.source && item.id && Number.isFinite(time(item))) yield {item: withAccept(dir, item), finish: readJson(receipt(dir, item.eventId, 'finish'))};
   }
 }
 export async function scanInbox({dir, cfg, spool, write, since, seen}) {

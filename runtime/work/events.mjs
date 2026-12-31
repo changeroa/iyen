@@ -70,14 +70,15 @@ export const runEnded = (run, actor, at, outcome, detail) =>
 /**
  * All there is to say about an item once it is closed, in order. The lead's work on it is a run that is written when it is
  * over: `handed` when one of the posts called a role bot, and before the work changes hands or closes. The watch does not
- * count a change that comes before the end as somebody taking over.
+ * count a change that comes before the end as somebody taking over. A finish without an accept or the dispatcher's mark
+ * still shows the lead had the item: it is then handed over as it finishes.
  */
 export function finished(item, finish, sent, cfg) {
   const got = received(item, cfg);
   if (!got) return [];
-  const {actor, node} = who(cfg), given = handed(item, cfg), run = `run:${node}/lead:${got.subject}`, on = sent.some(r => r.status === 'delivered' && r.asked?.length);
+  const {actor, node} = who(cfg), at = handedAt(item) ?? finish.at, given = handed({...item, submittedAt: at}, cfg), run = `run:${node}/lead:${got.subject}`, on = sent.some(r => r.status === 'delivered' && r.asked?.length);
   return [got, ...(given ? [given] : []),
-    ...(given && got.body.reply ? [event('run.started', run, actor, handedAt(item), {kind: 'turn', address: `${node}/lead`, ob_id: `ob:reply:${got.subject}`}),
+    ...(given && got.body.reply ? [event('run.started', run, actor, at, {kind: 'turn', address: `${node}/lead`, ob_id: `ob:reply:${got.subject}`}),
       runEnded(run, actor, finish.at, on ? 'handed' : 'ok')] : []),
     closed(item, finish, sent, cfg)];
 }
