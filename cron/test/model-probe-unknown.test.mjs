@@ -14,7 +14,7 @@ async function fixture(){
 async function state(root){return JSON.parse(await readFile(join(root,'model-selection.json'),'utf8'));}
 afterEach(async()=>{await Promise.all(roots.splice(0).map(root=>rm(root,{recursive:true,force:true})));});
 
-test.each(['connection reset SECRET','probe timeout SECRET','', 'spawn failed SECRET'])('unknown probe %s admits the explicit subscription without verification',async text=>{
+test.each(['unexpected response SECRET','probe timeout SECRET','fetch failed: request timed out SECRET','', 'spawn failed SECRET'])('unknown probe %s admits the explicit subscription without verification',async text=>{
  const root=await fixture(),calls=[];
  expect(await selectModel({root,candidates:[other,model],override:model,now,probe:async candidate=>{
   calls.push(candidate);return {ok:false,text};
@@ -23,8 +23,42 @@ test.each(['connection reset SECRET','probe timeout SECRET','', 'spawn failed SE
  const saved=await state(root);
  expect(saved.blocks).toEqual({});
  expect(saved.verified[model]).toBeUndefined();
- expect(saved.probeUnknown[model]).toEqual({cause:text.includes('timeout')?'probe_timeout':'probe_failed',observedAt:now});
+ expect(saved.probeUnknown[model]).toEqual({cause:/timeout|timed out/.test(text)?'probe_timeout':'probe_failed',observedAt:now});
  expect(JSON.stringify(saved)).not.toContain('SECRET');
+});
+
+test.each(['fetch failed SECRET','connect ECONNREFUSED SECRET','getaddrinfo ENOTFOUND SECRET','EAI_AGAIN SECRET','connection reset SECRET'])('disconnected probe %s leaves all candidates unstarted and retryable',async text=>{
+ const root=await fixture(),calls=[];
+ await expect(selectModel({root,candidates:[model,other],now,probe:async candidate=>{
+  calls.push(candidate);return {ok:false,text};
+ }})).rejects.toThrow('no_available_model');
+ expect(calls).toEqual([model,other]);
+ const saved=await state(root);
+ expect(saved.selected).toBeNull();
+ expect(saved.blocks).toEqual({});
+ expect(saved.verified).toEqual({});
+ expect(saved.probeUnknown[model]).toEqual({cause:'connection_unavailable',observedAt:now});
+ expect(JSON.stringify(saved)).not.toContain('SECRET');
+ expect(await selectModel({root,candidates:[model,other],now:now+1,probe:async()=>({ok:true})})).toBe(model);
+});
+
+test('disconnected candidate tries another configured subscription, but explicit override never switches',async()=>{
+ const root=await fixture(),calls=[];
+ const probe=async candidate=>{calls.push(candidate);return candidate===model?{ok:false,text:'fetch failed'}:{ok:true};};
+ expect(await selectModel({root,candidates:[model,other],now,probe})).toBe(other);
+ expect(calls).toEqual([model,other]);
+ calls.length=0;
+ await expect(selectModel({root,candidates:[model,other],override:model,now,probe})).rejects.toThrow('explicit_override_unavailable');
+ expect(calls).toEqual([model]);
+});
+
+test('thrown DNS failure is classified without persisting its message',async()=>{
+ const root=await fixture();
+ await expect(selectModel({root,candidates:[model],now,probe:async()=>{
+  throw Object.assign(new Error('SECRET'),{cause:{code:'ENOTFOUND'}});
+ }})).rejects.toThrow('no_available_model');
+ expect((await state(root)).probeUnknown[model].cause).toBe('connection_unavailable');
+ expect(JSON.stringify(await state(root))).not.toContain('SECRET');
 });
 
 test('unknown automatic candidate is attempted without silently switching provider',async()=>{

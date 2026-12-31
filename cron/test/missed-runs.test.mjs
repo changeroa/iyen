@@ -57,7 +57,7 @@ async function fixture() {
   await writeFile(join(root, 'state/check.alert'), '9999999999\n');
   await writeFile(join(root, 'omo'), `#!${node}
 const fs = require('fs'), args = process.argv.slice(2), env = process.env;
-if (args.includes('--no-tools')) { if (env.FAKE_OFFLINE) { console.error('fetch failed'); process.exit(1); } console.log('DORI_MODEL_OK'); }
+if (args.includes('--no-tools')) { if (env.FAKE_OFFLINE || env.FAKE_PROBE_UNKNOWN) { console.error(env.FAKE_PROBE_UNKNOWN || 'fetch failed'); process.exit(1); } console.log('DORI_MODEL_OK'); }
 else { fs.appendFileSync(env.FAKE_CALLS, JSON.stringify({prompt: args.at(-1)}) + '\\n');
   console.log(env.FAKE_AGENT_FAIL ? 'JOB_FAILED: nope' : env.FAKE_AGENT_OUT || 'NO_REPLY'); }
 `);
@@ -89,6 +89,15 @@ test('a run without a model is recorded, stays missed offline, and is replayed e
   expect(calls).toHaveLength(1);
   expect(calls[0].prompt).toContain(`놓친 ${f.round().round} 회차`);
   expect(f.round().status).toBe('done');
+});
+
+test.each(['probe timeout', 'unexpected provider response'])('a reachable but unknown probe (%s) starts the job and never creates a missed replay', async text => {
+  const f = await fixture();
+  expect(await f.run([], {FAKE_PROBE_UNKNOWN: text})).toBe(0);
+  expect(await f.calls()).toHaveLength(1);
+  expect(listRounds(join(f.root, 'state')).filter(r => r.status === 'missed')).toHaveLength(0);
+  await f.replay();
+  expect(await f.calls()).toHaveLength(1);
 });
 
 test('a failed replay is reported and never repeated', async () => {

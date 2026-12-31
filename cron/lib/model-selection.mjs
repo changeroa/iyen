@@ -85,6 +85,7 @@ export function recognizeFailure(text,now=Date.now()){
  }else if(/unauthorized|authentication|invalid.*token|invalid_grant|OAuth login unavailable|refresh_failed|401\b|403\b/i.test(text))cause='authentication_failed';
  else if(/timeout|timed out/i.test(text))cause='probe_timeout';
  else if(/rate_limit|rate limit|429\b/i.test(text))cause='rate_limited';
+ else if(/fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|connection (?:refused|reset)|could not (?:resolve|connect)|failed to (?:connect|resolve)|name (?:resolution|lookup) failed/i.test(text))cause='connection_unavailable';
  return {cause,until};
 }
 
@@ -131,7 +132,7 @@ export async function selectModel({root,candidates,override='',now=Date.now(),pr
    if(block&&!confirmedBlock(block.cause))delete state.blocks[key];
    if(!(state.verified[model]>now-freshFor)){
     let result;
-    try{result=await probe(model);}catch{result={ok:false,text:'probe failed'};}
+    try{result=await probe(model);}catch(error){result={ok:false,text:`${error?.code??''} ${error?.cause?.code??''} ${error?.message??'probe failed'}`};}
     if(!result.ok){
      const failure=recognizeFailure(result.text,now);
      delete state.verified[model];
@@ -144,6 +145,12 @@ export async function selectModel({root,candidates,override='',now=Date.now(),pr
      delete state.blocks[key];
      state.probeUnknown??={};
      state.probeUnknown[model]={cause:failure.cause,observedAt:now};
+     // No agent has run: disconnected candidates may safely leave this round missed.
+     // Do not cache a provider block; try other candidates and recheck on replay.
+     if(failure.cause==='connection_unavailable'){
+      reasons.push(`${key}: connection_unavailable`);
+      continue;
+     }
     }else{
      delete state.blocks[key];
      if(state.probeUnknown)delete state.probeUnknown[model];
