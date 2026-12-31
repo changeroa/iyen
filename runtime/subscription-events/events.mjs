@@ -43,5 +43,6 @@ export function notification(event, affected = []) {
     `계정 ${event.account} / 범위 ${event.scope}\n지정 ${event.specifiedModel} / 선택 ${event.selectedModel}\n` +
     `실제 ${event.actualModel} (출처 ${event.actualModelSource})\n한도 ${event.quotaKind ?? '해당 없음'} / 복구 예정 ${event.resetAt ?? '확인 불가'}\n` +
     `재개 ${event.resume} / 재개 불가 사유 ${event.resumeReason ?? '해당 없음'} / 실제 재개 ${event.resumedAt ?? '미재개'} / 외부 효과 ${event.uncertainEffects ? '확인 필요' : '진행 기록 확인 후 재개'}\n` +
-    `같은 계정 실행(개별 실패와 구분): ${JSON.stringify(affected)}`;
+    `같은 계정 실행(개별 실패와 구분): ${JSON.stringify(affected)}\n` +
+    '대화형 재개: /subscription-resume PROVIDER/MODEL [--effects-checked]. 원격 hc에서는 hc send 대신 hc keys로 문자 입력 후 Enter를 보내세요(README 참고).';
 }

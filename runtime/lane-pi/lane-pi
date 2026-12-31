@@ -21,6 +21,10 @@ A=${LANE_PI_AGENT_DIR:-$HOME/.local/share/iyen-lane-agent}
 export PI_CODING_AGENT_DIR=$A
 # The setup script asks here, so it writes the MCP settings where lanes read them.
 if [ "${1-}" = --print-agent-dir ]; then printf '%s\n' "$A"; exit 0; fi
+# Optional operator-managed subscription login. Never print it or copy it during setup.
+if [ -f "$HOME/.config/iyen/claude-oauth-token" ]; then
+  export CLAUDE_CODE_OAUTH_TOKEN="$(<"$HOME/.config/iyen/claude-oauth-token")"
+fi
 export PATH=$LANE_PI_PATH
 [ -z "${LANE_PI_CLAUDE_CONFIG_DIR-}" ] || export CLAUDE_CONFIG_DIR=$LANE_PI_CLAUDE_CONFIG_DIR
 # A temp folder per lane, so a lane that cleans up cannot delete another lane's files.

@@ -7,6 +7,7 @@ import { atomic } from '../slack-common.mjs';
 import { failureKind, safeEvent } from './events.mjs';
 import { report, routing } from './report.mjs';
 import { accountAlias, agentDirectory } from './accounts.mjs';
+import { missingAuth, resetTime } from './provider-status.mjs';
 
 const canonical = (model) => model?.replace(/^anthropic-subscription\//, 'claude-sdk/');
 const modelOf = (ctx) => ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
@@ -58,10 +59,10 @@ export function observe(pi, {
     return task;
   }
   function failure(kind, fields = {}) {
-    if (failed && state?.errorKind === kind) return queue;
+    if (failed && state?.errorKind === kind && !(fields.resetAt && fields.resetAt !== state.resetAt)) return queue;
     failed = true; failureReceipt = undefined;
     clearTimeout(timer); timer = undefined;
-    return publish('failure', { errorKind: kind, resumedAt: null, resume: tools.size || uncertain.size ? '확인 필요' : '미재개', ...fields });
+    return publish('failure', { errorKind: kind, resumedAt: null, resumeReason: null, resume: tools.size || uncertain.size ? '확인 필요' : '미재개', ...fields });
   }
   function firstResponse(message) {
     if (message.role !== 'assistant' || !content(message) || message.stopReason === 'error' || message.stopReason === 'aborted') return;
@@ -72,7 +73,7 @@ export function observe(pi, {
     const resumed = recovering && !mismatch;
     recovering = false; failed = mismatch;
     return publish(mismatch ? 'failure' : resumed ? 'resumed' : 'response', { responseAt: at, errorKind: mismatch ? 'model_mismatch' : null,
-      ...(mismatch ? { resumedAt: null, resume: '미재개' } : resumed ? { resumedAt: at, resume: '재개' } : {}) });
+      ...(mismatch ? { resumedAt: null, resume: '미재개' } : resumed ? { resumedAt: at, resume: '재개', resumeReason: null, resetAt: null } : {}) });
   }
   pi.on('session_start', async (_event, ctx) => {
     config = await route();
@@ -81,8 +82,12 @@ export function observe(pi, {
     await publish(recovering ? 'resuming' : 'started', { sessionId: ctx.sessionManager.getSessionId(), account: account(ctx.model?.provider),
       specifiedModel: canonical(env.IYEN_SUBSCRIPTION_MODEL) || selectedModel, selectedModel, ...(recovering ? { resume: '재개 중' } : {}) });
     if (canonical(state.specifiedModel) !== canonical(selectedModel)) await failure('model_mismatch');
+    if (await missingAuth(ctx)) await failure('auth');
   });
   pi.on('before_agent_start', () => {
+    // A new request is a new failure episode, even when the previous request failed identically.
+    failed = false;
+    state = { ...state, resetAt: null };
     // Waiting at an empty editor is not a startup timeout. The clock starts with the first requested model response.
     if (!started || response || timer) return;
     const configured = Number(env.IYEN_SUBSCRIPTION_STARTUP_MS ?? 180_000);
@@ -112,7 +117,9 @@ export function observe(pi, {
   pi.on('message_update', ({ message }) => firstResponse(message));
   pi.on('message_end', ({ message }) => {
     if (message.role !== 'assistant') return;
-    return message.stopReason === 'error' ? failure(failureKind(message.errorMessage ?? '')) : firstResponse(message);
+    if (message.stopReason !== 'error') return firstResponse(message);
+    const kind = failureKind(message.errorMessage ?? '');
+    return failure(kind, { resetAt: /_quota$/.test(kind) ? resetTime(message.errorMessage, now()) ?? state?.resetAt : null });
   });
   pi.on('tool_execution_start', ({ toolCallId }) => { tools.add(toolCallId); });
   pi.on('tool_execution_end', async ({ toolCallId, toolName, isError, result }) => {
@@ -125,7 +132,7 @@ export function observe(pi, {
     const image = safeEvent({ ...state, runId: randomUUID(), sequence: 1, type: 'failure', observedAt: new Date(now()).toISOString(),
       scope: `${state.scope}:image`, errorKind: 'image_quota', account: undefined, specifiedModel: undefined,
       selectedModel: undefined, actualModel: undefined, actualModelSource: undefined, responseAt: null, resumedAt: null,
-      resetAt: null, resume: '미재개', uncertainEffects: false });
+      resetAt: resetTime(text, now()), resume: '미재개', uncertainEffects: false });
     const task = (async () => {
       await persist(join(home, '.local/state/iyen-subscription', image.runId + '.json'), image);
       try { await deliver(image, config); } catch { console.error('subscription image failure final delivery unconfirmed'); }
@@ -144,16 +151,20 @@ export function observe(pi, {
         throw new Error('use subscription-resume claude-sdk/MODEL|openai-codex/MODEL [--effects-checked] after a failure');
       if (!ctx.isIdle()) throw new Error('wait for the current run to settle before resuming');
       if ((tools.size || uncertain.size) && checked !== '--effects-checked') throw new Error('reconcile uncertain external effects before resuming');
+      // Open a new episode before trying model selection, including an unavailable-model attempt.
+      failed = false; failureReceipt = undefined;
       const model = ctx.modelRegistry.find(provider, id);
-      if (!model || !await pi.setModel(model)) {
-        await publish('failure', { resume: '미재개', resumeReason: 'allowed_model_unavailable' });
+      let selected = false;
+      try { selected = !!model && await pi.setModel(model); } catch { /* Do not expose auth resolver errors. */ }
+      if (!selected) {
+        await failure(state.errorKind ?? 'startup', { resume: '미재개', resumeReason: 'allowed_model_unavailable' });
         throw new Error('allowed subscription model unavailable; no fallback started');
       }
       if (checked === '--effects-checked') { tools.clear(); uncertain.clear(); }
       recovering = true; response = false;
       state = { ...state, specifiedModel: selector, selectedModel: selector, actualModel: undefined, actualModelSource: undefined,
         account: account(provider) };
-      await publish('resuming', { resume: '재개 중', errorKind: null });
+      await publish('resuming', { resume: '재개 중', errorKind: null, resumeReason: null, resetAt: null });
       pi.sendUserMessage('기존 지시·대화·산출물과 진행 위치를 유지하여 이어가세요. 이미 끝난 외부 효과는 반복하지 말고, 실행 결과가 불분명하면 먼저 실제 상태를 확인하세요.');
     },
   });
