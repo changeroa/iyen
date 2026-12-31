@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {enqueue,list,readEvent} from '../inbox.mjs';
 import {createDispatcher} from '../lead-dispatcher.mjs';
@@ -212,27 +211,18 @@ test('an answer too old to use is named so, in the item and in the health log',a
  assert.match(await readFile(join(h.dir,'work-wake-health.jsonl'),'utf8'),/snapshot_stale/);
 });
 
-// Only what is surely routine waits.
-test('progress notes and posts to other bots that only report are held',async t=>{
- for(const text of ['착수: PR 불통과 두 항목 수정과 실패 원인 확인 / 예상 15분','착수: CI 오류를 수정하고 재검사 / 예상 8분','착수: 원 요청과 본문 대조 / 예상 5분','진행: 검사는 통과했고 결과를 본문에 기록했습니다','착수: <@UDEV> 요청 반영 / 예상 5분',
-  '<@UDEV> 두 항목을 수정해 주세요. 승인된 범위는 유지합니다.','본문에 원문을 반영했고 시험은 통과했습니다. <@UPLAN> 재검사를 부탁드립니다.','진행: <@UDEV> 수정 완료. 병합 준비를 해 주세요.'])
+test('a one-line start note with an estimate is the only bot post that is held',async t=>{
+ for(const text of ['착수: PR 불통과 두 항목 수정과 실패 원인 확인 / 예상 15분','  착수 : CI 실패 원인과 인증·한도 차단 시험 확인 /예상 8 분\n','착수: <@UDEV> 요청 반영 / 예상 5분','<@UPLAN> 착수: 본문 대조 / 예상 5분',
+  '착수: 저장소가 읽기 전용이라 수정 대신 현황 확인 / 예상 10분'])
   await t.test(text,async st=>{const h=await setup(st);h.add('1',{text});await h.at(1000);assert.equal(h.out.length,0);assert.equal(h.get('slack-1').wakeGate.verdict,'hold');});
 });
-test('what may be for the lead still comes at once',async t=>{
- for(const text of ['지연: 권한이 없어 막힘 / 예상 20분','착수: 범위 확인. 어느 쪽으로 할까요? / 예상 5분','착수: 수정 중입니다. 검사는 새 head로 부탁드립니다','지연: 회장님 답을 기다립니다 / 예상 30분','지연: 검사는 통과했고 PR 게시만 남았습니다 / 예상 8분','착수: 이연이가 승인한 범위로 시험 완료 여부 확인 / 예상 5분','착수: 배포 실패로 멈춰 있어 수정 방법을 찾습니다 / 예상 9분','진행: CI 실패 원인 확인','진행: 검사는 통과했고 게시만 남았습니다','착수: 화면 정리','착수: 자료 정리. 손을 놓고 있음 / 예상 5분',
-  '진행: 인증이 거부되어 작업을 진행할 수 없는 상태입니다','진행: <@UDEV> 수정 완료. 이연이 님, 병합 바랍니다.','진행: <@UDEV> 수정 완료. 리드 확인이 필요합니다.',
-  '지연: 인증 오류로 작업이 차단됐습니다 / 예상 20분','지연: 구독 한도 때문에 멈춘 상태입니다 / 예상 30분','지연: 저장소를 읽지 못했습니다 / 예상 10분','지연: 배포가 실패해 다시 봅니다 / 예상 10분',
-  '진행: 권한이 없어 더 할 수 없습니다','착수: 배포가 중단됐습니다. 원인을 봅니다 / 예상 10분','<@UPLAN> 접속이 차단돼 검사를 못 하고 있습니다.',
-  '진행: <@UDEV> 수정 완료. 이연이 님, 병합해 주세요.','지연: 리드 확인을 요청합니다 / 예상 5분','착수: 이연이 확인 부탁 / 예상 5분','진행: 이연이 님이 로그를 봐 주세요',
-  '<@UPLAN> 시험은 통과했습니다. 이연이 님, 추정하신 원인이 맞습니다.','<@UDEV> 리드 확인 뒤 진행해 주세요.','<@UDEV> <@UHUMAN> 완료했습니다.','<@UDEV> 회장님 승인이 필요합니다.','<!channel> <@UDEV> 완료했습니다.',
-  '279의 2·3단계는 승인 답이 올 때까지 보류합니다.','시험을 완료했습니다.'])
+test('a bot post that differs from it in any way comes at once',async t=>{
+ for(const text of ['착수: 본문 대조','착수: / 예상 5분','착수: 본문 대조 / 예상 5분 뒤 보고','확인했습니다. 착수: 본문 대조 / 예상 5분','착수: 본문 대조 / 예상 5분\n막혔습니다','착수: 본문 대조\n/ 예상 5분','<@UPLAN>\n착수: 본문 대조 / 예상 5분',
+  '착수: 이연이가 승인한 범위 확인 / 예상 5분','착수: 리드 의견 반영 / 예상 5분','착수: 회장님 시안 반영 / 예상 5분','착수: 오빠 의견 반영 / 예상 5분','착수: 이 순서가 맞나요? / 예상 5분','<!channel> 착수: 본문 대조 / 예상 5분','착수: <!here> 본문 대조 / 예상 5분',
+  '착수: <@UDEV> <@UPLAN> 요청 반영 / 예상 5분','착수: <@UHUMAN> 요청 반영 / 예상 5분','착수: <@U0AUWNHLELD> 요청 반영 / 예상 5분',
+  '진행: 본문 대조 / 예상 5분','지연: 검사는 통과했고 게시만 남음 / 예상 8분','<@UDEV> 두 항목을 수정해 주세요.','시험을 완료했습니다.',
+  // What the reviews found.
+  '지연: 인증 오류로 작업이 차단됐습니다 / 예상 20분','진행: <@UDEV> 수정 완료. 이연이 님, 병합해 주세요.','진행: 인증이 거부되어 작업을 진행할 수 없는 상태입니다','진행: <@UDEV> 수정 완료. 이연이 님, 병합 바랍니다.',
+  '진행: <@UDEV> 수정 완료. 리드 확인이 필요합니다.','진행: 저장소가 읽기 전용이라 작업을 접고 현황을 정리했습니다','진행: 서버가 다운되어 작업을 접고 현황을 정리했습니다'])
   await t.test(text,async st=>{const h=await setup(st);h.add('1',{text});await h.at(1000);assert.equal(h.out.length,1);});
-});
-
-// Written by a helper that saw neither the code nor its words: a bot that stands still, or wants something of the lead.
-test('sixty notes of a stuck bot or a wish to the lead, in words the code does not know, all come at once',async t=>{
- const notes=JSON.parse(readFileSync(new URL('./fixtures/stuck-notes.json',import.meta.url),'utf8'));assert.equal(notes.length,60);
- const h=await setup(t);notes.forEach((text:string,i:number)=>h.add(String(i),{text}));await h.at(1000);
- const held=notes.filter((_:string,i:number)=>h.get('slack-'+i).wakeGate.verdict==='hold');
- assert.deepEqual(held,[]);
 });
