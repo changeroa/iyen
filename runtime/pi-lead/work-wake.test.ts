@@ -38,6 +38,16 @@ test('routine bot posts are held despite the plain name, exact mentions and DM b
  await h.at(3000);assert.equal(h.out.length,2);assert.equal(h.get('slack-1').text,'착수: 이연이에게 결과 전달 준비 / 예상 10분');
 });
 
+test('subscription errors steer a busy lead while routine bot posts remain held',async t=>{
+ const h=await setup(t);h.add('1');await h.at(1000);h.busy(true);
+ h.add('quota',{source:'subscription',kind:'error',text:'quota exhausted'});await h.at(2000);
+ assert.equal(h.out.length,1);assert.equal(h.out[0].eventId,'subscription-quota');
+ assert.equal(h.get('subscription-quota').class,'needed');assert.equal(h.get('subscription-quota').status,'submitted');
+ assert.equal(h.get('slack-1').status,'pending');assert.equal(h.get('slack-1').wakeGate.verdict,'hold');
+ assert.doesNotMatch(h.out[0].text,/slack-1/);
+ await h.finish('subscription-quota');await h.at(3000);assert.equal(h.out.length,1);
+});
+
 test('owner delivery is alone and does not wait for a hung DB, even during lead work',async t=>{
  const h=await setup(t);h.add('1');await h.at(1000);h.busy(true);h.hang();
  h.add('2',{owner:true,principal:true,user:'OWNER',text:'이것부터'});

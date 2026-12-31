@@ -12,6 +12,7 @@ import { laneProcesses, notItsTerminal, stopLeftovers } from "./lane-processes.t
 import { HOOK_TIMEOUT_MS } from "./silence.ts";
 import { Supervision } from "./supervision.ts";
 import { Lessons, type LessonInput } from "./lessons.ts";
+import type { SubscriptionFailure, SubscriptionStateReader } from "./subscription-start.ts";
 
 export type FlowDeps = {
   readonly run: Runner;
@@ -24,6 +25,9 @@ export type FlowDeps = {
   readonly rts?: ChosenRuntimes;
   /** The environment the runtimes are chosen from and run with; process.env when absent. */
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** First response observations for this launch only, never an earlier session response. */
+  readonly subscriptionState?: SubscriptionStateReader;
+  readonly subscriptionFailure?: SubscriptionFailure;
 };
 
 export const signalIo = (deps: FlowDeps, lane: Lane): SignalIo => {

@@ -1,9 +1,24 @@
 #!/bin/bash
 # lane-pi <workdir> <brief>: a pi session on the Claude subscription for a worker lane, shown in its hc window.
 # Installed to ~/.local/bin/lane-pi by bin/lane-pi-setup; this machine's paths come from ~/.config/iyen/lane-pi.env.
+child_started=0
+# A shell tool can inherit its parent agent's identity. Only an explicit launch handoff may reuse an ID.
+[ "${IYEN_SUBSCRIPTION_LAUNCH-}" = 1 ] || unset IYEN_SUBSCRIPTION_RUN_ID
+unset IYEN_SUBSCRIPTION_RESUMING
+early_failure() {
+  status=$?
+  if [ "$status" -ne 0 ] && [ "$child_started" -eq 0 ]; then
+    reporter=$HOME/.local/share/iyen-subscription/report-error.mjs
+    [ ! -x "$reporter" ] || "$reporter" startup "${IYEN_SUBSCRIPTION_MODEL-}" "${IYEN_SUBSCRIPTION_SCOPE:-lane}" >/dev/null
+  fi
+  return "$status"
+}
+trap early_failure EXIT
 for v in ${!ANTHROPIC_@} ${!CLAUDE_CODE_USE_@} ${!DORI_@} ${!PI_@} ${!LANE_PI_@} AWS_BEARER_TOKEN_BEDROCK ROLE; do unset "$v"; done
 . "$HOME/.config/iyen/lane-pi.env" || exit 1
 A=${LANE_PI_AGENT_DIR:-$HOME/.local/share/iyen-lane-agent}
+# Parent failure reporting and the observer must identify the same login selected by --agent-dir.
+export PI_CODING_AGENT_DIR=$A
 # The setup script asks here, so it writes the MCP settings where lanes read them.
 if [ "${1-}" = --print-agent-dir ]; then printf '%s\n' "$A"; exit 0; fi
 export PATH=$LANE_PI_PATH
@@ -15,4 +30,56 @@ mkdir -p "$A"
 cd "$1" || exit 1; shift
 h=${LANE_PI_HERDR_EXT:-$A/herdr-agent-state.ts}; x=(); [ -f "$h" ] && x=(-e "$h")
 # --no-extensions also turns off the built-in MCP support; builtin:mcp brings back that one only.
-exec "$LANE_PI_BIN" --agent-dir "$A" --no-extensions --no-approve -e builtin:mcp -e "$LANE_PI_SUBSCRIPTION_EXT" "${x[@]}" --provider claude-sdk --model claude-opus-5-6 "$@"
+# Parse only model/provider options before --, and leave prompt contents untouched.
+model= provider= mc=0 pc=0; args=(); tail=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --) tail=("$@"); break ;;
+    --model|--provider)
+      option=$1; shift
+      [ "$#" -gt 0 ] && [ -n "$1" ] && [[ "$1" != -* ]] || { echo 'missing model/provider argument' >&2; exit 64; }
+      if [ "$option" = --model ]; then model=$1; mc=$((mc+1)); else provider=$1; pc=$((pc+1)); fi ;;
+    --model=*) model=${1#*=}; mc=$((mc+1)) ;;
+    --provider=*) provider=${1#*=}; pc=$((pc+1)) ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+[ "$mc" -le 1 ] && [ "$pc" -le 1 ] || { echo 'duplicate model/provider' >&2; exit 64; }
+[ "$mc" -eq 0 ] || [ -n "$model" ] || { echo 'empty model' >&2; exit 64; }
+[ "$pc" -eq 0 ] || [ -n "$provider" ] || { echo 'empty provider' >&2; exit 64; }
+if [[ "$model" = */* ]]; then
+  qualified=${model%%/*}
+  [ -z "$provider" ] || [ "$provider" = "$qualified" ] || { echo 'conflicting model/provider' >&2; exit 64; }
+  provider=$qualified; model=${model#*/}
+  [ -n "$provider" ] && [ -n "$model" ] || { echo 'invalid qualified model' >&2; exit 64; }
+fi
+[ "$provider" != anthropic-subscription ] || provider=claude-sdk
+provider=${provider:-claude-sdk}; model=${model:-claude-opus-5-6}
+case "$provider" in claude-sdk|openai-codex) ;; *) echo 'unsupported subscription provider' >&2; exit 64 ;; esac
+# Only local subscription OAuth is usable, never inherited paid API overrides.
+for v in ${!OPENAI_@} ${!GEMINI_@} ${!AWS_@} ${!AZURE_@}; do unset "$v"; done
+export IYEN_SUBSCRIPTION_MODEL=$provider/$model IYEN_SUBSCRIPTION_SCOPE=${ROLE_SESSION:+worker}
+export IYEN_SUBSCRIPTION_SCOPE=${IYEN_SUBSCRIPTION_SCOPE:-lane}
+if [ -z "${IYEN_SUBSCRIPTION_RUN_ID-}" ]; then
+  if [ -r /proc/sys/kernel/random/uuid ]; then IFS= read -r IYEN_SUBSCRIPTION_RUN_ID </proc/sys/kernel/random/uuid
+  else IYEN_SUBSCRIPTION_RUN_ID=$(uuidgen | tr 'A-Z' 'a-z'); fi
+  export IYEN_SUBSCRIPTION_RUN_ID
+fi
+monitor=$HOME/.local/share/iyen-subscription/monitor.mjs
+[ ! -f "$monitor" ] || x+=(-e "$monitor")
+child_started=1
+"$LANE_PI_BIN" --agent-dir "$A" --no-extensions --no-approve -e builtin:mcp -e "$LANE_PI_SUBSCRIPTION_EXT" "${x[@]}" --provider "$provider" --model "$model" "${args[@]}" "${tail[@]}" <&0 &
+child=$!
+trap 'kill -TERM "$child" 2>/dev/null || true; wait "$child"; exit 143' TERM
+trap 'kill -TERM "$child" 2>/dev/null || true; wait "$child"; exit 130' INT
+trap 'kill -TERM "$child" 2>/dev/null || true; wait "$child"; exit 129' HUP
+wait "$child"; code=$?
+# pi may fail before loading extensions (missing binary, invalid CLI, missing login). Preserve the exit code and report
+# through the same receiver; a provider failure that already has its receipt is deduplicated by report-error.
+case "$code" in
+  0|129|130|143) ;;
+  *) reporter=$HOME/.local/share/iyen-subscription/report-error.mjs
+     [ ! -x "$reporter" ] || "$reporter" startup "$IYEN_SUBSCRIPTION_MODEL" "$IYEN_SUBSCRIPTION_SCOPE" >/dev/null ;;
+esac
+exit "$code"

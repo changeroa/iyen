@@ -1,4 +1,5 @@
 import { basename, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
 import { configPath, fill } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { laneGoalActive } from "./goal-record.ts";
@@ -13,7 +14,8 @@ import { doneSyntaxErrors } from "./signals.ts";
 import type { BudgetLimits } from "./supervision-observe.ts";
 import { Lessons, renderLessons } from "./lessons.ts";
 import { laneLaunchEnv, TokenFileError } from "./slack-token.ts";
-import { startupFailure } from "./startup-screen.ts";
+import { goalShown, lastLines, startupFailure } from "./startup-screen.ts";
+import { piStartupCheck } from "./subscription-start.ts";
 import { launchFinished, launchScreen, launchStatus, goallessAgent } from "./launch-finished.ts";
 import { closedMeanwhile } from "./sessions.ts";
 
@@ -37,19 +39,6 @@ export class LaunchError extends Error {}
 const FIRST_CHECK_MS = 20_000;
 const RECHECK_MS = 10_000;
 const unreported = (s: string | undefined): boolean => s === undefined || s === "unknown";
-// `goalMarker` is the agent's status text while a goal is active (omo: `Pursuing goal`). A lane that starts but never
-// sets its goal stops after its first turn, so a ready status alone is not a good start. The status line shares its row
-// with other extensions' status text, so the marker is matched in the footer (the last lines), never in agent output
-// that quotes it. An empty marker turns the check off. The footer is cut to the pane's width (a narrow pane shows
-// "Pur..."), so omo's own goal record for the lane's session counts too, whatever the width (#122).
-const goalShown = (screen: string, marker: string): boolean =>
-  screen
-    .split("\n")
-    .filter((s) => s.trim())
-    .slice(-3)
-    .join("\n")
-    .includes(marker);
-
 export const validateLaunch = async (deps: FlowDeps, input: LaunchInput): Promise<void> => {
   if (!LANE_KEY.test(input.key)) throw new LaunchError(`key must match ${LANE_KEY}`);
   if (input.key === RESERVED_LANE_KEY)
@@ -145,12 +134,27 @@ const startLane = async (
   await Bun.write(input.brief, preamble);
   const rts = runtimesOf(deps);
   const group = deps.config.laneWorkspace || undefined;
+  const piLaunch = input.agent === "pi" || ["pi", "lane-pi"].includes(basename(deps.config.agentCommand[0] ?? ""));
+  const runId = piLaunch ? randomUUID() : undefined;
   let hosted: boolean;
   let ref: SessionRef;
   try {
     hosted = AGENT_SESSION_KINDS.has(rts.lane.kind);
     // #197: the state dir may come from the config file, so the lane gets it absolute (DORI_CONFIG: laneLaunchEnv).
-    const env = hosted ? {} : { ...laneEnv(deps), DORI_STATE_DIR: resolve(deps.config.stateDir) };
+    const env = hosted
+      ? {}
+      : {
+          ...laneEnv(deps),
+          DORI_STATE_DIR: resolve(deps.config.stateDir),
+          ...(runId
+            ? {
+                IYEN_SUBSCRIPTION_RUN_ID: runId,
+                IYEN_SUBSCRIPTION_LAUNCH: "1",
+                IYEN_SUBSCRIPTION_MODEL: model,
+                IYEN_SUBSCRIPTION_STARTUP_MS: String(deps.config.startupWaitSeconds * 1000),
+              }
+            : {}),
+        };
     const spec = { name: input.key, role: "lane", container: "tab", cwd, env, model } as const;
     ref = await rts.lane.create(group === undefined ? spec : { ...spec, group });
   } catch (e) {
@@ -168,8 +172,10 @@ const startLane = async (
   } catch (e) {
     return { lane, startup: `STARTUP_ERROR ${input.key} ${pane}: start failed: ${lastLines(String(e))}` };
   }
-  const startup = await startupCheck(deps, rts, ref, input.key, cwd);
-  const outcome = (await closedMeanwhile(deps, rts, ref, input.key)) ? `STARTUP_DONE ${input.key}` : startup;
+  const startup = runId
+    ? await piStartupCheck(deps, ref, input.key, runId, model)
+    : await startupCheck(deps, rts, ref, input.key, cwd);
+  const outcome = !runId && (await closedMeanwhile(deps, rts, ref, input.key)) ? `STARTUP_DONE ${input.key}` : startup;
   return { lane, startup: outcome + shown };
 };
 
@@ -238,13 +244,3 @@ const startupCheck = async (
   const why = error ? `status lookup failed: ${error}` : `no ready agent status (${status ?? "none"})`;
   return `STARTUP_UNCONFIRMED ${key} ${pane}: ${why}; last lines: ${lastLines(screen)}`;
 };
-
-const lastLines = (screen: string): string =>
-  screen
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .slice(-3)
-    .join(" / ")
-    .replace(/\/(Users|home|Volumes|private)\/\S+/g, "(local path)")
-    .slice(0, 240) || "(blank)";
