@@ -17,6 +17,8 @@ test('same-snapshot node silence and local backlog prevent any holds',options,as
  pg.sql('UPDATE work.node SET last_sync_at=clock_timestamp()');assert.equal((await query()).healthy,true);
  pg.sql("UPDATE work.node SET last_sync_at=clock_timestamp()-max_silence-interval '1 second' WHERE node_id='bot-test'");
  assert.equal((await query()).healthy,false);
+ pg.sql("UPDATE work.node SET last_sync_at=clock_timestamp(); UPDATE work.node SET last_sync_at=clock_timestamp()-max_silence-interval '1 second' WHERE node_id='mac-test'");
+ assert.equal((await query()).healthy,false);
  pg.sql('UPDATE work.node SET last_sync_at=clock_timestamp()');
  assert.deepEqual(await wakeSnapshot({connected:()=>true},1),{healthy:false,reason:'db_unavailable'});
 });
@@ -40,4 +42,6 @@ test('a current-head failed CI and failed review wake a waiting lead, stale-head
  assert.equal(signalsOf(await query()).filter(s=>['ob:ciwait','ob:reviewwait'].includes(s.ob_id)).length,0);
  pg.sql("UPDATE work.change SET ci_sha='new'; INSERT INTO work.verdict(change_id,head_sha,gate,result,by_actor,ref,at) VALUES('pr:o/r#1','new','review','fail','dev','ref',now())");
  const signals=signalsOf(await query());assert.ok(signals.some(s=>s.ob_id==='ob:ciwait'&&s.outcome==='failure'));assert.ok(signals.some(s=>s.ob_id==='ob:reviewwait'&&s.outcome==='fail'));
+ pg.sql("UPDATE work.change SET ci='success'; INSERT INTO work.verdict(change_id,head_sha,gate,result,by_actor,ref,at) VALUES('pr:o/r#1','new','review','pass','dev','ref',now())");
+ const passed=signalsOf(await query());assert.ok(passed.some(s=>s.ob_id==='ob:ciwait'&&s.outcome==='success'));assert.ok(passed.some(s=>s.ob_id==='ob:reviewwait'&&s.outcome==='pass'));
 });
