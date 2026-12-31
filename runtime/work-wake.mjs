@@ -12,12 +12,28 @@ const SLACK=['slack','slack-dat'];
 // What the watch says about work nobody has started. Whether it only waits its turn is for the snapshot to say.
 const QUEUE_RULES=['not_started','overdue','overdue_up'];
 const urgentText=/(?:막힘|통과|실패|오류|질문|완료|결과 보고|차단|도움|승인|부탁|요청|해 주세요|해주세요|회장님|원문|오빠|blocker|blocked|failed|finished|done|error|question|please|\?)/i;
-// In a progress note or a post to another bot the words above mostly report. These still may be for the lead; a request does when nobody is called.
-const asks=/막힘|질문|도움|회장님|오빠|blocker|blocked|question|please|\?|<!/i,request=/부탁|요청|주세요/,namesLead=/이연|리드/;
-// Work that stands still now. A start often names an old failure it goes to fix, so only the state itself counts there; a delay may be named by its cause.
-const stopped=/막[히혀혔]|(?:차단|중단)(?:됐|돼|됩|되었|되어|당)|멈[췄춰]|멈춘 상태|수\s*(?:가\s*)?없(?!는)|(?<!잘)못\s?(?:하고|합|해|했)|실패로/;
-const delay=/^\s*지연\s*:/,cause=/막[힘히혀혔]|차단|중단|멈|인증|권한|한도|없어|없습|(?<!잘)못|실패(?:로|해|했)|오류로/;
-const routine=/^\s*(?:착수|진행|지연)\s*:/;
+// Only what is surely routine waits: a start or progress note, or a post that calls other role bots and nobody else.
+// Any name of the lead or the owner, any word of refusal, lack or standstill, and any question sends it at once. Missing one is worse than one too many.
+const routine=/^\s*(?:착수|진행)\s*:/,start=/^\s*착수\s*:/,delay=/^\s*지연\s*:/;
+const people=/이연|리드|회장|오빠|팀장|<!/;
+const trouble=/않|없|못|안\s?[되돼됩된될됐]|거부|거절|(?<!마지)막|차단|중단|중지|정지|멈|멎|불가|실패|오류|에러|장애|문제|권한|인증|한도|초과|만료|끊|보류|필요|대기|기다|어렵|힘들|질문|도움|막힘|\?|block|fail|error|den(?:y|ied)|cannot|can't|unable|stuck|timeout|question|please|help/i;
+// A start may name the old failure it goes to fix.
+const mending=/(?:실패|오류)(?=[^.\n]{0,20}(?:원인|수정|고치|고칠|재검사))/g;
+// Said to nobody, a request may be for the lead.
+const request=/부탁|주세요|바랍|요청(?:합|드|해)/;
+// Words for trouble never end, so every sentence must also be a known way to report work, or to ask it of the bot that is called.
+const act='(?:반영|수정|확인|추가|발행|전환|작성|병합|갱신|기록|정리|구현|시작|등록|연결|배정|교체|삭제|제거|보완|대조|검사|재검사|재리뷰|리뷰|검증|시험|측정|적용|배포|게시|완료|통과|준비|착수|진행|분리|구분|유지|공유|처리|조사|비교|수집|설치)';
+const reported=new RegExp(act+'(?:을|를)?\\s?(?:했|하였|됐|되었|합|하겠|중입)(?:습니다|니다|어요)$|'+act+'\\s?완료$|(?:올렸|올립|고쳤|고칩|남겼|남깁|옮겼|옮깁|넣었|넣습|바꿨|바꿉|마쳤|맡깁|넘깁|넘겼|만들었|적었)(?:습니다|니다|어요)$');
+const asked=new RegExp(act+'(?:을|를)?\\s?(?:해 ?주세요|부탁드립니다|부탁합니다|바랍니다)$|(?:고쳐|올려|넣어|옮겨|바꿔|남겨|적어) ?주세요$');
+const planned=new RegExp('(?:'+act+'|(?:올리|고치|줄이|넣|읽|적|만들|바꾸|나누|옮기|하)기)$');
+const estimate=/\s*\/\s*예상\s*\d+\s*분\s*$/;
+function reports(text,called){
+ const plan=start.test(text)&&estimate.test(text);
+ if(start.test(text)&&!plan)return false;
+ const said=text.replace(routine,'').replace(estimate,'').replace(/`[^`]*`|<[^>]*>/g,' ').replace(/\([^()]*\)/g,' ')
+  .split(/[.!]+(?=\s|$)|\n/).map(s=>s.replace(/[\s*_~:,]+$/,'').trim()).filter(Boolean);
+ return said.length>0&&said.every(s=>reported.test(s)||called&&asked.test(s)||plan&&planned.test(s));
+}
 const alertKey=a=>a.id+'-'+Math.floor(Date.parse(a.raised_at)/1000).toString(36);
 const leadCall=(e,cfg)=>e.dm||e.channel?.startsWith('D')||e.mention===true||
  [e.selfUserId,cfg.selfUserId,'U0AUWNHLELD'].filter(Boolean).some(id=>(e.text??'').includes('<@'+id+'>'));
@@ -79,10 +95,8 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
   if(e.restarted||e.owed||e.redispatchCount||e.files?.length)return 'uncertain';
   if(eligible(e)){
    const text=e.text??'',to=[...text.matchAll(/<@([A-Z0-9]+)/g)].map(m=>m[1]);
-   // A name alone does not make a progress note a call. In a post to other bots it may be a word to the lead.
-   const stuck=asks.test(text)||stopped.test(text)||delay.test(text)&&cause.test(text);
-   const toLead=namesLead.test(text)&&(request.test(text)||!routine.test(text));
-   if(!stuck&&!toLead&&to.every(id=>options.botUserIds.includes(id))&&(to.length>0||routine.test(text)&&!/부탁|주세요/.test(text)))return null;
+   const known=to.length?to.every(id=>options.botUserIds.includes(id)):routine.test(text)&&!request.test(text);
+   if(known&&!delay.test(text)&&!people.test(text)&&!trouble.test(start.test(text)?text.replace(mending,''):text)&&reports(text,to.length>0))return null;
    return urgentText.test(text)?'action_or_uncertain':'uncertain';
   }
   if(urgentText.test(e.text??''))return 'action_or_uncertain';

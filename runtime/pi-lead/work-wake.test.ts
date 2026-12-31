@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {enqueue,list,readEvent} from '../inbox.mjs';
 import {createDispatcher} from '../lead-dispatcher.mjs';
@@ -22,7 +23,7 @@ async function setup(t:any,first:any={}){
   workWakeConfig:config,workWakeQuery:query});
  restart();turns=first.turns??[];
  const at=async(ms:number)=>{now=T+ms;await tick();await new Promise(r=>setImmediate(r));};
- const add=(id:string,more:any={})=>enqueue({source:'slack',id,user:'BOT',text:'착수: 이연이에게 결과 전달 준비 / 예상 10분',
+ const add=(id:string,more:any={})=>enqueue({source:'slack',id,user:'BOT',text:'착수: 결과 전달 준비 / 예상 10분',
   channel:'C1',threadTs:'1.1',ts:String(now/1000)+'.'+id,at:new Date(now).toISOString(),...more},dir);
  const finish=async(id:string)=>{await command('accept',id,dir);await command('finish',id,dir);};
  await at(0);await at(0); // the first snapshot, and the turns in it as the baseline, before incoming test posts
@@ -30,12 +31,12 @@ async function setup(t:any,first:any={}){
   mode:(v:string)=>mode=v,busy:(v:boolean)=>busy=v,down:()=>down=true,silent:()=>healthy=false,hang:()=>hang=true,turns:(v:any[])=>turns=v,waiting:(v:string[])=>waiting=v,slow:(v:number)=>slow=v};
 }
 
-test('routine bot posts are held despite the plain name, exact mentions and DM bypass',async t=>{
+test('routine bot posts are held, exact mentions and DM bypass',async t=>{
  const h=await setup(t);h.add('1');await h.at(1000);assert.equal(h.out.length,0);
  assert.equal(h.get('slack-1').wakeGate.verdict,'hold');
  h.add('2',{text:'<@U0AUWNHLELD> 확인 부탁합니다'});await h.at(2000);
  assert.equal(h.out.length,1);assert.ok(h.out[0].eventId==='slack-2');await h.finish('slack-2');
- await h.at(3000);assert.equal(h.out.length,2);assert.equal(h.get('slack-1').text,'착수: 이연이에게 결과 전달 준비 / 예상 10분');
+ await h.at(3000);assert.equal(h.out.length,2);assert.equal(h.get('slack-1').text,'착수: 결과 전달 준비 / 예상 10분');
 });
 
 test('subscription errors steer a busy lead while routine bot posts remain held',async t=>{
@@ -116,7 +117,7 @@ test('parent and unlabelled lanes retain routing, verified helper status waits, 
  await h.at(2000);assert.ok(list(h.dir).some(e=>e.id==='stopped'&&e.wakeGate?.verdict==='wake'));
 });
 
-test('plain-name recording reply obligations do not override routine batching',async t=>{
+test('recording reply obligations do not override routine batching',async t=>{
  const h=await setup(t);h.add('1');const ref=`msg:slack:C1/${h.get('slack-1').ts}#iyen`;
  h.turns([{ob_id:'ob:reply:'+ref,kind:'reply',title:'부른 글에 답하기',source_ref:ref,state:'open',rev:1,waits_for:null,alerts:[]}]);
  await h.at(16000);await h.at(17000);assert.equal(h.out.length,0);assert.equal(h.get('slack-1').wakeGate.verdict,'hold');
@@ -211,19 +212,27 @@ test('an answer too old to use is named so, in the item and in the health log',a
  assert.match(await readFile(join(h.dir,'work-wake-health.jsonl'),'utf8'),/snapshot_stale/);
 });
 
-// Shapes counted in one day of real posts: words that report do not call the lead in a progress note or in a post to another bot.
-test('progress notes and posts to other bots are held whatever they report',async t=>{
- for(const text of ['착수: PR 불통과 두 항목 수정과 실패 원인 확인 / 예상 15분','지연: 검사는 통과했고 오류 기록과 PR 게시만 남았습니다 / 예상 8분','착수: 이연이가 승인한 범위로 차단 시험 완료 여부 확인 / 예상 5분',
-  '<@UDEV> 불통과 두 항목을 수정해 주세요. 승인된 범위는 그대로입니다.','본문에 원문을 반영했고 시험은 통과했습니다. <@UPLAN> 재검사를 부탁드립니다.','착수: <@UDEV> 요청 반영 / 예상 5분',
-  '착수: CI 실패 원인과 인증·한도 차단 시험 확인 / 예상 8분','착수: 중단된 네 티켓의 남은 작업 확인 / 예상 7분','진행: 이연이가 알려 준 수치를 반영했습니다','진행: <@UDEV> 수정 완료. 병합 준비를 해 주세요.'])
+// Only what is surely routine waits.
+test('progress notes and posts to other bots that only report are held',async t=>{
+ for(const text of ['착수: PR 불통과 두 항목 수정과 실패 원인 확인 / 예상 15분','착수: CI 오류를 수정하고 재검사 / 예상 8분','착수: 원 요청과 본문 대조 / 예상 5분','진행: 검사는 통과했고 결과를 본문에 기록했습니다','착수: <@UDEV> 요청 반영 / 예상 5분',
+  '<@UDEV> 두 항목을 수정해 주세요. 승인된 범위는 유지합니다.','본문에 원문을 반영했고 시험은 통과했습니다. <@UPLAN> 재검사를 부탁드립니다.','진행: <@UDEV> 수정 완료. 병합 준비를 해 주세요.'])
   await t.test(text,async st=>{const h=await setup(st);h.add('1',{text});await h.at(1000);assert.equal(h.out.length,0);assert.equal(h.get('slack-1').wakeGate.verdict,'hold');});
 });
 test('what may be for the lead still comes at once',async t=>{
- for(const text of ['지연: 권한이 없어 막힘 / 예상 20분','착수: 범위 확인. 어느 쪽으로 할까요? / 예상 5분','착수: 수정 중입니다. 검사는 새 head로 부탁드립니다','지연: 회장님 답을 기다립니다 / 예상 30분',
+ for(const text of ['지연: 권한이 없어 막힘 / 예상 20분','착수: 범위 확인. 어느 쪽으로 할까요? / 예상 5분','착수: 수정 중입니다. 검사는 새 head로 부탁드립니다','지연: 회장님 답을 기다립니다 / 예상 30분','지연: 검사는 통과했고 PR 게시만 남았습니다 / 예상 8분','착수: 이연이가 승인한 범위로 시험 완료 여부 확인 / 예상 5분','착수: 배포 실패로 멈춰 있어 수정 방법을 찾습니다 / 예상 9분','진행: CI 실패 원인 확인','진행: 검사는 통과했고 게시만 남았습니다','착수: 화면 정리','착수: 자료 정리. 손을 놓고 있음 / 예상 5분',
+  '진행: 인증이 거부되어 작업을 진행할 수 없는 상태입니다','진행: <@UDEV> 수정 완료. 이연이 님, 병합 바랍니다.','진행: <@UDEV> 수정 완료. 리드 확인이 필요합니다.',
   '지연: 인증 오류로 작업이 차단됐습니다 / 예상 20분','지연: 구독 한도 때문에 멈춘 상태입니다 / 예상 30분','지연: 저장소를 읽지 못했습니다 / 예상 10분','지연: 배포가 실패해 다시 봅니다 / 예상 10분',
   '진행: 권한이 없어 더 할 수 없습니다','착수: 배포가 중단됐습니다. 원인을 봅니다 / 예상 10분','<@UPLAN> 접속이 차단돼 검사를 못 하고 있습니다.',
   '진행: <@UDEV> 수정 완료. 이연이 님, 병합해 주세요.','지연: 리드 확인을 요청합니다 / 예상 5분','착수: 이연이 확인 부탁 / 예상 5분','진행: 이연이 님이 로그를 봐 주세요',
   '<@UPLAN> 시험은 통과했습니다. 이연이 님, 추정하신 원인이 맞습니다.','<@UDEV> 리드 확인 뒤 진행해 주세요.','<@UDEV> <@UHUMAN> 완료했습니다.','<@UDEV> 회장님 승인이 필요합니다.','<!channel> <@UDEV> 완료했습니다.',
   '279의 2·3단계는 승인 답이 올 때까지 보류합니다.','시험을 완료했습니다.'])
   await t.test(text,async st=>{const h=await setup(st);h.add('1',{text});await h.at(1000);assert.equal(h.out.length,1);});
+});
+
+// Written by a helper that saw neither the code nor its words: a bot that stands still, or wants something of the lead.
+test('sixty notes of a stuck bot or a wish to the lead, in words the code does not know, all come at once',async t=>{
+ const notes=JSON.parse(readFileSync(new URL('./fixtures/stuck-notes.json',import.meta.url),'utf8'));assert.equal(notes.length,60);
+ const h=await setup(t);notes.forEach((text:string,i:number)=>h.add(String(i),{text}));await h.at(1000);
+ const held=notes.filter((_:string,i:number)=>h.get('slack-'+i).wakeGate.verdict==='hold');
+ assert.deepEqual(held,[]);
 });
