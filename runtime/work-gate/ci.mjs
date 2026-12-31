@@ -10,7 +10,7 @@ export function gh(...args) {
 // A name is not an identity: different workflows/events and queued reruns may share it. Keep every visible check.
 export function checked(rollup) {
   if (!Array.isArray(rollup) || !rollup.length) return null;
-  const states = rollup.map(c => c.state ?? (c.status === 'COMPLETED' ? c.conclusion : 'PENDING'));
+  const states = rollup.map(c => c.status ? (c.status === 'COMPLETED' ? c.conclusion : 'PENDING') : c.state ?? 'PENDING');
   if (states.some(s => !['SUCCESS', 'NEUTRAL', 'SKIPPED', 'PENDING', 'EXPECTED'].includes(s))) return 'failure';
   return states.every(s => ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(s)) ? 'success' : 'pending';
 }
@@ -21,9 +21,12 @@ export function ciOf(repo, pr, acknowledgements = [], read = gh) {
   const pages = read('api', `repos/${repo}/actions/runs?head_sha=${pr.headRefOid}&per_page=100`, '--paginate', '--slurp');
   if (!Array.isArray(pages) || pages.some(p => !Array.isArray(p.workflow_runs))) return 'pending';
   const runs = pages.flatMap(p => p.workflow_runs), latest = new Map();
+  if (!pages.length || pages.some(p => !Number.isSafeInteger(p.total_count) || p.total_count !== runs.length)) return 'pending';
+  if (new Set(runs.map(r => r.id)).size !== runs.length) return 'pending';
+  const keyOf = r => JSON.stringify([r.workflow_id, r.event, r.head_branch]);
   for (const r of runs) {
-    if (r.head_sha !== pr.headRefOid || !r.workflow_id || !r.event || !r.head_branch || !Number.isSafeInteger(r.id) || !Number.isSafeInteger(r.run_number) || !Number.isSafeInteger(r.run_attempt)) return 'pending';
-    const key = JSON.stringify([r.workflow_id, r.event, r.head_branch]);
+    if (r.head_sha !== pr.headRefOid || typeof r.event !== 'string' || !r.event || typeof r.head_branch !== 'string' || !r.head_branch || ![r.workflow_id, r.id, r.run_number, r.run_attempt].every(n => Number.isSafeInteger(n) && n > 0)) return 'pending';
+    const key = keyOf(r);
     const held = latest.get(key);
     if (!held || r.run_number > held.run_number || (r.run_number === held.run_number && r.run_attempt > held.run_attempt)) latest.set(key, r);
     else if (r.run_number === held.run_number && r.run_attempt === held.run_attempt && r.id !== held.id) return 'pending';
@@ -31,7 +34,19 @@ export function ciOf(repo, pr, acknowledgements = [], read = gh) {
   const current = [...latest.values()];
   if (current.some(r => r.status !== 'completed')) return 'pending';
   if (current.some(r => r.conclusion !== 'success')) return 'failure';
-  const checks = checked(pr.statusCheckRollup);
+  const visible = [];
+  for (const check of pr.statusCheckRollup ?? []) {
+    const match = /\/actions\/runs\/(\d+)(?:\/|$)/.exec(check.detailsUrl ?? '');
+    if (match) {
+      const run = runs.find(r => String(r.id) === match[1]);
+      if (!run) return 'pending'; // a visible Actions check is evidence of a run, even if the API omitted it
+      const newest = latest.get(keyOf(run));
+      // Ignore an older check only with proof that the same workflow/event/branch has a newer successful run.
+      if (newest.id !== run.id && newest.run_number > run.run_number) continue;
+    } else if ((check.status || check.__typename === 'CheckRun') && !current.length) return 'pending';
+    visible.push(check);
+  }
+  const checks = checked(visible);
   if (checks) return checks;
   // A path-filtered PR needs a registered independent reviewer's scoped acknowledgement, even with no Actions runs.
   if (runs.length || pr.mergeable !== 'MERGEABLE' || !pr.baseRefName || !/^[a-f0-9]{40}$/.test(pr.baseRefOid ?? '')) return 'pending';

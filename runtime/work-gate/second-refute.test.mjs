@@ -26,7 +26,7 @@ test('C1/H4/H5: run identity, needs gaps, reruns, failure, and scoped no-CI evid
   assert.equal(typeof ci.ciOf, 'function', 'shared whole-run validation is required');
   const pr = {number: 1, headRefOid: A, baseRefName: 'main', baseRefOid: B, mergeable: 'MERGEABLE', statusCheckRollup: [{status: 'COMPLETED', conclusion: 'SUCCESS'}]};
   const run = {id: 1, workflow_id: 10, head_sha: A, head_branch: 'fix/x', event: 'pull_request', run_number: 1, run_attempt: 1, status: 'in_progress', conclusion: null};
-  const check = (runs, p = pr, ack = []) => ci.ciOf('o/r', p, ack, () => [{workflow_runs: runs}]);
+  const check = (runs, p = pr, ack = []) => ci.ciOf('o/r', p, ack, () => [{total_count: runs.length, workflow_runs: runs}]);
   assert.equal(check([run]), 'pending', 'needs gap');
   assert.equal(check([{...run, status: 'completed', conclusion: 'success'}]), 'success');
   assert.equal(check([{...run, status: 'completed', conclusion: 'failure'}]), 'failure');
@@ -37,6 +37,17 @@ test('C1/H4/H5: run identity, needs gaps, reruns, failure, and scoped no-CI evid
   assert.equal(check([], none, ack), 'none', 'explicit independent acknowledgement');
   for (const changed of [{baseRefName: 'other'}, {baseRefOid: A}, {headRefOid: B}, {mergeable: 'CONFLICTING'}]) assert.equal(check([], {...none, ...changed}, ack), 'pending');
   assert.equal(check([run], none, ack), 'pending', 'ack cannot hide an existing run');
+  const actions = {...pr, statusCheckRollup:[{status:'COMPLETED',conclusion:'SUCCESS',detailsUrl:'https://github.com/o/r/actions/runs/1/job/10'}]};
+  assert.equal(check([], actions), 'pending', 'visible Actions run absent from API');
+  assert.equal(check([{...run,status:'completed',conclusion:'success'}], actions), 'success');
+  assert.equal(check([], {...pr,statusCheckRollup:[{context:'external-ci',state:'SUCCESS'}]}), 'success', 'external status contexts remain supported');
+  assert.equal(ci.ciOf('o/r', actions, [], () => [{total_count:2,workflow_runs:[{...run,status:'completed',conclusion:'success'}]}]), 'pending', 'missing page');
+  assert.equal(ci.ciOf('o/r', actions, [], () => [{workflow_runs:[]}]), 'pending', 'missing count');
+  const newer = {...run,id:2,run_number:2,status:'completed',conclusion:'success'};
+  const rerun = {...pr,statusCheckRollup:[{status:'COMPLETED',conclusion:'FAILURE',detailsUrl:'https://github.com/o/r/actions/runs/1/job/10'}, {status:'COMPLETED',conclusion:'SUCCESS',detailsUrl:'https://github.com/o/r/actions/runs/2/job/20'}]};
+  assert.equal(check([{...run,status:'completed',conclusion:'failure'},newer],rerun), 'success', 'provably superseded failed run does not block forever');
+  assert.equal(ci.ciOf('o/r', rerun, [], () => [{total_count:2,workflow_runs:[{...run,status:'completed',conclusion:'failure'}]},{total_count:2,workflow_runs:[newer]}]), 'success', 'all pages read');
+
 });
 
 test('C2: program passes, including existing verdicts, cannot satisfy independent review', {skip}, () => {
@@ -95,7 +106,7 @@ test('C3/C4: actual old schema through 001..005 repairs numbered targets and ske
     assert.equal(q('SELECT string_agg(e::text,\'|\' ORDER BY effect_id) FROM work.effect e'), state, '005 idempotent');
     assert.equal(events(), hash, 'immutable events preserved');
     // Apply order can differ from receipt order when an earlier received event was parked.
-    q(`UPDATE work.effect SET settled_no=NULL WHERE effect_id IN ('${effects[0]}','${effects[1]}'); UPDATE work.event_result SET at=clock_timestamp()+interval '1 second' WHERE event_id=2`);
+    q(`UPDATE work.effect SET settled_no=NULL WHERE effect_id IN ('${effects[0]}','${effects[1]}'); UPDATE work.event_result SET at=(SELECT at+interval '1 microsecond' FROM work.event_result WHERE event_id=4) WHERE event_id=2`);
     q(migration());
     assert.equal(q("SELECT effect_id FROM work.effect WHERE effect_id IN ('"+effects.join("','")+"') ORDER BY settled_no DESC LIMIT 1"), effects[0], 'application time beats receive ID and sender clock');
     // Modern settled numbers remain unchanged; the sequence must exceed all assigned values.
@@ -108,6 +119,19 @@ test('C3/C4: actual old schema through 001..005 repairs numbered targets and ske
     q(`UPDATE work.effect SET settled_no=NULL WHERE effect_id='${unknown}'; UPDATE work.event_result SET result='parked' WHERE subject='${unknown}' AND event_id=(SELECT max(event_id) FROM work.event WHERE subject='${unknown}')`);
     assert.throws(() => q(migration()), /unrecoverable settlement evidence/);
     q(`UPDATE work.event_result SET result='applied' WHERE subject='${unknown}'; UPDATE work.effect SET settled_no=${modern} WHERE effect_id='${unknown}'`);
+    // Two real nodes' accepted events, with irrecoverably tied DB application timestamps in this fixture.
+    q("INSERT INTO work.deploy_target VALUES ('deploy:tie','o/r')");
+    for (const [i, node] of ['node-a','node-b'].entries()) {
+      const id = `eff:deploy:tie:${(i ? 'e' : 'd').repeat(40)}`;
+      const events = [
+        {seq: node === 'node-a' ? ++seq : 1, key:`tie:${node}:1`, kind:'effect.intended', subject:id, actor:'iyen', at:'2026-01-01T00:00:00Z', body:{kind:'deploy',target:'deploy:tie'}},
+        {seq: node === 'node-a' ? ++seq : 2, key:`tie:${node}:2`, kind:'effect.settled', subject:id, actor:'iyen', at:'2026-01-01T00:01:00Z', body:{result:'confirmed',ref:'seen'}},
+      ];
+      q(`SELECT work.sync('${node}', $J$${JSON.stringify(events)}$J$)`);
+    }
+    q("UPDATE work.effect SET settled_no=NULL WHERE target='deploy:tie'; UPDATE work.event_result SET at='2026-01-01T00:02:00Z' WHERE subject LIKE 'eff:deploy:tie:%'");
+    assert.throws(() => q(migration()), /ambiguous cross-node application order/);
+    // Preserve ambiguous rows for the failed-closed assertion; target preflight runs first below.
     q(`UPDATE work.effect SET target='mystery' WHERE effect_id='${unknown}'`);
     assert.throws(() => q(migration()), /unmappable\/ambiguous/);
   } finally { db.stop(); }

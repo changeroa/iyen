@@ -168,3 +168,36 @@ test('second H1: a hyphen-starting confirmation is a value, never a work option'
   assert.equal(result.status, 0, result.out);
   assert.equal(effect(name, ONE), `confirmed deploy:${name}`);
 });
+
+test('second C1: a hold arriving during GitHub CI fetch is checked afterward against the real DB', {skip}, async t => {
+  const a = await start(t), started = join(a.home, 'ci-started'), id = `eff:merge:example/app#96:${HEAD}`;
+  facts(['change.seen','pr:example/app#96',{repo:'example/app',head_sha:HEAD,ci:'success',ci_sha:HEAD}],
+    ['change.verdict','pr:example/app#96',{head_sha:HEAD,gate:'review',result:'pass',ref:'review'}]);
+  writeFileSync(join(a.home, 'bin/gh'), `#!/usr/bin/env node
+const fs=require('fs'), {spawnSync}=require('child_process'), args=process.argv.slice(2);
+if(args[0]==='api') {
+  fs.writeFileSync('${started}',''); spawnSync('sleep',['1']);
+  console.log(JSON.stringify([{total_count:1,workflow_runs:[{id:1,workflow_id:1,run_number:1,run_attempt:1,head_sha:'${HEAD}',head_branch:'fix/x',event:'pull_request',status:'completed',conclusion:'success'}]}]));
+} else if(args[1]==='view') console.log(JSON.stringify({number:96,state:'OPEN',headRefOid:'${HEAD}',baseRefName:'main',baseRefOid:'${HEAD}',mergeable:'MERGEABLE',statusCheckRollup:[{status:'COMPLETED',conclusion:'SUCCESS',detailsUrl:'https://github.com/example/app/actions/runs/1/job/1'}]}));
+else if(args[1]==='merge') fs.writeFileSync('${a.home}/ran','BAD');
+`, {mode:0o755});
+  const merging = a.run('bin/guarded-gh', ['pr','merge','96','--repo','example/app','--match-head-commit',HEAD]);
+  await until(() => existsSync(started), 'CI fetch started');
+  facts(['hold.set','hold:during-ci',{resource:'merge:example/app',reason:'hold during CI fetch'}]);
+  const result = await merging;
+  assert.equal(a.ran(), false, 'hold arrived during CI; merge must not execute: '+result.out);
+  assert.equal(result.status, 75, result.out);
+  assert.match(result.out, /held:hold during CI fetch/);
+  assert.equal(db.sql(`SELECT count(*) FROM work.event WHERE kind='effect.intended' AND subject='${id}'`), '1', 'final recheck records no new intention');
+  db.sql("UPDATE work.hold SET released_at=now(),released_ref='test cleanup' WHERE hold_id='hold:during-ci'");
+});
+
+test('second H1: a refusal before intention does not swallow a later explicit settlement', {skip}, async t => {
+  const a = await start(t), name = target('second-no-intent'), id = `eff:deploy:${name}:${ONE}`;
+  const {openJournal} = await import('./journal.mjs'), journal = await openJournal(join(a.dir,'gate.db'));
+  const {id: row} = journal.begin({effect:id,resource:`deploy:${name}`});
+  journal.set(row,{state:'failed',ref:'before intention'}); journal.close();
+  const result = await a.gate(['settle',id,'--confirmed=- observed']);
+  assert.equal(result.status,0,result.out);
+  assert.equal(effect(name,ONE),`confirmed deploy:${name}`);
+});

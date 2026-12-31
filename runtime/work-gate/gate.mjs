@@ -261,6 +261,9 @@ async function run(job, command, cfg) {
       if (!reasons.length && !shadow && limit < 1000) reasons.push('LEASE_SHORT: 확인하는 데 오래 걸려 남은 자리 시간이 모자람');
       if (job.kind === 'merge' && !reasons.length) {
         beforeMerge(job, work);
+        const check = work('check', job.resource, token, '--pr', job.change, '--sha', job.sha);
+        if (check.error) reasons.push(cut(`${check.error}: ${check.text ?? ''}`));
+        else if (check.ok !== true || check.blockers?.length) reasons.push(...(check.blockers?.length ? check.blockers : ['not_ok']));
         if (!shadow) {
           limit = ttlMs(job.ttl) - (Date.now() - answerLeaseAsked) - cfg.marginMs;
           if (limit < 1000) reasons.push('LEASE_SHORT: CI 확인 뒤 남은 자리 시간이 모자람');

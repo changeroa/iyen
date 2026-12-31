@@ -63,7 +63,7 @@ async function start(t) {
     const out = v => console.log(JSON.stringify(v));
     if (a[0] === 'pr' && a[1] === 'list') out(s.open);
     else if (a[0] === 'pr') out(s.view[a[2]] ?? {state: 'OPEN'});
-    else if (a[1].includes('/actions/runs')) out([{workflow_runs: s.runs ? [{id:1,workflow_id:1,run_number:1,run_attempt:1,head_sha:s.open[0].headRefOid,head_branch:'fix/x',event:'pull_request',status:'queued'}] : s.open.filter(p => p.statusCheckRollup.length).map(p => ({id:p.number,workflow_id:p.number,run_number:1,run_attempt:1,head_sha:p.headRefOid,head_branch:'fix/x',event:'pull_request',status:'completed',conclusion:'success'})).filter(r => a[1].includes(r.head_sha))}]);
+    else if (a[1].includes('/actions/runs')) { const pages = [{workflow_runs: s.runs ? [{id:1,workflow_id:1,run_number:1,run_attempt:1,head_sha:s.open[0].headRefOid,head_branch:'fix/x',event:'pull_request',status:'queued'}] : s.open.filter(p => p.statusCheckRollup.length).map(p => ({id:p.number,workflow_id:p.number,run_number:1,run_attempt:1,head_sha:p.headRefOid,head_branch:'fix/x',event:'pull_request',status:'completed',conclusion:'success'})).filter(r => a[1].includes(r.head_sha))}]; pages[0].total_count=pages[0].workflow_runs.length; out(pages); }
     else out({commit: {message: s.message ?? 'x'}});\n`);
   chmodSync(join(bin, 'gh'), 0o755);
   const env = {...process.env, HOME: m.home, WORK_DIR: m.dir, HC_TERMINAL_ID: '', IYEN_PRIVATE_DIR: join(repo, 'private.example'), PATH: [bin, process.env.PATH].join(delimiter)};

@@ -34,7 +34,7 @@
 - **PR 사본**: `node runtime/work-gate/github-sync.mjs`를 program이나 lead 이름으로 적는 기기 **한 곳**에서 5분마다 돌려요(예: `bin/work job github-sync -- node runtime/work-gate/github-sync.mjs`를 launchd에 걸기). `repo_policy`의 저장소마다 열린 PR의 head 커밋과 CI, 다른 곳에서 병합·닫힌 것을 적어요. 그 기기에는 `gh` 로그인이 있어야 해요.
 - **검사 판정**: `bin/work verdict pass|fail <저장소#PR> <커밋 40자> --ref <근거 링크>`. 역할 봇은 agent-team의 `slack-post --verdict`가 같은 것을 적어요.
 
-CI는 현재 head의 검사와 Actions run **전체**를 함께 읽어요. run은 workflow ID·event·head branch로 구별하고 run number/attempt로 새 실행을 골라요. 그 실행이 모두 completed/success여야 해요. 검사 이름만 같다고 합치지 않고, queued의 0 날짜도 완료된 검사로 덮지 않아요. 모호하거나 API를 읽지 못하면 막아요. 동기화와 `work-gate`의 병합 실행 직전이 같은 검증을 써요(`merge.sh`, `dori merge`, 직접 `guarded-gh pr merge`의 on 경로).
+CI는 현재 head의 검사와 Actions run **전체**를 함께 읽어요. run은 workflow ID·event·head branch로 구별하고 run number/attempt로 새 실행을 골라요. 그 실행이 모두 completed/success여야 해요. 검사 이름만 같다고 합치지 않고, queued의 0 날짜도 완료된 검사로 덮지 않아요. 모호하거나 API를 읽지 못하면 막아요. Actions check가 가리키는 run ID가 API에서 빠지거나 전체 페이지/개수가 맞지 않아도 막아요. 외부 status context만 있는 경우에는 해당 상태를 따로 확인해요. 동기화와 `work-gate`의 병합 실행 직전이 같은 검증을 써요. GitHub 조회가 끝난 뒤 DB의 token/보류/head/판정을 다시 확인하고 남은 lease를 계산해요(`merge.sh`, `dori merge`, 직접 `guarded-gh pr merge`의 on 경로).
 
 검사가 0개면 시간이 지나도 `pending`이에요. 경로 필터로 정당하게 CI가 없는 PR은, 현재 head·base 이름·base 커밋의 변경 경로와 workflow/외부 검사 정책을 **독립 리뷰어가 직접 확인한 뒤** 기존 `change.verdict`로 범위를 한정해 확인해요. 자동으로 경로 필터를 증명하는 기능은 아니에요. 만든 이를 아는 PR만 가능하고 program actor와 만든 이의 pass는 세지 않아요. 기존 리뷰/회장님 병합 승인도 여전히 필요해요.
 
@@ -46,7 +46,7 @@ node runtime/work-gate/github-sync.mjs --repo owner/repo
 bin/merge.sh owner/repo 12 <head> --no-ci
 ```
 
-이 확인은 PR/head/base가 바뀌면 효력이 없고, run이나 검사가 있으면 그것을 건너뛰지 못해요. 정책이 바뀌면 기존 확인을 같은 gate의 fail로 철회하고 다시 검토해요. 정책 변경을 자동 감지하지는 않아요. 예전 같은 이름의 실패 검사까지 응답에 함께 남으면 보수적으로 막으므로 GitHub 실물의 실행/검사 상태를 정리하고 다시 확인해요.
+이 확인은 PR/head/base가 바뀌면 효력이 없고, run이나 검사가 있으면 그것을 건너뛰지 못해요. 정책이 바뀌면 기존 확인을 같은 gate의 fail로 철회하고 다시 검토해요. 정책 변경을 자동 감지하지는 않아요. 이전 실패 check의 run ID와 같은 workflow/event/branch의 더 새 성공 run을 확인하면 이전 것은 제외해요. 같은 run ID의 attempt 사이에 남은 옛 실패처럼 신원을 확정할 수 없으면 보수적으로 막으므로 GitHub 실물의 실행/검사 상태를 정리하고 다시 확인해요.
 
 program actor(기본 ops 포함)나 PR을 만든 이가 적은 통과는 세지 않아요. DB도 새 program pass를 거절하고 기존 program pass를 제외해요. 만든 이는 PR 본문의 `Made-by: <이름>` 줄, 없으면 브랜치 이름(`role-agents/`는 `dev`, `policy/`는 `iyen`)으로 알아요. **둘 다 없으면 만든 이를 몰라 막지 못해요.** 이연이가 그 밖의 브랜치로 직접 만든 PR에는 `Made-by: iyen`을 적어요.
 

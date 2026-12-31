@@ -14,7 +14,7 @@ const SHA = 'c'.repeat(40), OID = 'e'.repeat(40), PR = 'example/app#12', EFFECT 
 const GH = `#!/usr/bin/env node
 const fs = require('node:fs'), [a, b, ...rest] = process.argv.slice(2), at = n => process.env.WORLD + '/' + n;
 const has = n => fs.existsSync(at(n)), HEAD = '${SHA}';
-if (a === 'api') { const runs = {workflow_runs:[{id:1,workflow_id:1,run_number:1,run_attempt:1,head_sha:HEAD,head_branch:'fix/x',event:'pull_request',status:has('ci-running')?'in_progress':'completed',conclusion:has('ci-failed')?'failure':'success'}]}; console.log(JSON.stringify(rest.includes('--slurp') ? [runs] : runs)); }
+if (a === 'api') { const runs = {total_count:1,workflow_runs:[{id:1,workflow_id:1,run_number:1,run_attempt:1,head_sha:HEAD,head_branch:'fix/x',event:has('ci-running')||has('ci-failed')?'push':'pull_request',status:has('ci-running')?'in_progress':'completed',conclusion:has('ci-failed')?'failure':'success'}]}; console.log(JSON.stringify(rest.includes('--slurp') ? [runs] : runs)); }
 else if (b === 'checks') console.log('[{"name":"ci","bucket":"pass"}]');
 else if (b === 'view') {
   if (has('gh-down')) process.exit(1);
@@ -104,7 +104,7 @@ test('on: a merge the database agrees with goes out once, in the order the desig
   assert.match(result.out, new RegExp(`MERGED ${OID}`));
   assert.equal(w.merges().length, 1);
   assert.deepEqual(w.calls().map(line => line.split(' ').slice(0, 2).join(' ')),
-    [`gate ${PR}`, 'lease merge:example/app', `show ${EFFECT}`, 'record effect.intended', 'check merge:example/app', 'changes ', `settle ${EFFECT}`, `show ${EFFECT}`, 'record change.merged', 'free merge:example/app']);
+    [`gate ${PR}`, 'lease merge:example/app', `show ${EFFECT}`, 'record effect.intended', 'check merge:example/app', 'changes ', 'check merge:example/app', `settle ${EFFECT}`, `show ${EFFECT}`, 'record change.merged', 'free merge:example/app']);
   assert.match(w.calls().find(line => line.startsWith('record effect.intended')), / --key effect\.intended:\S+:\d+\.\d+$/);
   assert.ok(w.calls().includes(`gate ${PR} ${SHA}`));
   assert.ok(w.calls().includes(`check merge:example/app 7 --pr ${PR} --sha ${SHA}`));
@@ -374,6 +374,14 @@ test('dori merge goes through the same gate after its own checks', async t => {
   assert.deepEqual(on.merges(), []);
   on.answers({});
   assert.equal((await on.dori('merge')).status, 0);
+  for (const state of ['ci-running','ci-failed']) {
+    const w = await reviewed('on');
+    w.touch(state);
+    const refused = await w.dori('merge');
+    assert.notEqual(refused.status, 0, refused.out);
+    assert.match(refused.out, /CI: (pending|failure)/);
+    assert.equal(w.merges().length, 0);
+  }
   for (const mode of [null, 'shadow']) {
     const w = await reviewed(mode);
     w.answers(held);

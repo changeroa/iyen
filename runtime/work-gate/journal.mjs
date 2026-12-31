@@ -56,7 +56,7 @@ export async function openJournal(path) {
     settle: (effect, resource, state, ref, now = Date.now()) => atomic(() => {
       reap(now);
       if (all("SELECT id FROM attempt WHERE effect=? AND state IN ('held','sent')", effect).length) return false;
-      const rows = all("SELECT id FROM attempt WHERE effect=? AND (state='unknown' OR (told=0 AND state IN ('confirmed','failed')))", effect);
+      const rows = all("SELECT id FROM attempt WHERE effect=? AND (state='unknown' OR (intended=1 AND told=0 AND state IN ('confirmed','failed')))", effect);
       for (const row of rows) set(row.id, {state, ref, told: 0, tell_error: null});
       if (!rows.length) db.prepare('INSERT INTO attempt (effect, resource, at, state, ref, intended) VALUES (?,?,?,?,?,1)').run(effect, resource, now, state, ref);
       return true;
