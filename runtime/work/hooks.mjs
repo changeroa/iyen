@@ -7,6 +7,7 @@ import {SHADOW_COPY} from '../lead-mode.mjs';
 import {promiseIn} from '../work-ledger/outcome.mjs';
 import {call, keep, recording, workConfig, workDir} from './client.mjs';
 import {asked, effect, finished, handed, received} from './events.mjs';
+import {withAccept} from './scan.mjs';
 
 // workd answers in a few milliseconds. When it did not once, the next records go to files at once for a while.
 const HOOK_MS = 100, REST_MS = 30_000;
@@ -43,12 +44,19 @@ export const noteReceived = (item, inbox) => safely(cfg => {
 });
 /** Once the lead's session holds the items. */
 export const noteHanded = (items, inbox) => safely(cfg => live(inbox) && send(items.filter(item => item.status === 'submitted').map(item => handed(item, cfg)).filter(Boolean)));
+/** After the accept receipt: the lead has the item, whether or not the dispatcher ever saw it in the session. */
+export const noteAccepted = (item, at, inbox) => safely(cfg => {
+  const got = live(inbox) && received(item, cfg);
+  return got && send([{...got, backfill: true}, handed({...item, acceptedAt: at}, cfg)]);
+});
 /** After the finish receipt. The whole item goes along, in case the machine started recording after it came. */
 export const noteClosed = (item, finish, sentFor, inbox) => safely(cfg => {
   if (!live(inbox) || !received(item, cfg)) return;
-  const sent = sentFor(), events = finished(item, finish, sent, cfg);
+  const taken = withAccept(inbox, item), sent = sentFor(), events = finished(taken, finish, sent, cfg);
+  // With no earlier mark of the hand-over, the finish is its first record and this hook's own.
+  const repeated = ['message.received', ...(taken.submittedAt || taken.acceptedAt ? ['message.handed'] : [])];
   if (sent.some(r => promiseIn(r.text))) line('refusals.jsonl', {code: 'PROMISE_UNREGISTERED', subject: events.at(-1).subject});
-  return send(events.map(e => ['message.received', 'message.handed'].includes(e.kind) ? {...e, backfill: true} : e));
+  return send(events.map(e => repeated.includes(e.kind) ? {...e, backfill: true} : e));
 });
 
 /** The role bots a Slack post calls. They take over what it asks for. */

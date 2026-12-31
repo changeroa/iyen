@@ -2,7 +2,7 @@ import {atomic} from './slack-common.mjs';
 import {assertLeadMay} from './lead-mode.mjs';
 import {inboxDir,lease,list,readEvent,readJson,receipt} from './inbox.mjs';
 import {sentFor} from './outbound.mjs';
-import {noteClosed} from './work/hooks.mjs';
+import {noteAccepted,noteClosed} from './work/hooks.mjs';
 
 export async function command(action,id,dir=inboxDir(),{missing,settled}={}){
  if(action==='list')return list(dir).filter(e=>id?e.eventId===id:e.status!=='handled')
@@ -24,6 +24,7 @@ export async function command(action,id,dir=inboxDir(),{missing,settled}={}){
   throw new Error('still_owed: finish --event '+id+' --settled "where the report was given, or why it is no longer owed"');
  const done={id,at:new Date().toISOString(),action,missing,settled};
  await atomic(receipt(dir,id,kind),done);
+ if(kind==='accept')await noteAccepted(e,done.at,dir);
  if(kind==='finish')await noteClosed(e,done,()=>sentFor(e),dir);
  return ({accept:'ACCEPTED ',finish:'HANDLED ',resend:'RESEND_REQUESTED ',owe:'OWED '})[kind]+id;
 }
