@@ -1,6 +1,5 @@
 // Second refutation: real isolated PostgreSQL, including actual deployed old schema; never production configuration.
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -85,7 +84,7 @@ test('C3/C4: actual old schema through 001..005 repairs numbered targets and ske
   const db = database();
   try {
     db.sql('CREATE DATABASE legacy', 'postgres');
-    db.sql(execFileSync('git', ['-C', repo, 'show', '7ba397c98937b7fa89d97fa58f161f24a5790869:work-db/server/sql/schema.sql'], {encoding: 'utf8'}), 'legacy');
+    db.sql(readFileSync(new URL('./fixtures/schema-7ba397c.sql', import.meta.url), 'utf8'), 'legacy');
     db.sql(readFileSync(join(repo, 'work-db/test/seed.sql'), 'utf8'), 'legacy');
     const q = text => db.sql(text, 'legacy');
     for (const name of ['001-wait-rules', '002-unknown-deploy']) q(sqlFile(`upgrade/${name}.sql`));
