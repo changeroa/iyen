@@ -29,6 +29,7 @@ async function setup(t: TestContext, leadTransport = "pi", config: object = {}) 
     PATH: `${join(home, "bin")}:/usr/bin:/bin`,
     ANTHROPIC_API_KEY: "billed",
     CLAUDE_CODE_USE_BEDROCK: "1",
+    PI_CLIPBOARD_OSC52: "0", // The lead must not depend on an SSH or caller environment.
   };
   return {
     put,
@@ -47,6 +48,7 @@ test("the lead starts without any billed credential and passes on pi's exit code
   await assert.rejects(h.read("claude.calls"), { code: "ENOENT" });
   assert.doesNotMatch(await h.read("pi.env"), /ANTHROPIC_|CLAUDE_CODE_USE_/);
   assert.ok((await h.read("pi.env")).split("\n").includes(`LEAD_NODE=${process.execPath}`));
+  assert.ok((await h.read("pi.env")).split("\n").includes("PI_CLIPBOARD_OSC52=1"));
   const args = await h.read("pi.args");
   assert.match(args, /--provider claude-sdk --model claude-opus-5-6/);
   assert.match(args, /--no-approve/);

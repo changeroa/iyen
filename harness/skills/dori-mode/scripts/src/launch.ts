@@ -149,8 +149,8 @@ const startLane = async (
   let ref: SessionRef;
   try {
     hosted = AGENT_SESSION_KINDS.has(rts.lane.kind);
-    // #197: the state dir may come from the config file, so the lane gets it absolute (DORI_CONFIG: laneLaunchEnv).
     const env = hosted ? {} : { ...laneEnv(deps), DORI_STATE_DIR: resolve(deps.config.stateDir) };
+    if (!hosted) Object.assign(env, { PI_CLIPBOARD_OSC52: "1" });
     const spec = { name: input.key, role: "lane", container: "tab", cwd, env, model } as const;
     ref = await rts.lane.create(group === undefined ? spec : { ...spec, group });
   } catch (e) {
