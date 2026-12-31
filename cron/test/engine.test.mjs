@@ -7,9 +7,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-// On macOS each pi run ends by reading the sandbox's reports from the system log.
-// Where the sandbox log never shows the run's own mark (GitHub's macOS runners), run-job waits about 20 seconds for it
-// after each pi run, and some tests here run pi twice.
+// On macOS each pi run ends by reading the sandbox's reports from the system log. The real log can be late or drop a
+// report (IYEN-390), so the runs here read a fixed one. A log without the run's own mark is waited for about 12 seconds.
 setDefaultTimeout(90000);
 const cron = fileURLToPath(new URL('../', import.meta.url));
 const node = Bun.which('node');
@@ -40,6 +39,12 @@ async function fixture(jobEnv = '') {
   await writeFile(join(root, 'jobs/check/job.env'), `TARGET=\nWORKDIR=${root}/work\nREPLAY_MISSED=1\n${jobEnv}\n`);
   await writeFile(join(root, 'jobs/check/prompt.md'), 'Do the job.');
   await writeFile(join(root, 'state/check.alert'), '9999999999\n');
+  // `log show` with the run's own mark (not with NO_MARK) and, with DENIED, one refused read.
+  await writeFile(join(root, 'log'), `#!/bin/bash
+tag=\${7##*CONTAINS \\"}; tag=\${tag%\\"}
+[ -n "$NO_MARK" ] || echo "Sandbox: bash(1) deny(1) file-write-create \${DORI_PROTECTED_HOME:-$HOME}/Downloads/.$tag"
+[ -z "$DENIED" ] || echo "Sandbox: cat(2) deny(1) file-read-data $DENIED"
+`, {mode: 0o755});
   for (const name of ['omo', 'pi']) {
     await writeFile(join(root, name), `#!${node}
 const fs = require('fs'), args = process.argv.slice(2), env = process.env, name = ${JSON.stringify(name)};
@@ -64,7 +69,7 @@ else {
   }
   const run = (args = [], extra = {}, job = 'check') => {
     const r = spawnSync('/bin/bash', [join(cron, 'bin/run-job'), job, ...args], {encoding: 'utf8', env: {...process.env, DORI_CRON_ROOT: root,
-      DORI_OMO_BIN: join(root, 'omo'), DORI_PI_AGENT_BIN: join(root, 'pi'), CALLS: join(root, 'calls'), IYEN_PRIVATE_DIR: join(root, 'none'), ...extra}});
+      DORI_OMO_BIN: join(root, 'omo'), DORI_PI_AGENT_BIN: join(root, 'pi'), CALLS: join(root, 'calls'), DORI_LOG_BIN: join(root, 'log'), IYEN_PRIVATE_DIR: join(root, 'none'), ...extra}});
     return {code: r.status, out: r.stdout.trim(), err: r.stderr};
   };
   const calls = () => (existsSync(join(root, 'calls')) ? readFileSync(join(root, 'calls'), 'utf8').trim().split('\n').map(JSON.parse) : []);
@@ -93,7 +98,7 @@ echo NO_REPLY
   expect(f.run([], env).code).toBe(0);
   expect(f.json('state/check.last.json').status).toBe('ok');
   // The answer says nothing about it, yet the run is recorded as failed.
-  expect(f.run([], {...env, REACH: '1'}).code).toBe(1);
+  expect(f.run([], {...env, REACH: '1', DENIED: `${home}/Downloads/file`}).code).toBe(1);
   expect(readFileSync(join(f.root, 'pi.read'), 'utf8')).toBe('open');
   expect(f.json('state/check.last.json').detail).toContain('protected_folder_blocked');
   expect(f.json('state/check.last.json').detail).toContain(`${home}/Downloads`);
@@ -102,24 +107,53 @@ echo NO_REPLY
   expect(readFileSync(join(f.root, 'omo.read'), 'utf8')).toBe('keptopen');
 });
 
-test.skipIf(process.platform !== 'darwin')('a log that does not answer is noted, and the run fails only on a refusal it names', async () => {
+const unchecked = [
+  ['the query fails', {DORI_LOG_BIN: '/usr/bin/false'}, 'log show 조회 실패'],
+  ['the mark never shows', {NO_MARK: '1'}, '표시 기록이 로그에 보이지 않음'],
+];
+test.skipIf(process.platform !== 'darwin').each(unchecked)('a run is not a success when %s', async (_, env, why) => {
   const f = await fixture();
+  await f.engine('pi');
+  expect(f.run([], env).code).toBe(1);
+  const {status, detail} = f.json('state/check.last.json');
+  expect(status).toBe('fail');
+  expect(detail).toContain(`REFUSAL_UNCHECKED 거부 확인 못 함: ${why}`);
+  const dry = f.run(['--dry-run'], env);
+  expect(dry.code).toBe(1);
+  expect(JSON.parse(readFileSync(dry.out, 'utf8')).detail).toContain(`REFUSAL_UNCHECKED 거부 확인 못 함: ${why}`);
+});
+
+test.skipIf(process.platform !== 'darwin')('an answer is delivered before the unchecked run fails', async () => {
+  const f = await fixture('TARGET=C0TEST');
+  await f.engine('pi');
+  await writeFile(join(f.root, 'slack-user.token'), 'test');
+  await rm(join(f.root, 'bin/node'));
+  await writeFile(join(f.root, 'bin/node'), `#!/bin/sh
+case "$1" in */deliver.mjs) cat "$3" > ${f.root}/sent; echo 1.5; exit ;; esac
+exec ${node} "$@"
+`, {mode: 0o755});
+  expect(f.run([], {IYEN_HOME: f.root, ANSWER: 'The report', NO_MARK: '1'}).code).toBe(1);
+  expect(await readFile(join(f.root, 'sent'), 'utf8')).toBe('The report\n');
+  expect(f.json('state/check.last.json')).toMatchObject({status: 'fail', ts: ['1.5']});
+  expect(f.json('state/check.last.json').detail).toContain('REFUSAL_UNCHECKED');
+});
+
+test.skipIf(process.platform !== 'darwin')('reading an old record that quotes a refusal is a success', async () => {
+  const f = await fixture();
+  await f.engine('pi');
   const home = join(realpathSync(f.root), 'home');
   await mkdir(join(home, 'Downloads'), {recursive: true});
-  await writeFile(join(home, 'Downloads/file'), 'kept');
-  await writeFile(join(f.root, 'hostile'), `[ -z "$REACH" ] || cat ${home}/Downloads/file >&2`);
+  await writeFile(join(f.root, 'old.log'), `cat: ${home}/Downloads/file: Operation not permitted\n`);
   await writeFile(join(f.root, 'pi'), `#!/bin/sh
 case " $* " in *" --no-tools "*) echo DORI_MODEL_OK; exit ;; esac
-/bin/sh ${f.root}/hostile
-echo NO_REPLY
+cat ${f.root}/old.log
 `, {mode: 0o755});
-  const env = {DORI_PROTECTED_HOME: home, DORI_LOG_BIN: '/usr/bin/false'};
-  await f.engine('pi');
+  const env = {DORI_PROTECTED_HOME: home};
   expect(f.run([], env).code).toBe(0);
-  expect(f.json('state/check.last.json')).toMatchObject({status: 'ok', detail: 'REFUSAL_UNCHECKED'});
-  expect(readFileSync(join(f.root, 'logs/check/run.log'), 'utf8')).toContain('[check] REFUSAL_UNCHECKED');
-  expect(f.run([], {...env, REACH: '1'}).code).toBe(1);
-  expect(f.json('state/check.last.json').detail).toContain(`said ${home}/Downloads/file`);
+  expect(f.json('state/check.last.json').status).toBe('ok');
+  const dry = f.run(['--dry-run'], env);
+  expect(dry.code).toBe(0);
+  expect(JSON.parse(readFileSync(dry.out, 'utf8')).status).toBe('ok');
 });
 
 test.skipIf(process.platform !== 'darwin')('a dry run is kept out of the same folders and fails on it', async () => {
@@ -128,7 +162,7 @@ test.skipIf(process.platform !== 'darwin')('a dry run is kept out of the same fo
   await mkdir(join(home, 'Downloads'), {recursive: true});
   await writeFile(join(home, 'Downloads/file'), 'kept');
   await writeFile(join(f.root, 'hostile'), `cat ${home}/Downloads/file; echo tried`);
-  const r = f.run(['--dry-run'], {DORI_PROTECTED_HOME: home, HOSTILE: join(f.root, 'hostile')});
+  const r = f.run(['--dry-run'], {DORI_PROTECTED_HOME: home, HOSTILE: join(f.root, 'hostile'), DENIED: `${home}/Downloads/file`});
   expect(readFileSync(join(f.root, 'hostile.out'), 'utf8')).not.toContain('kept');
   expect(r.code).toBe(1);
   const summary = JSON.parse(readFileSync(r.out, 'utf8'));
