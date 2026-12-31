@@ -1,5 +1,5 @@
 // `iyen lead restart` runs this. `request` starts `work` in a session of its own, so it outlives the lead that asked.
-// Bare `iyen` runs `ensure`: the same work, waited for, and only when no lead lives.
+// Explicit host `iyen lead` runs `ensure`: waited for, and only when no lead lives. Bare `iyen` only connects.
 // The dispatcher keeps running: it holds messages while no lead is there, and gives open items to the next lease epoch.
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -91,7 +91,7 @@ async function request(ctl: string, reason: string, onlyIfGone = false): Promise
   if (!onlyIfGone) console.log(`The lead restarts when its current turn ends, at the latest in ${TURN_WAIT_MS / 1_000}s. Log: ${LOG}`);
 }
 
-/** Recorded like a restart: until this lead has its lease, `iyen` waits for it instead of stopping it to start its own. */
+/** Recorded like a restart: until this lead has its lease, `iyen lead` waits instead of starting its own. */
 async function startLead(ctl: string): Promise<void> {
   await mkdir(DIR, { recursive: true, mode: 0o700 });
   await locked(RUN, async () => {
@@ -106,7 +106,7 @@ async function startLead(ctl: string): Promise<void> {
 }
 
 /**
- * Starts the lead in this terminal, for `lead attach`. Recorded until it has its lease, so that `iyen` waits for it
+ * Starts the lead in this terminal, for `lead attach`. Recorded until it has its lease, so that `iyen lead` waits for it
  * instead of starting another.
  */
 async function here(command: string[]): Promise<void> {
@@ -128,7 +128,7 @@ async function here(command: string[]): Promise<void> {
   if (process.exitCode !== 0) console.error("iyen lead attach: 리드 시작 단계 실패");
 }
 
-/** The work goes on if this is interrupted, and a second `iyen` waits for the same one. */
+/** The work goes on if this is interrupted, and a second `iyen lead` waits for the same one. */
 async function ensure(ctl: string): Promise<void> {
   if (await leadLives()) return;
   console.error(`No lead is running; starting it. Log: ${LOG}`);

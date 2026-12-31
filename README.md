@@ -4,13 +4,40 @@
 
 ## Lead commands
 
-Every lead command is `iyen lead <verb>`:
+`iyen` and `iyen attach` connect to the existing registered pi lead, including one on another machine. The existing explicit `iyen attach <hc-address>` form remains available for a user-selected terminal. They never start a lead, change its registration, restart services, or close a leftover shell. A stopped lead is reported as stopped with a nonzero exit; host/registration lookup and terminal connection failures are reported separately. Detaching leaves the lead running.
+
+Explicit host-only management commands are `iyen lead <verb>`:
 
 - `iyen lead start` starts the pi lead in the hc terminal `lead`.
 - `iyen lead attach [--take-over]`, run from a shell in a new hc terminal, makes that terminal the lead: it registers it in every messenger config, restarts the services, hands over unfinished inbox items, shows lanes, lane reports, worklog items, reminders and watches, and starts the pi lead there. A living lead is left alone without `--take-over`.
 - `iyen lead stop` stops the lead.
 - `iyen lead restart [--reason TEXT]` restarts it when its turn ends.
 - `iyen lead preflight` checks that the pi lead can start.
+
+`iyen lead` without a verb retains the host's explicit start/open behavior. On a connection-only installation, `iyen lead` and `iyen lead <verb>` (including `attach --take-over`) refuse before changing anything and direct you to `iyen attach`.
+
+## Install a connection-only client (for example, MacBook Air)
+
+The client needs Git, Bun >=1.4.5, Node.js >=22 and hc >=0.1.19 on PATH. The lead host needs Node.js >=22 and hc on its hc-exec PATH. Pair hc with the existing lead host first using your existing hc setup; `hc machine ls` must show it connected. Use the alias **as shown on the client**, for example `macmini` (another client's alias may be `mac-mini`). Do not install lead services, copy lead credentials, or copy the lead's state folder to the client.
+
+```sh
+git clone https://github.com/changeroa/iyen.git "$HOME/iyen-client"
+cd "$HOME/iyen-client"
+bin/install-client macmini
+# If the lead uses a non-default state home, specify its absolute path instead:
+# bin/install-client macmini /Users/you/.iyen
+export PATH="$HOME/.local/bin:$PATH"
+# Add that export to your shell startup file and open a new shell:
+iyen --help
+iyen
+iyen attach
+```
+
+The installer creates `~/.local/bin/iyen` pointing to this checkout and a non-secret `~/.config/iyen/connection.json` containing `machine` and optional `home`. It refuses to replace an unrelated existing command. Keep the checkout; update with `git -C "$HOME/iyen-client" pull --ff-only`, then run the same installer again. It does not install any packages or restart anything. `IYEN_CONNECTION_CONFIG` can select another client locator file.
+
+The client queries the host's current `config.json` `leadPane` and pi lease through existing `hc exec`, verifies the lease process still belongs to that terminal, then runs `hc attach <machine/address>`. Terminal names need not be `lead`; a same-named local terminal is never a fallback. No host runtime update or hc name-resolution change is needed. With no client locator file, connection commands read the local host's registration instead. The default host state home is `~/.iyen` when its `.home` marker exists, otherwise `~/.dori`; `home` selects a custom root. A host using a custom `DORI_CONFIG` must expose that path in its hc-exec environment or use its normal root `config.json`.
+
+For the Air acceptance check, record the host's registered `leadPane`, lease pid/start time and hc terminal address before and after each command. Confirm that both connect to the same existing terminal, detaching leaves its process alive, and no service restart or new terminal occurred. Test a stopped lead only in isolation, never by stopping the operating lead.
 
 ## Supported runtimes
 

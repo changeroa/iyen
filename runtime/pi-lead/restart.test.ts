@@ -324,10 +324,10 @@ test("restart from outside starts a lead that is gone, and a dispatcher that was
   assert.match(h.read("launchctl.log"), /^bootstrap gui\/\d+ .*com\.iyen\.dori\.lead-dispatcher\.plist$/m);
 });
 
-test("iyen with no lead starts the pi lead, never agentCommand, and only one when it is run twice at once", { skip }, async (t) => {
+test("iyen lead with no lead starts the pi lead, never agentCommand, and only one when it is run twice at once", { skip }, async (t) => {
   const h = await setup(t);
   h.ctl("stop");
-  const [a, b] = await Promise.all([h.open(), h.open()]);
+  const [a, b] = await Promise.all([h.open("lead"), h.open("lead")]);
   assert.deepEqual([a.code, b.code], [0, 0], a.err + b.err + h.log());
   assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle", "started 2"], h.log());
   const { address, labels } = h.terminal();
@@ -337,13 +337,13 @@ test("iyen with no lead starts the pi lead, never agentCommand, and only one whe
   assert.equal(h.items().filter(({ source }) => source === "wake").length, 1);
 });
 
-test("iyen waits for a lead that start is still bringing up", { skip }, async (t) => {
+test("iyen lead waits for a lead that start is still bringing up", { skip }, async (t) => {
   const h = await setup(t);
   h.ctl("stop");
   h.put("bin/pi", `#!/bin/sh\nsleep 1\n${h.read("bin/pi").replace("#!/bin/sh\n", "")}`);
   const starting = h.open("lead", "start");
   await until("the new terminal is there", () => h.terminal()?.state === "live");
-  const { code, out, err } = await h.open();
+  const { code, out, err } = await h.open("lead");
   assert.equal(code, 0, err + h.log());
   assert.equal((await starting).code, 0);
   assert.equal(JSON.parse(out).lead, h.terminal().address);
@@ -351,28 +351,28 @@ test("iyen waits for a lead that start is still bringing up", { skip }, async (t
   assert.doesNotMatch(h.log(), /stop …/);
 });
 
-test("iyen leaves a running lead alone, also one busy with a turn", { skip }, async (t) => {
+test("iyen lead leaves a running lead alone, also one busy with a turn", { skip }, async (t) => {
   const h = await setup(t);
   h.put("hold", "");
-  const { code, out, err } = await h.open();
+  const { code, out, err } = await h.open("lead");
   assert.equal(code, 0, err);
   assert.deepEqual([JSON.parse(out).lead, JSON.parse(out).started], [h.first.terminal.address, false]);
   assert.deepEqual(h.trace(), ["started 1"]);
   assert.equal(h.worker(), null);
 });
 
-test("iyen replaces the shell that hc keeps in the terminal of a lead that died", { skip }, async (t) => {
+test("iyen lead replaces the shell that hc keeps in the terminal of a lead that died", { skip }, async (t) => {
   const h = await setup(t);
   process.kill(h.first.lease.pid, "SIGKILL");
   await until("the lead has ended", () => !alive(h.first.lease.pid));
-  const { code, out, err } = await h.open();
+  const { code, out, err } = await h.open("lead");
   assert.equal(code, 0, err + h.log());
   assert.equal(JSON.parse(out).started, true);
   assert.deepEqual(h.trace(), ["started 1", "started 2"], h.log());
   assert.ok(alive(h.lease().pid));
 });
 
-test("iyen starts no second lead beside one that runs outside its terminal", { skip }, async (t) => {
+test("iyen lead starts no second lead beside one that runs outside its terminal", { skip }, async (t) => {
   const h = await setup(t);
   // The lead lives on in its lease; its terminal's name is not there to attach to.
   const { pid } = h.first.lease;
@@ -384,17 +384,17 @@ test("iyen starts no second lead beside one that runs outside its terminal", { s
   h.hc("keep", "lead", "--off");
   h.hc("kill", "lead");
   await until("the terminal is gone", () => h.terminal()?.state !== "live");
-  const { code, out, err } = await h.open();
+  const { code, out, err } = await h.open("lead");
   assert.equal(code, 1, out);
   assert.match(err, /not starting a second one/);
   assert.deepEqual(h.trace(), ["started 1"]);
 });
 
-test("when the pi lead does not start iyen says so and starts nothing else", { skip }, async (t) => {
+test("when the pi lead does not start iyen lead says so and starts nothing else", { skip }, async (t) => {
   const h = await setup(t);
   h.ctl("stop");
   h.put("fail-starts", "2");
-  const { code, err } = await h.open();
+  const { code, err } = await h.open("lead");
   assert.equal(code, 1);
   assert.match(err, /the lead did not start; see .*restart\.log/);
   assert.deepEqual(h.trace(), ["started 1", "stopped 1 idle", "start-failed", "start-failed"], h.log());
@@ -496,7 +496,7 @@ test("attach from a new terminal registers it everywhere, starts the lead there 
   await until("the attached lead ends", () => !alive(lead));
 });
 
-for (const [how, run] of [["iyen", "open"], ["iyen lead restart", "restart"]] as const) {
+for (const [how, run] of [["iyen lead", "open"], ["iyen lead restart", "restart"]] as const) {
   test(`${how} keeps the shell left in the terminal of an attached lead that died`, { skip }, async (t) => {
     const h = await setup(t);
     const attached = newTerminal(h, ATTACH(h.home, "--take-over"));
@@ -506,7 +506,7 @@ for (const [how, run] of [["iyen", "open"], ["iyen lead restart", "restart"]] as
     process.kill(dead.pid, "SIGKILL");
     await until("the command has returned to the shell", () => attached.screen().includes("ENDED"));
 
-    if (run === "open") assert.equal((await h.open()).code, 0, h.log());
+    if (run === "open") assert.equal((await h.open("lead")).code, 0, h.log());
     else assert.equal(h.iyen("restart").status, 0, h.log());
     await until(`a lead again\n${h.log()}`, () => h.lease().epoch > dead.epoch && alive(h.lease().pid));
     await h.ended();

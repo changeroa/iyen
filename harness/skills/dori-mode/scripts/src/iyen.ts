@@ -34,7 +34,7 @@ function printUsage() {
     "usage: iyen <command> [args]",
     "",
     "commands:",
-    "  (none)   Start or reattach this machine's lead (same as iyen lead)",
+    "  (none)   Connect to the existing registered lead (same as iyen attach)",
     "  launch   Start a worker lane on a target machine",
     ...opsUsageLines(),
     "",
@@ -198,9 +198,9 @@ async function runLaunch(rest: string[]) {
 }
 
 async function main(args: string[]) {
-  const [command, ...rest] = args;
-  // Bare `iyen` and `iyen lead` open the lead; `iyen lead <action>` is an ops command below.
-  if (command === undefined || (command === "lead" && rest.length === 0)) return lead();
+  // Bare iyen is read-only attach; only the explicit host command can start/recover a lead.
+  const [command = "attach", ...rest] = args;
+  if (command === "lead" && rest.length === 0) return lead();
   if (
     command === "help" ||
     command === "-h" ||

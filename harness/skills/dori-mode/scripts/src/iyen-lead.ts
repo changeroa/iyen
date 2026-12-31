@@ -1,5 +1,6 @@
 import { loadConfig } from "./config.ts";
 import { DEFAULT_LEAD_NAME } from "./iyen-ops/config.ts";
+import { readConnection } from "./iyen-ops/connection.ts";
 import { ensureLead } from "./iyen-ops/lead.ts";
 import { ensureIyenSpace } from "./iyen-space.ts";
 import { run } from "./run.ts";
@@ -16,6 +17,8 @@ const hcJson = async (argv: readonly string[]): Promise<Record<string, unknown>>
  * in this machine's iyen space, and a person at a terminal is attached to it.
  */
 export async function lead() {
+  if (await readConnection())
+    throw new Error("이 기기는 접속용이에요. 아무것도 바꾸지 않았어요. iyen attach를 사용해 주세요");
   const config = await loadConfig();
   const pi = config.leadTransport === "pi";
   const started = pi && (await ensureLead());

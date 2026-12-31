@@ -1,0 +1,35 @@
+#!/bin/sh
+# Installs only a command link and a non-secret host locator. Never installs/starts lead services.
+set -eu
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+  echo 'usage: bin/install-client <existing-hc-machine-alias> [absolute-state-home-on-host]' >&2
+  exit 2
+fi
+command -v bun >/dev/null || { echo 'Install Bun >=1.4.5 first' >&2; exit 2; }
+bun -e 'const [a,b,c]=Bun.version.split(".").map(Number); process.exit(a>1||(a===1&&(b>4||(b===4&&c>=5)))?0:2)' || { echo 'Bun >=1.4.5 required' >&2; exit 2; }
+command -v node >/dev/null || { echo 'Install Node.js >=22 first (also needed on the lead host)' >&2; exit 2; }
+command -v hc >/dev/null || { echo 'Install hc and pair the lead host first' >&2; exit 2; }
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+bin="$HOME/.local/bin"
+config="${IYEN_CONNECTION_CONFIG:-$HOME/.config/iyen/connection.json}"
+# Validate everything before changing the installation; all values stay argv, never shell source.
+node --input-type=module -e '
+const [machine, home] = process.argv.slice(1);
+if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(machine) || (home && !home.startsWith("/"))) process.exit(2);
+if (Number(process.versions.node.split(".")[0]) < 22) process.exit(2);
+' "$1" "${2:-}" || { echo 'Expected hc alias and optional absolute host state home; Node.js >=22 required' >&2; exit 2; }
+if [ -e "$bin/iyen" ] || [ -L "$bin/iyen" ]; then
+  if [ ! -L "$bin/iyen" ] || [ "$(readlink "$bin/iyen")" != "$root/bin/iyen" ]; then
+    echo "$bin/iyen already exists; leave it unchanged and resolve the command path first" >&2
+    exit 2
+  fi
+fi
+umask 077
+mkdir -p "$bin" "$(dirname -- "$config")"
+node --input-type=module -e '
+import { writeFileSync } from "node:fs";
+const [path, machine, home] = process.argv.slice(1);
+writeFileSync(path, JSON.stringify({ machine, ...(home ? { home } : {}) }, null, 2) + "\n", { mode: 0o600 });
+' "$config" "$1" "${2:-}"
+ln -sf "$root/bin/iyen" "$bin/iyen"
+printf '%s\n' 'Client installed. Keep this checkout. Add $HOME/.local/bin to PATH, then open a new shell and run iyen --help.'
