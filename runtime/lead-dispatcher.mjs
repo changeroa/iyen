@@ -329,6 +329,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
    return;
   }
   if(workWake.enabled){
+   await workWake.current(now);
    pending=workWake.gate(pending,!flowing.length&&await resting(),now,list(dir));
    if(!pending.length)return;
    // Calls, blockers and DB turns may steer a working lead without being marked as owner authority.

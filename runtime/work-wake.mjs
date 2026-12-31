@@ -3,7 +3,8 @@ import {call} from './work/client.mjs';
 import {join} from 'node:path';
 import {appendFileSync} from 'node:fs';
 import {locked,selectedConfigPath} from './slack-common.mjs';
-import {hash} from './work/events.mjs';
+import {hash,messageKey} from './work/events.mjs';
+import {readJson,writeJson} from './work-watch/config.mjs';
 import {enqueue,list,save,settings} from './inbox.mjs';
 
 export const HOLD_MS=600000, REFRESH_MS=15000, SNAPSHOT_MS=30000;
@@ -11,7 +12,8 @@ const SLACK=['slack','slack-dat'];
 // What the watch says about work nobody has started. Whether it only waits its turn is for the snapshot to say.
 const QUEUE_RULES=['not_started','overdue','overdue_up'];
 const urgentText=/(?:막힘|통과|실패|오류|질문|완료|결과 보고|차단|도움|승인|부탁|요청|해 주세요|해주세요|회장님|원문|오빠|blocker|blocked|failed|finished|done|error|question|please|\?)/i;
-const routine=/^\s*(?:착수|진행|지연)\s*:/;
+// The one bot post that waits: a single line `착수: … / 예상 N분`, with one other role bot called at most. Its words are not judged.
+const startNote=/^(?:<@[A-Z0-9]+>\s*)?착수\s*:.*\S.*\/\s*예상\s*\d+\s*분$/,forLead=/이연|리드|회장님|오빠|[?？]|<!/;
 const alertKey=a=>a.id+'-'+Math.floor(Date.parse(a.raised_at)/1000).toString(36);
 const leadCall=(e,cfg)=>e.dm||e.channel?.startsWith('D')||e.mention===true||
  [e.selfUserId,cfg.selfUserId,'U0AUWNHLELD'].filter(Boolean).some(id=>(e.text??'').includes('<@'+id+'>'));
@@ -22,11 +24,11 @@ const sameWork=(e,t)=>Boolean(t.ticket&&new RegExp('\\b'+t.ticket.replace(/[.*+?
 
 export function signalsOf(snapshot,now){
  return (snapshot.turns??[]).flatMap(t=>{
-  const common={...t,alertKeys:(t.alerts??[]).map(alertKey)};
-  // The watch owns deadline episodes. Use its exact episode marker so its copy can be recognised.
+  const turnKey=`turn:${t.ob_id}:${t.rev}:${t.state}:${t.submission}`,common={...t,turnKey,alertKeys:(t.alerts??[]).map(alertKey)};
+  // The watch owns deadline episodes. The same one raised again has another number, so the episode is the key.
   const overdue=(t.alerts??[]).filter(a=>a.rule==='overdue'&&!a.delivered_at);
-  if(overdue.length)return overdue.map(a=>({...common,key:`alert:${alertKey(a)}`,reason:'overdue',alertKeys:[alertKey(a)]}));
-  if(!t.waits_for)return [{...common,key:`turn:${t.ob_id}:${t.rev}:${t.state}:${t.submission}`,reason:t.reason??'turn'}];
+  if(overdue.length)return overdue.map(a=>({...common,key:`overdue:${t.ob_id}:${a.episode}`,reason:'overdue',alertKeys:[alertKey(a)]}));
+  if(!t.waits_for)return [{...common,key:turnKey,reason:t.reason??'turn'}];
   return (t.ended??[]).map(r=>({...common,key:`ended:${t.ob_id}:${r.key}`,reason:'wait_ended',outcome:r.outcome}));
  });
 }
@@ -39,6 +41,9 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
  const log=(file,value)=>appendFileSync(join(dir,file+'.jsonl'),JSON.stringify(value)+'\n',{mode:0o600});
  const healthLog=reason=>{if(health!==reason){health=reason;log('work-wake-health',{at:new Date(clock()).toISOString(),reason});}};
  const mode=()=>options.mode==='on';
+ // {signal: work}. Without it the turns that are open now are the baseline: written down, not told. No .json name, which the inbox would read.
+ const seenFile=join(dir,'work-wake-seen');
+ const readSeen=()=>{try{return readJson(seenFile,null);}catch(e){console.error('work_wake_seen_unreadable',e.message);return null;}};
  const update=(e,verdict,reason,now,more={})=>{
   const old=e.wakeGate;
   if(old?.verdict===verdict&&old.reason===reason&&!Object.keys(more).length)return e;
@@ -48,7 +53,8 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
   log('work-wake-decisions',{eventId:e.eventId,at:new Date(now).toISOString(),verdict,reason,until:next.wakeGate.until});
   return next;
  };
- const fresh=now=>snapshot?.healthy===true&&now>=updated&&now-updated<=SNAPSHOT_MS&&
+ // An answer may come during the tick, so after its `now`.
+ const fresh=now=>snapshot?.healthy===true&&Math.abs(now-updated)<=SNAPSHOT_MS&&
   Number.isFinite(Date.parse(snapshot.at))&&Math.abs(now-Date.parse(snapshot.at))<=SNAPSHOT_MS;
  function refresh(now){
   if(!mode()||flight||now>=asked&&now-asked<REFRESH_MS)return;
@@ -63,16 +69,15 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
  const queued=e=>Array.isArray(e.alerts)&&e.alerts.length>0&&e.alerts.every(a=>QUEUE_RULES.includes(a.rule)&&snapshot.waiting?.includes(a.subject));
  function reason(e,now){
   if(!mode())return 'disabled';
-  if(!fresh(now))return failed;
+  if(!fresh(now)){const why=snapshot?.healthy?'snapshot_stale':failed;healthLog(why);return why;}
   if(e.source==='overdue')return queued(e)&&!e.restarted&&!e.owed&&!e.redispatchCount?null:'not_waiting';
   if(leadCall(e,cfg))return 'called';
   if(e.restarted||e.owed||e.redispatchCount||e.files?.length)return 'uncertain';
-  if(urgentText.test(e.text??''))return 'action_or_uncertain';
   if(eligible(e)){
-   // Names alone do not call the lead. Only positively recognised routine or other-bot handoff text is deferred.
-   if(routine.test(e.text??'')||(/<@[A-Z0-9]+>/.test(e.text??'')&&!/회장님|원문/.test(e.text??'')))return null;
-   return 'uncertain';
+   const text=(e.text??'').trim(),to=[...text.matchAll(/<@([A-Z0-9]+)/g)].map(m=>m[1]);
+   return startNote.test(text)&&!/[\r\n]/.test(text)&&!forLead.test(text)&&to.length<=1&&to.every(id=>options.botUserIds.includes(id))?null:'uncertain';
   }
+  if(urgentText.test(e.text??''))return 'action_or_uncertain';
   if(e.source==='lane'&&e.helperParent&&e.helperVerified===true&&e.helperParent!==e.terminal&&
    ['created','status','restarted'].includes(e.kind)&&!['blocked','error','done','halted'].includes(e.status))return null;
   return 'other_source';
@@ -81,14 +86,27 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
   get enabled(){return mode()||wasOn;},
   get ready(){return flight??Promise.resolve();},
   refresh(now=clock()) {options=readConfig()??{};wasOn||=mode();if(!mode()&&wasOn)healthLog('disabled');refresh(now);},
+  /** Before the gate: a tick that took long or a restart leaves no usable answer, and the next one is on its way. */
+  async current(now){
+   if(!mode()||fresh(now)||!flight)return;
+   let timer;
+   await Promise.race([flight,new Promise(done=>{timer=setTimeout(done,1000);})]);clearTimeout(timer);
+  },
   /** Called only by the dispatcher while it owns the inbox. Mark the original or create one stable DB event. */
   async collect(now=clock()){
    if(!mode()||!fresh(now))return;
    return locked(join(dir,'work-wake-delivery'),()=>{
    if(!mode()||!fresh(now))return;
-   const all=list(dir);
-   for(const signal of signalsOf(snapshot,now)){
-    if(all.some(e=>e.wakeSignals?.includes(signal.key)))continue;
+   const all=list(dir),signals=signalsOf(snapshot,now),open=new Set((snapshot.turns??[]).map(t=>t.ob_id));
+   const before=readSeen(),seen=Object.fromEntries(Object.entries(before??{}).filter(([,ob])=>open.has(ob)));
+   for(const signal of signals){
+    const known=!before||Object.hasOwn(seen,signal.key);
+    // Late work is the same turn again once the watch has told of it.
+    seen[signal.key]=seen[signal.turnKey]=signal.ob_id;
+    if(known||all.some(e=>e.wakeSignals?.includes(signal.key)))continue;
+    // The message itself wakes the lead, or did. Only a late answer is news.
+    if(signal.reason==='turn'&&signal.ob_id.startsWith('ob:reply:msg:')&&
+     (signal.started_at||all.some(e=>'ob:reply:'+messageKey(e,'iyen')===signal.ob_id)))continue;
     // A watch has already delivered this episode. Do not replay it after DB recovery.
     const alerted=signal.alertKeys.length&&all.find(e=>signal.alertKeys.some(k=>e.text?.includes('(알림 '+k+')')));
     if(alerted){
@@ -96,12 +114,6 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
      const next=alerted.status==='pending'?update(alerted,'wake','db_'+signal.reason,now,more):{...alerted,...more};
      if(alerted.status!=='pending')save(dir,next);
      Object.assign(alerted,next);continue;
-    }
-    // The recording layer also opens reply obligations on a plain name call. It is not an explicit bot mention.
-    // Already handed original messages likewise must not get a second synthetic wake while close records catch up.
-    const original=signal.kind==='reply'&&signal.ob_id.startsWith('ob:reply:msg:')?all.find(e=>sameWork(e,signal)):null;
-    if(original&&(original.status!=='pending'||eligible(original)&&routine.test(original.text??'')&&!leadCall(original,cfg))){
-     const next={...original,wakeSignals:[...(original.wakeSignals??[]),signal.key]};save(dir,next);Object.assign(original,next);continue;
     }
     const found=all.find(e=>e.status==='pending'&&!e.digestId&&sameWork(e,signal));
     const extra={wakeSignals:[...(found?.wakeSignals??[]),signal.key],wakeAlertKeys:signal.alertKeys};
@@ -112,6 +124,7 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
     enqueue({source:'work-wake',id,text,config:selectedConfigPath(),workSubject:signal.ob_id,at:new Date(now).toISOString(),...extra,
      wakeGate:{verdict:'wake',reason:'db_'+signal.reason,at:new Date(now).toISOString()}},dir);
    }
+   if(!before||JSON.stringify(seen)!==JSON.stringify(before))writeJson(seenFile,seen);
    });
   },
   gate(pending,resting,now,all){
