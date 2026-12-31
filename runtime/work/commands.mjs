@@ -80,8 +80,14 @@ export function createCommands({cfg, dir, db, spool, write}) {
       return {ok: blockers.length === 0, blockers};
     },
     async deployed({place}) {
-      const [row] = await ask("SELECT effect_id FROM work.effect WHERE kind = 'deploy' AND target = $1 AND result = 'confirmed' ORDER BY settled_at DESC LIMIT 1", [place]);
+      const [row] = await ask("SELECT effect_id FROM work.effect WHERE kind = 'deploy' AND target = $1 AND result = 'confirmed' ORDER BY settled_no DESC NULLS LAST, settled_at DESC LIMIT 1", [place]);
       return {sha: /:([0-9a-f]{40})(?::\d+)?$/.exec(row?.effect_id ?? '')?.[1] ?? null};
+    },
+    /** What the GitHub sync starts from: the repositories with a policy, and the pull requests the database holds as open. */
+    async changes() {
+      const repos = await ask('SELECT repo, ci_required FROM work.repo_policy ORDER BY repo', []);
+      const open = await ask('SELECT change_id, repo, head_sha, head_at, ci, ci_sha, author FROM work.change WHERE merged_at IS NULL AND closed_at IS NULL', []);
+      return {repos, open: open.map(row => ({...row, head_at: row.head_at.toISOString()}))};
     },
     free: async ({place, token}) => ({ok: (await ask('SELECT work.lease_release($1, $2) AS ok', [place, token]))[0].ok}),
     async gate({change, sha}) {

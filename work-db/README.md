@@ -206,6 +206,15 @@ db -q -f - < sql/upgrade/003-gate-refute.sql
 db -q -1 -f - < /root/work-db-before-003.sql && db -c 'ALTER TABLE work.verdict DROP COLUMN received'
 ```
 
+004는 PR 사본과 판정을 적기 시작하기 위한 것이에요(IYEN-353). 003을 넣은 뒤, 코드보다 먼저 해요.
+
+```sh
+db -Atq -c "SELECT pg_get_functiondef(p::regprocedure) || ';' FROM unnest('{work.fields(text),work.apply_event(work.event),work.problems(timestamptz),\"work.merge_blockers(text,text)\"}'::text[]) p" > /root/work-db-before-004.sql
+db -q -f - < sql/upgrade/004-gate-sync.sql
+# 되돌리기: 코드(동기화와 문지기)를 먼저 되돌린 뒤
+db -q -1 -f - < /root/work-db-before-004.sql && db -c 'ALTER TABLE work.change DROP COLUMN author; ALTER TABLE work.effect DROP COLUMN settled_no; DROP SEQUENCE work.effect_settled; REVOKE SELECT ON work.repo_policy FROM work_node, work_watch, work_read'
+```
+
 ### 코드를 받은 뒤 `workd` 다시 띄우기
 
 떠 있는 `workd`는 옛 코드를 그대로 돌려요. 문지기나 `runtime/work/`를 고친 코드를 받으면 **쓰는 기기마다** 다시 띄워요. 옛 `workd`는 `--effect`를 버려서, 문지기를 켠 상태라면 배포가 자기 기록 때문에 거절돼요.

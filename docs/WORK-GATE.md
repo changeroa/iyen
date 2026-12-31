@@ -4,7 +4,7 @@
 
 ## 켜고 끄기
 
-`~/.work/gate.json`의 `mode` 하나로 정해요. 명령줄로 건너뛰는 옵션은 없어요.
+`~/.work/gate.json`의 `mode` 하나로 정해요. 명령줄로 건너뛰는 옵션은 없어요. 환경 변수 `WORK_GATE_CONFIG`로 다른 파일을 가리켜도 그 계정의 `gate.json`보다 느슨해지지 않고, `gate.json`이 `on`이면 `WORK_BIN`도 읽지 않아요.
 
 | 상태 | 하는 일 |
 | --- | --- |
@@ -17,6 +17,26 @@
 - `~/.work/disabled`는 문지기를 끄는 방법이 아니에요. 켠 상태에서는 병합·배포가 `OFFLINE: disabled`로 거절돼요. 실행 중에 켜지면 결과는 이 기기에 남았다가, 지운 뒤 다음 실행이나 `bin/work-gate recheck` 때 DB에 가요.
 - 설정 파일을 읽을 수 없으면 글에 `"shadow"`나 `"off"`가 보일 때만 실행하고, 아니면 막아요.
 - 설치: 코드를 먼저 옮기고 설정 파일은 마지막에 만들어요. 옮길 것은 `runtime/work-gate/`, `bin/work`, `runtime/work/`, `bin/work-gate`, `bin/guarded-gh`, `bin/merge.sh`, `bin/skillar-npm-publish.sh`, `bin/skillar-deploy.sh`예요. 의존성은 늘지 않아요. Node 22.13 이상이어야 해요(`node:sqlite`). 코드를 옮긴 뒤에는 [`workd`를 다시 띄워요](../work-db/README.md#코드를-받은-뒤-workd-다시-띄우기).
+
+### 잠깐 끄고 다시 켜기
+
+같은 커밋을 일부러 다시 배포할 때처럼 문지기를 잠깐 꺼야 하면 이렇게 해요. 끈 동안에는 **그 기기의 모든 병합·배포가 보류를 확인하지 않고**, 그 배포는 DB에도 적히지 않아요. 다른 기기는 켜진 채예요.
+
+1. 배포할 대상에 걸린 보류와 결과를 모르는 배포가 없는지 확인해요(`bin/work alerts`, `bin/work-gate report`, `bin/work show <effect>`).
+2. 그 기기의 `~/.work/gate.json`에서 `mode`만 `"off"`로 바꿔요.
+3. 필요한 명령 하나만 실행해요.
+4. `mode`를 `"on"`으로 되돌리고 `node runtime/work-gate/gate.mjs mode`가 `on`을 출력하는지 확인해요.
+
+## PR 사본과 검사 판정
+
+문지기가 읽는 두 가지는 이렇게 적어요.
+
+- **PR 사본**: `node runtime/work-gate/github-sync.mjs`를 program이나 lead 이름으로 적는 기기 **한 곳**에서 5분마다 돌려요(예: `bin/work job github-sync -- node runtime/work-gate/github-sync.mjs`를 launchd에 걸기). `repo_policy`의 저장소마다 열린 PR의 head 커밋과 CI, 다른 곳에서 병합·닫힌 것을 적어요. 그 기기에는 `gh` 로그인이 있어야 해요.
+- **검사 판정**: `bin/work verdict pass|fail <저장소#PR> <커밋 40자> --ref <근거 링크>`. 역할 봇은 agent-team의 `slack-post --verdict`가 같은 것을 적어요.
+
+CI 값은 커밋의 검사 가운데 같은 이름의 마지막 것만 봐요. 검사가 하나도 없으면 "아직 시작 안 함"(`pending`)이고, PR이 병합 가능 상태이고 커밋에 `[skip ci]` 같은 표시가 없고 Actions run이 0개인 채 처음 본 때부터 10분이 지나면 "해당하는 검사 없음"(`none`)이 돼 CI로는 막지 않아요.
+
+PR을 만든 이가 적은 통과는 세지 않아요. 만든 이는 PR 본문의 `Made-by: <이름>` 줄, 없으면 브랜치 이름(`role-agents/`는 `dev`, `policy/`는 `iyen`)으로 알아요. **둘 다 없으면 만든 이를 몰라 막지 못해요.** 이연이가 그 밖의 브랜치로 직접 만든 PR에는 `Made-by: iyen`을 적어요.
 
 ## 순서
 
@@ -62,12 +82,12 @@ work-gate deploy <대상> <병합된 커밋 40자> [--ttl 30m] [--verify '<명�
 ## 한계
 
 - 마지막 확인과 실제 병합 사이의 짧은 틈은 남아요. 병합은 `--match-head-commit`이 커밋을 한 번 더 지켜요.
-- DB의 PR 사본은 5분마다 맞춰져요. 방금 올린 커밋이나 방금 끝난 CI는 그때까지 막힐 수 있어요.
+- DB의 PR 사본은 5분마다 맞춰져요. 방금 올린 커밋이나 방금 끝난 CI는 그때까지 막힐 수 있고, 통과한 커밋에서 검사를 다시 돌리면 그때까지는 통과로 보여요.
 - 그 대상에 마지막으로 확정된 커밋과 같은 커밋은 `ALREADY_DONE`으로 거절해요. `--verify`가 "아님"(1)이라고 답할 때만 다시 나가요. 실물을 볼 수 없는 배포를 같은 커밋으로 일부러 다시 해야 하면 문지기로는 못 해요.
 - 다른 커밋을 배포한 뒤 되돌리면 키 끝에 `:2`, `:3`이 붙어요. 확정된 효과는 DB에서 바뀌지 않기 때문이에요.
 - 보류는 `merge:<repo_policy의 저장소>`, `deploy:<deploy_target의 대상>`에만 걸려요. 없는 이름은 아는 이름을 보여 주며 거절해요. skillar 전체를 한 번에 막는 이름은 없어 대상마다 걸어요.
 - 통과 판정은 적은 기기의 시각으로도 DB가 받은 순서로도 마지막이어야 해요. 늦게 도착한 옛 불통과가 막으면 통과를 다시 적어요.
-- DB에 `upgrade/003-gate-refute.sql`을 넣고, 코드를 받은 뒤 `workd`를 다시 띄워야 해요. 옛 `workd`는 `deployed`를 몰라 켠 상태의 배포가 거절돼요.
+- DB에 `upgrade/003-gate-refute.sql`과 `upgrade/004-gate-sync.sql`을 번호 순서로 넣고, 코드를 받은 뒤 `workd`를 다시 띄워야 해요. 옛 `workd`는 `deployed`를 몰라 켠 상태의 배포가 거절돼요.
 
 ## 결과를 모르는 배포와 다시 실행
 
