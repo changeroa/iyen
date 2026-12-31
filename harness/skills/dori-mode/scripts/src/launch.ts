@@ -150,7 +150,10 @@ const startLane = async (
   try {
     hosted = AGENT_SESSION_KINDS.has(rts.lane.kind);
     // #197: the state dir may come from the config file, so the lane gets it absolute (DORI_CONFIG: laneLaunchEnv).
-    const env = hosted ? {} : { ...laneEnv(deps), DORI_STATE_DIR: resolve(deps.config.stateDir) };
+    // hc attaches have no SSH markers. pi needs OSC52 to reach the viewing client's clipboard.
+    const env = hosted
+      ? {}
+      : { ...laneEnv(deps), DORI_STATE_DIR: resolve(deps.config.stateDir), PI_CLIPBOARD_OSC52: "1" };
     const spec = { name: input.key, role: "lane", container: "tab", cwd, env, model } as const;
     ref = await rts.lane.create(group === undefined ? spec : { ...spec, group });
   } catch (e) {

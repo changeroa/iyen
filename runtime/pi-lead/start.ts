@@ -106,7 +106,7 @@ async function start(): Promise<number> {
   await atomic(join(BASE, "agent/models.json"), { providers: { [PROVIDER]: { modelOverrides: { [MODEL]: LIMITS } } } });
   const fresh = existsSync(freshPath());
   rmSync(freshPath(), { force: true });
-  const pi = spawn(path, leadArgs(fresh), { cwd: root, env: { ...env, LEAD_NODE: process.execPath }, stdio: "inherit" });
+  const pi = spawn(path, leadArgs(fresh), { cwd: root, env: { ...env, LEAD_NODE: process.execPath, PI_CLIPBOARD_OSC52: "1" }, stdio: "inherit" });
   return new Promise((resolve, reject) => pi.once("error", reject).once("exit", (code) => resolve(code ?? 1)));
 }
 

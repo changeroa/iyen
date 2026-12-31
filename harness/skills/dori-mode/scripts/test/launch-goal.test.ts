@@ -102,6 +102,7 @@ test("launch opens the lane with DORI_CONFIG and DORI_STATE_DIR of this home, so
   const env = create.slice(create.indexOf("env") + 1);
   expect(env.some((arg) => arg.startsWith("DORI_CONFIG="))).toBe(false);
   expect(env).toContain(`DORI_STATE_DIR=${join(home, "state")}`);
+  expect(env).toContain("PI_CLIPBOARD_OSC52=1");
 });
 
 test("a relative DORI_CONFIG or state dir reaches the lane as this launcher's absolute path, not the lane cwd's (#197)", async () => {
