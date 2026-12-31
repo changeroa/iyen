@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {connect} from './db.mjs';
 import {who} from './events.mjs';
 import {Refused} from './refused.mjs';
+import {wakeSnapshot} from './wake-query.mjs';
 
 const STATES = {AS010: 'NOT_FOUND', AS011: 'NOT_OPEN', AS012: 'WAITING', AS013: 'CLAIMED_BY', AS020: 'HELD', AS021: 'BUSY', AS030: 'REFUSED', AS040: 'OFFLINE', AS041: 'REFUSED'};
 export const refusal = error => {
@@ -39,6 +40,7 @@ export function createCommands({cfg, dir, db, spool, write}) {
     return rows[0]?.run_id ?? `run:${addresses[0]}`;
   }
   return {
+    'wake-snapshot': () => wakeSnapshot(db, spool.pending()),
     run: async request => ({run: await runOf(request)}),
     /** The caller's run, when it works on `ob` and this change of holder will be taken: the run hands the work over. */
     async handover({ob, to, rev, ...caller}) {

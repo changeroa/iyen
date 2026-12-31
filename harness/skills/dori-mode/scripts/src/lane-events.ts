@@ -4,6 +4,8 @@ export type LaneEvent = {
   kind: "created" | "status" | "lost" | "restarted" | "finished" | "removed";
   status?: string | null;
   reason?: string | null;
+  helperParent?: string;
+  helperVerified?: boolean;
 };
 export type LaneEventSink = (event: LaneEvent) => void | Promise<void>;
 export type LaneEventSource = {
@@ -25,9 +27,16 @@ const statusWord = (value: unknown): string | null =>
   value && typeof value === "object"
     ? ((value as { state?: string }).state ?? null)
     : ((value as string | null | undefined) ?? null);
-type Known = { lane: string; finished: boolean; status: string | null };
+type Known = {
+  lane: string;
+  finished: boolean;
+  status: string | null;
+  helperParent?: string;
+  helperVerified?: boolean;
+};
 
 export const LANE_LABEL = "dori.lane";
+export const PARENT_LABEL = "dori.parent";
 const MANAGED_LABEL = "dori.managed";
 
 /** Turns hc's snapshot + event stream into at-most-once lifecycle events per terminal transition. */
@@ -43,6 +52,9 @@ export class LaneEventTracker {
     this.seq = seq;
     const out: LaneEvent[] = [],
       seen = new Set<string>();
+    const parents = new Map(
+      terminals.filter((t) => !t.labels?.[PARENT_LABEL]).map((t) => [t.address, t.labels?.[LANE_LABEL]]),
+    );
     for (const t of terminals) {
       const lane = t.labels?.[LANE_LABEL];
       if (!lane) continue;
@@ -50,17 +62,28 @@ export class LaneEventTracker {
       const prev = this.known.get(t.address),
         finished = t.state === "finished",
         status = statusWord(t.status);
+      const helperParent = t.labels?.[PARENT_LABEL];
+      const helper = helperParent
+        ? { helperParent, helperVerified: helperParent !== t.address && parents.get(helperParent) === lane }
+        : {};
+      const first = out.length;
       if (!prev && !finished) out.push({ lane, terminal: t.address, kind: "created" });
       if (finished && !prev?.finished)
         out.push({ lane, terminal: t.address, kind: "finished", reason: t.reason ?? null });
       else if (!finished && (prev ? prev.status !== status : status !== null))
         out.push({ lane, terminal: t.address, kind: "status", status });
-      this.known.set(t.address, { lane, finished, status });
+      for (let i = first; i < out.length; i++) Object.assign(out[i]!, helper);
+      this.known.set(t.address, { lane, finished, status, ...helper });
     }
     for (const [terminal, k] of this.known)
       if (!seen.has(terminal)) {
         this.known.delete(terminal);
-        out.push({ lane: k.lane, terminal, kind: "removed" });
+        out.push({
+          lane: k.lane,
+          terminal,
+          kind: "removed",
+          ...(k.helperParent ? { helperParent: k.helperParent, helperVerified: k.helperVerified } : {}),
+        });
       }
     return out;
   }
@@ -78,12 +101,26 @@ export class LaneEventTracker {
     if (p.type === "created" || p.type === "restarted") {
       const lane = p.data?.labels?.[LANE_LABEL];
       if (!lane) return [];
-      this.known.set(terminal, { lane, finished: false, status: statusWord(p.data?.status) });
-      return [{ lane, terminal, kind: p.type }];
+      const helperParent = p.data?.labels?.[PARENT_LABEL];
+      const parent = helperParent && this.known.get(helperParent);
+      const helper = helperParent
+        ? {
+            helperParent,
+            helperVerified:
+              helperParent !== terminal &&
+              Boolean(parent && !parent.helperParent && parent.lane === lane && !parent.finished),
+          }
+        : {};
+      this.known.set(terminal, { lane, finished: false, status: statusWord(p.data?.status), ...helper });
+      return [{ lane, terminal, kind: p.type, ...helper }];
     }
     const k = this.known.get(terminal);
     if (!k) return [];
-    const base = { lane: k.lane, terminal };
+    const base = {
+      lane: k.lane,
+      terminal,
+      ...(k.helperParent ? { helperParent: k.helperParent, helperVerified: k.helperVerified } : {}),
+    };
     switch (p.type) {
       case "status": {
         const status = statusWord(p.data?.status);
@@ -204,28 +241,4 @@ export class HcLaneEvents implements LaneEventSource {
   }
 }
 
-/** `herdr-core connect` resolves the core endpoint itself (HC_SOCKET and config included). */
-export const spawnHcTransport = (binary = "herdr-core"): HcTransport => {
-  const child = Bun.spawn([binary, "connect"], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
-  async function* lines() {
-    const decoder = new TextDecoder();
-    let pending = "";
-    for await (const chunk of child.stdout as ReadableStream<Uint8Array>) {
-      pending += decoder.decode(chunk, { stream: true });
-      let at = pending.indexOf("\n");
-      while (at >= 0) {
-        if (at) yield pending.slice(0, at);
-        pending = pending.slice(at + 1);
-        at = pending.indexOf("\n");
-      }
-    }
-  }
-  return {
-    lines: lines(),
-    write: (line) => {
-      child.stdin.write(line);
-      child.stdin.flush();
-    },
-    close: () => child.kill(),
-  };
-};
+export { spawnHcTransport } from "./lane-event-transport.ts";
