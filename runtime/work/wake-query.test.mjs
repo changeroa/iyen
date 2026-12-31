@@ -79,7 +79,8 @@ const CASES={
  'a lane of the lead with no progress beside a normal wait':['wake',()=>{busy('dev');work('lane','iyen',{started:true});run('iyen','lane',{id:'lane',age:30});},/진전 없음/],
  'one alert with a normal wait and an idle bot':['wake',()=>{busy('dev');work('pm-next','pm');}],
 };
-for(const [name,[verdict,arrange,label=/시작 안 함/]] of Object.entries(CASES))test('watch alert, '+name+': '+verdict,options,async t=>{
+// A fresh inbox that the watch and the gate share, and a database with nothing in it.
+function world(t){
  const dir=mkdtempSync(join(tmpdir(),'wake-queue-')),inbox=join(dir,'inbox');mkdirSync(inbox);
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
  for(const [key,value] of Object.entries({DORI_INBOX_DIR:inbox,DORI_CONFIG:join(dir,'absent.json')})){
@@ -87,8 +88,12 @@ for(const [name,[verdict,arrange,label=/시작 안 함/]] of Object.entries(CASE
  }
  pg.sql(`TRUNCATE work.obligation,work.run,work.alert,work.change,work.verdict; UPDATE work.node SET last_sync_at=clock_timestamp();
   INSERT INTO work.actor VALUES('pm','role_bot','bot-test','iyen'),('design','role_bot','bot-test','iyen') ON CONFLICT DO NOTHING`);
+ return {inbox,watch:async()=>tick({cfg:{mode:'on',node:'mac-test',role:'lead',stateFile:join(dir,'watch.txt')},open:()=>connect(pg.config('postgres')),sender:await inboxSender(),log:()=>{}})};
+}
+for(const [name,[verdict,arrange,label=/시작 안 함/]] of Object.entries(CASES))test('watch alert, '+name+': '+verdict,options,async t=>{
+ const {inbox,watch}=world(t);
  arrange();
- await tick({cfg:{mode:'on',node:'mac-test',role:'lead',stateFile:join(dir,'watch.txt')},open:()=>connect(pg.config('postgres')),sender:await inboxSender(),log:()=>{}});
+ await watch();
  const [alert,...rest]=list(inbox);
  assert.equal(alert.source,'overdue');assert.match(alert.text,label);assert.equal(rest.length,0);
  const gate=createWorkWake({dir:inbox,cfg:{},readConfig:()=>({mode:'on'}),query});
@@ -99,4 +104,21 @@ for(const [name,[verdict,arrange,label=/시작 안 함/]] of Object.entries(CASE
  assert.equal(kept.text,alert.text);assert.equal(kept.eventId,alert.eventId);
  // What is not a normal wait keeps the path it had: no verdict that would let it interrupt a working lead.
  assert.equal(kept.wakeGate?.verdict,verdict==='hold'?'hold':undefined);
+});
+
+// What was open at the switch-on is written down and not told. Late work among it is the watch's to tell, whichever comes first.
+for(const order of ['gate first','watch first','together'])test('switch-on with late work of the lead: the watch tells it once, '+order,options,async t=>{
+ const {inbox,watch}=world(t);work('late','iyen',{late:1});work('fine','iyen');pg.sql("UPDATE work.obligation SET start_by=NULL");
+ const gate=createWorkWake({dir:inbox,cfg:{},readConfig:()=>({mode:'on'}),query});
+ const start=async()=>{gate.refresh();await gate.ready;await gate.collect();};
+ if(order==='gate first'){await start();assert.equal(list(inbox).length,0);await watch();}
+ else if(order==='watch first'){await watch();await start();}
+ else await Promise.all([start(),watch()]);
+ // A restart reads the database again, now with the alert delivered.
+ const again=createWorkWake({dir:inbox,cfg:{},readConfig:()=>({mode:'on'}),query});
+ again.refresh();await again.ready;await again.collect();await watch();
+ const items=list(inbox);
+ assert.equal(items.length,1);assert.equal(items[0].source,'overdue');assert.match(items[0].text,/\[기한 지남\].*ob:late/);assert.doesNotMatch(items[0].text,/ob:fine/);
+ assert.equal(again.gate(items,false,Date.now(),items).length,1,'not held');
+ assert.equal(pg.sql("SELECT count(*) FROM work.alert WHERE subject='ob:late' AND rule='overdue' AND delivered_at IS NOT NULL"),'1');
 });

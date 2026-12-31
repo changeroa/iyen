@@ -195,11 +195,15 @@ test('an answer too old to use is named so, in the item and in the health log',a
 // Shapes counted in one day of real posts: words that report do not call the lead in a progress note or in a post to another bot.
 test('progress notes and posts to other bots are held whatever they report',async t=>{
  for(const text of ['착수: PR 불통과 두 항목 수정과 실패 원인 확인 / 예상 15분','지연: 검사는 통과했고 오류 기록과 PR 게시만 남았습니다 / 예상 8분','착수: 이연이가 승인한 범위로 차단 시험 완료 여부 확인 / 예상 5분',
-  '<@UDEV> 불통과 두 항목을 수정해 주세요. 승인된 범위는 그대로입니다.','본문에 원문을 반영했고 시험은 통과했습니다. <@UPLAN> 재검사를 부탁드립니다.','착수: <@UDEV> 요청 반영 / 예상 5분'])
+  '<@UDEV> 불통과 두 항목을 수정해 주세요. 승인된 범위는 그대로입니다.','본문에 원문을 반영했고 시험은 통과했습니다. <@UPLAN> 재검사를 부탁드립니다.','착수: <@UDEV> 요청 반영 / 예상 5분',
+  '착수: CI 실패 원인과 인증·한도 차단 시험 확인 / 예상 8분','착수: 중단된 네 티켓의 남은 작업 확인 / 예상 7분','진행: 이연이가 알려 준 수치를 반영했습니다','진행: <@UDEV> 수정 완료. 병합 준비를 해 주세요.'])
   await t.test(text,async st=>{const h=await setup(st);h.add('1',{text});await h.at(1000);assert.equal(h.out.length,0);assert.equal(h.get('slack-1').wakeGate.verdict,'hold');});
 });
 test('what may be for the lead still comes at once',async t=>{
  for(const text of ['지연: 권한이 없어 막힘 / 예상 20분','착수: 범위 확인. 어느 쪽으로 할까요? / 예상 5분','착수: 수정 중입니다. 검사는 새 head로 부탁드립니다','지연: 회장님 답을 기다립니다 / 예상 30분',
+  '지연: 인증 오류로 작업이 차단됐습니다 / 예상 20분','지연: 구독 한도 때문에 멈춘 상태입니다 / 예상 30분','지연: 저장소를 읽지 못했습니다 / 예상 10분','지연: 배포가 실패해 다시 봅니다 / 예상 10분',
+  '진행: 권한이 없어 더 할 수 없습니다','착수: 배포가 중단됐습니다. 원인을 봅니다 / 예상 10분','<@UPLAN> 접속이 차단돼 검사를 못 하고 있습니다.',
+  '진행: <@UDEV> 수정 완료. 이연이 님, 병합해 주세요.','지연: 리드 확인을 요청합니다 / 예상 5분','착수: 이연이 확인 부탁 / 예상 5분','진행: 이연이 님이 로그를 봐 주세요',
   '<@UPLAN> 시험은 통과했습니다. 이연이 님, 추정하신 원인이 맞습니다.','<@UDEV> 리드 확인 뒤 진행해 주세요.','<@UDEV> <@UHUMAN> 완료했습니다.','<@UDEV> 회장님 승인이 필요합니다.','<!channel> <@UDEV> 완료했습니다.',
   '279의 2·3단계는 승인 답이 올 때까지 보류합니다.','시험을 완료했습니다.'])
   await t.test(text,async st=>{const h=await setup(st);h.add('1',{text});await h.at(1000);assert.equal(h.out.length,1);});

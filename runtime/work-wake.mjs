@@ -13,7 +13,10 @@ const SLACK=['slack','slack-dat'];
 const QUEUE_RULES=['not_started','overdue','overdue_up'];
 const urgentText=/(?:막힘|통과|실패|오류|질문|완료|결과 보고|차단|도움|승인|부탁|요청|해 주세요|해주세요|회장님|원문|오빠|blocker|blocked|failed|finished|done|error|question|please|\?)/i;
 // In a progress note or a post to another bot the words above mostly report. These still may be for the lead; a request does when nobody is called.
-const asks=/막힘|질문|도움|회장님|오빠|blocker|blocked|question|please|\?|<!/i,request=/부탁|해 ?주세요/,namesLead=/이연|리드/;
+const asks=/막힘|질문|도움|회장님|오빠|blocker|blocked|question|please|\?|<!/i,request=/부탁|요청|주세요/,namesLead=/이연|리드/;
+// Work that stands still now. A start often names an old failure it goes to fix, so only the state itself counts there; a delay may be named by its cause.
+const stopped=/막[히혀혔]|(?:차단|중단)(?:됐|돼|됩|되었|되어|당)|멈[췄춰]|멈춘 상태|수\s*(?:가\s*)?없(?!는)|(?<!잘)못\s?(?:하고|합|해|했)|실패로/;
+const delay=/^\s*지연\s*:/,cause=/막[힘히혀혔]|차단|중단|멈|인증|권한|한도|없어|없습|(?<!잘)못|실패(?:로|해|했)|오류로/;
 const routine=/^\s*(?:착수|진행|지연)\s*:/;
 const alertKey=a=>a.id+'-'+Math.floor(Date.parse(a.raised_at)/1000).toString(36);
 const leadCall=(e,cfg)=>e.dm||e.channel?.startsWith('D')||e.mention===true||
@@ -77,8 +80,9 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
   if(eligible(e)){
    const text=e.text??'',to=[...text.matchAll(/<@([A-Z0-9]+)/g)].map(m=>m[1]);
    // A name alone does not make a progress note a call. In a post to other bots it may be a word to the lead.
-   if(!asks.test(text)&&to.every(id=>options.botUserIds.includes(id))&&
-    (routine.test(text)?to.length>0||!request.test(text):to.length>0&&!namesLead.test(text)))return null;
+   const stuck=asks.test(text)||stopped.test(text)||delay.test(text)&&cause.test(text);
+   const toLead=namesLead.test(text)&&(request.test(text)||!routine.test(text));
+   if(!stuck&&!toLead&&to.every(id=>options.botUserIds.includes(id))&&(to.length>0||routine.test(text)&&!/부탁|주세요/.test(text)))return null;
    return urgentText.test(text)?'action_or_uncertain':'uncertain';
   }
   if(urgentText.test(e.text??''))return 'action_or_uncertain';
