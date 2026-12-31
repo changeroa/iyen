@@ -12,6 +12,8 @@ const SLACK=['slack','slack-dat'];
 // What the watch says about work nobody has started. Whether it only waits its turn is for the snapshot to say.
 const QUEUE_RULES=['not_started','overdue','overdue_up'];
 const urgentText=/(?:막힘|통과|실패|오류|질문|완료|결과 보고|차단|도움|승인|부탁|요청|해 주세요|해주세요|회장님|원문|오빠|blocker|blocked|failed|finished|done|error|question|please|\?)/i;
+// In a progress note or a post to another bot the words above mostly report. These still may be for the lead; a request does when nobody is called.
+const asks=/막힘|질문|도움|회장님|오빠|blocker|blocked|question|please|\?|<!/i,request=/부탁|해 ?주세요/,namesLead=/이연|리드/;
 const routine=/^\s*(?:착수|진행|지연)\s*:/;
 const alertKey=a=>a.id+'-'+Math.floor(Date.parse(a.raised_at)/1000).toString(36);
 const leadCall=(e,cfg)=>e.dm||e.channel?.startsWith('D')||e.mention===true||
@@ -72,12 +74,14 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
   if(e.source==='overdue')return queued(e)&&!e.restarted&&!e.owed&&!e.redispatchCount?null:'not_waiting';
   if(leadCall(e,cfg))return 'called';
   if(e.restarted||e.owed||e.redispatchCount||e.files?.length)return 'uncertain';
-  if(urgentText.test(e.text??''))return 'action_or_uncertain';
   if(eligible(e)){
-   // Names alone do not call the lead. Only positively recognised routine or other-bot handoff text is deferred.
-   if(routine.test(e.text??'')||(/<@[A-Z0-9]+>/.test(e.text??'')&&!/회장님|원문/.test(e.text??'')))return null;
-   return 'uncertain';
+   const text=e.text??'',to=[...text.matchAll(/<@([A-Z0-9]+)/g)].map(m=>m[1]);
+   // A name alone does not make a progress note a call. In a post to other bots it may be a word to the lead.
+   if(!asks.test(text)&&to.every(id=>options.botUserIds.includes(id))&&
+    (routine.test(text)?to.length>0||!request.test(text):to.length>0&&!namesLead.test(text)))return null;
+   return urgentText.test(text)?'action_or_uncertain':'uncertain';
   }
+  if(urgentText.test(e.text??''))return 'action_or_uncertain';
   if(e.source==='lane'&&e.helperParent&&e.helperVerified===true&&e.helperParent!==e.terminal&&
    ['created','status','restarted'].includes(e.kind)&&!['blocked','error','done','halted'].includes(e.status))return null;
   return 'other_source';
