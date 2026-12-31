@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {test} from 'node:test';
+import {enqueue,list,readEvent} from '../inbox.mjs';
+import {createDispatcher} from '../lead-dispatcher.mjs';
+import {command} from '../inbox-command.mjs';
+import {claimLease} from './lease.ts';
+
+const T=Date.parse('2026-12-31T00:00:00Z'),MIN=60000;
+async function setup(t:any){
+ const dir=await mkdtemp(join(tmpdir(),'work-wake-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ let now=T,busy=false,mode='on',down=false,hang=false,healthy=true,turns:any[]=[],waiting:string[]=[];
+ const out:any[]=[];
+ await claimLease(dir,{pid:process.pid,sessionId:'test'},{started:async()=>null});
+ const query=async()=>{if(hang)return new Promise(()=>{});if(down)throw Error('db down');return {healthy,at:new Date(now).toISOString(),turns,waiting};};
+ const config=()=>({mode,botUserIds:['BOT']});
+ let tick:any;
+ const restart=()=>tick=createDispatcher({dir,cfg:{leadPane:'lead',leadTransport:'pi',batch:true},clock:()=>now,
+  leadState:async()=>busy?'busy':'idle',alert:async()=>{},link:{deliver:async(e:any)=>{out.push(e);return 'persisted';}} as any,
+  workWakeConfig:config,workWakeQuery:query});
+ restart();
+ const at=async(ms:number)=>{now=T+ms;await tick();await new Promise(r=>setImmediate(r));};
+ const add=(id:string,more:any={})=>enqueue({source:'slack',id,user:'BOT',text:'착수: 이연이에게 결과 전달 준비 / 예상 10분',
+  channel:'C1',threadTs:'1.1',ts:String(now/1000)+'.'+id,at:new Date(now).toISOString(),...more},dir);
+ const finish=async(id:string)=>{await command('accept',id,dir);await command('finish',id,dir);};
+ await at(0); // obtain the first snapshot before incoming test posts
+ return {dir,out,at,add,finish,restart,get:(id:string)=>readEvent(dir,id),
+  mode:(v:string)=>mode=v,busy:(v:boolean)=>busy=v,down:()=>down=true,silent:()=>healthy=false,hang:()=>hang=true,turns:(v:any[])=>turns=v,waiting:(v:string[])=>waiting=v};
+}
+
+test('routine bot posts are held despite the plain name, exact mentions and DM bypass',async t=>{
+ const h=await setup(t);h.add('1');await h.at(1000);assert.equal(h.out.length,0);
+ assert.equal(h.get('slack-1').wakeGate.verdict,'hold');
+ h.add('2',{text:'<@U0AUWNHLELD> 확인 부탁합니다'});await h.at(2000);
+ assert.equal(h.out.length,1);assert.ok(h.out[0].eventId==='slack-2');await h.finish('slack-2');
+ await h.at(3000);assert.equal(h.out.length,2);assert.equal(h.get('slack-1').text,'착수: 이연이에게 결과 전달 준비 / 예상 10분');
+});
+
+test('subscription errors steer a busy lead while routine bot posts remain held',async t=>{
+ const h=await setup(t);h.add('1');await h.at(1000);h.busy(true);
+ h.add('quota',{source:'subscription',kind:'error',text:'quota exhausted'});await h.at(2000);
+ assert.equal(h.out.length,1);assert.equal(h.out[0].eventId,'subscription-quota');
+ assert.equal(h.get('subscription-quota').class,'needed');assert.equal(h.get('subscription-quota').status,'submitted');
+ assert.equal(h.get('slack-1').status,'pending');assert.equal(h.get('slack-1').wakeGate.verdict,'hold');
+ assert.doesNotMatch(h.out[0].text,/slack-1/);
+ await h.finish('subscription-quota');await h.at(3000);assert.equal(h.out.length,1);
+});
+
+test('owner delivery is alone and does not wait for a hung DB, even during lead work',async t=>{
+ const h=await setup(t);h.add('1');await h.at(1000);h.busy(true);h.hang();
+ h.add('2',{owner:true,principal:true,user:'OWNER',text:'이것부터'});
+ await h.at(16000);assert.equal(h.out.length,1);assert.equal(h.out[0].eventId,'slack-2');
+ assert.equal(h.get('slack-1').status,'pending');assert.doesNotMatch(h.out[0].text,/slack-1/);
+});
+
+test('ten-minute fake clock, dispatcher restart, independent receipts and retained source IDs',async t=>{
+ const h=await setup(t);h.add('1');h.add('2');await h.at(1000);h.restart();await h.at(2000);await h.at(3000);
+ assert.equal(h.out.length,0);await h.at(10*MIN);assert.equal(h.out.length,1);
+ assert.match(h.out[0].text,/slack-1/);assert.match(h.out[0].text,/slack-2/);
+ await h.finish('slack-1');await h.finish('slack-2');await h.at(10*MIN+1000);await h.at(11*MIN);
+ assert.equal(h.out.length,1);assert.equal(h.get('slack-1').wakeGate.deliveredAt,new Date(T+10*MIN).toISOString());
+});
+
+test('hot disable drains held originals once, not in a lossy digest',async t=>{
+ const h=await setup(t);h.add('1');h.add('2');await h.at(1000);h.mode('off');h.restart();await h.at(2000);
+ assert.equal(h.out.length,1);assert.match(h.out[0].text,/slack-1/);assert.match(h.out[0].text,/slack-2/);
+ for(const id of ['1','2']){assert.equal(h.get('slack-'+id).wakeGate.reason,'disabled');await h.finish('slack-'+id);}
+ await h.at(3000);assert.equal(h.out.length,1);
+});
+
+test('DB error, timeout or silent-node result fail open and drain held work',async t=>{
+ for(const variant of ['error','timeout','silent'])await t.test(variant,async st=>{
+  const h=await setup(st);h.add('1');await h.at(1000);
+  if(variant==='error')h.down();else if(variant==='timeout')h.hang();
+  else h.silent();
+  await h.at(16000);await h.at(variant==='timeout'?31000:17000);
+  assert.equal(h.out.length,1);assert.equal(h.get('slack-1').wakeGate.verdict,'wake');
+ });
+});
+
+test('DB turn including acceptance and failed waited run wakes once across restarts and links raw result',async t=>{
+ const h=await setup(t);h.turns([{ob_id:'ob:test',title:'검사 결과',ticket:'IYEN-400',state:'claimed_done',rev:3,submission:1,
+  reason:'accept',waits_for:null,alerts:[],ended:[]}]);
+ h.add('1',{text:'진행: IYEN-400 결과 준비'});await h.at(16000);await h.at(17000);
+ assert.equal(h.out.length,1);assert.equal(h.out[0].eventId,'slack-1');assert.equal(h.get('slack-1').wakeGate.reason,'db_accept');
+ await h.finish('slack-1');h.restart();await h.at(18000);await h.at(19000);assert.equal(h.out.length,1);
+ h.turns([{ob_id:'ob:waiting',title:'레인 기다림',state:'open',rev:1,waits_for:'ob:lane',alerts:[],ended:[{key:'run:lane/end',outcome:'failed'}]}]);
+ await h.at(34000);await h.at(35000);assert.equal(h.out.length,2);assert.equal(list(h.dir).filter(e=>e.source==='work-wake').length,1);
+});
+
+test('unknown or blocked bot text wakes and may steer an active lead without owner authority',async t=>{
+ const h=await setup(t);h.busy(true);h.add('1',{text:'막힘: DB 권한 오류입니다'});await h.at(1000);
+ assert.equal(h.out.length,1);assert.equal(h.get('slack-1').class,'needed');assert.equal(h.get('slack-1').owner,undefined);
+});
+
+test('parent and unlabelled lanes retain routing, verified helper status waits, stop does not wait',async t=>{
+ const h=await setup(t);
+ for(const [id,more] of [['parent',{}],['unknown',{helperParent:'t1'}],['helper1',{helperParent:'t1',helperVerified:true}],['helper2',{helperParent:'t1',helperVerified:true}]] as any[])
+  h.add(id,{source:'lane',terminal:id,kind:'status',status:'working',text:'상태 바뀜',...more});
+ await h.at(1000);
+ assert.equal(h.get('lane-helper1').status,'pending');assert.equal(h.get('lane-helper2').status,'pending');
+ // Unknown ordinary lane notices still use the original digest. Helper notices must not be folded into that digest.
+ assert.equal(h.get('lane-helper1').digestId,undefined);
+ h.add('stopped',{source:'lane',terminal:'helper1',helperParent:'t1',helperVerified:true,kind:'halted',text:'멈춤'});
+ await h.at(2000);assert.ok(list(h.dir).some(e=>e.id==='stopped'&&e.wakeGate?.verdict==='wake'));
+});
+
+test('plain-name recording reply obligations do not override routine batching',async t=>{
+ const h=await setup(t);h.add('1');const ref=`msg:slack:C1/${h.get('slack-1').ts}#iyen`;
+ h.turns([{ob_id:'ob:reply:'+ref,kind:'reply',title:'부른 글에 답하기',source_ref:ref,state:'open',rev:1,waits_for:null,alerts:[]}]);
+ await h.at(16000);await h.at(17000);assert.equal(h.out.length,0);assert.equal(h.get('slack-1').wakeGate.verdict,'hold');
+});
+
+test('the ten-minute maximum still submits a bounded batch while the lead is busy',async t=>{
+ const h=await setup(t);h.add('1');h.add('2');await h.at(1000);h.busy(true);
+ // Maintain fresh snapshots while a different task keeps the lead busy.
+ for(let seconds=15;seconds<=600;seconds+=15){await h.at(seconds*1000);await h.at(seconds*1000+1);}
+ assert.equal(h.out.length,1);assert.match(h.out[0].text,/slack-1/);assert.match(h.out[0].text,/slack-2/);
+});
+
+const queueAlert=(...subjects:string[])=>({source:'overdue',owner:true,user:undefined,channel:undefined,threadTs:undefined,ts:undefined,
+ text:'[감시] 이연이가 볼 것\n'+subjects.map(s=>`- [시작 안 함] ${s} 줄에 시작 못 한 일 9건. 가장 오래된 것: 완료 확인 요청`).join('\n'),
+ alerts:subjects.map(subject=>({rule:'not_started',subject}))});
+
+test('a watch alert about a normal queue waits ten minutes across a restart, then comes once under its own ID',async t=>{
+ const h=await setup(t);h.waiting(['dev']);await h.at(16000);
+ h.add('q',queueAlert('dev'));const text=h.get('overdue-q').text;await h.at(17000);h.restart();await h.at(18000);await h.at(19000);
+ assert.equal(h.out.length,0);assert.equal(h.get('overdue-q').wakeGate.verdict,'hold');
+ for(let s=30;s<=600;s+=15){await h.at(s*1000);if(s<600)assert.equal(h.out.length,0);}
+ await h.at(616000);assert.equal(h.out.length,1);assert.equal(h.out[0].eventId,'overdue-q');assert.equal(h.get('overdue-q').text,text);
+ await h.finish('overdue-q');await h.at(617000);await h.at(631000);assert.equal(h.out.length,1);
+});
+
+test('a held queue alert is let go once when the bot goes idle, the DB fails or the switch is off',async t=>{
+ for(const [variant,change] of [['idle',(h:any)=>h.waiting([])],['db',(h:any)=>h.down()],['silent',(h:any)=>h.silent()],['off',(h:any)=>h.mode('off')]] as any[])await t.test(variant,async st=>{
+  const h=await setup(st);h.waiting(['dev']);await h.at(16000);h.add('q',queueAlert('dev'));await h.at(17000);assert.equal(h.out.length,0);
+  change(h);await h.at(32000);await h.at(33000);
+  assert.equal(h.out.length,1);assert.equal(h.out[0].eventId,'overdue-q');
+  await h.finish('overdue-q');await h.at(34000);assert.equal(h.out.length,1);
+ });
+});
+
+test('a watch alert with any other line, or without its facts, comes at once',async t=>{
+ for(const [variant,more] of [['idle bot in it',queueAlert('dev','pm')],['deadline in it',{...queueAlert('dev'),alerts:[{rule:'not_started',subject:'dev'},{rule:'overdue',subject:'ob:x'}]}],
+  // The old watch: dev called the lead and the lead has not answered. It is the lead's turn, not dev's queue.
+  ['old watch',{...queueAlert('dev'),alerts:undefined,text:'[OVERDUE] 봇 확인 필요\nMENTION_UNACKED dev C1/1.0 2.0 이연이 멘션 11분째 답 없음'}]] as any[])await t.test(variant,async st=>{
+  const h=await setup(st);h.waiting(['dev']);await h.at(16000);h.add('q',more);await h.at(17000);
+  assert.equal(h.out.length,1);assert.equal(h.get('overdue-q').wakeGate,undefined);
+ });
+});

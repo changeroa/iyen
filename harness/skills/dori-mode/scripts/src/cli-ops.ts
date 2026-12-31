@@ -118,7 +118,8 @@ export const opsCommands: Readonly<Record<string, Command>> = {
   boot,
   "verify-pr": verifyPrCommand,
   watch: async ({ deps }) => {
-    if (deps.config.laneRuntime === "hc") await startLaneEvents(deps.registry);
+    if (deps.config.laneRuntime === "hc")
+      await startLaneEvents(deps.registry, undefined, undefined, deps.config.inboxDir);
     console.log("LANE_WATCH_READY");
     const pass = watchPass(deps, console.log);
     for (;;) {
