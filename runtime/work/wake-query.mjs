@@ -7,7 +7,7 @@ export const WAKE_SNAPSHOT = `WITH health AS (
  FROM work.actor a LEFT JOIN work.node n ON n.node_id=a.node_id
  WHERE a.actor_id='iyen' OR a.kind='role_bot'
 ), turns AS (
- SELECT o.ob_id,o.kind,o.title,o.ticket,o.source_ref,o.report_to,o.rev,o.submission,o.state,o.due_at,
+ SELECT o.ob_id,o.kind,o.title,o.ticket,o.source_ref,o.report_to,o.rev,o.submission,o.state,o.due_at,o.started_at,
   v.waits_for,
   CASE WHEN o.state='claimed_done' THEN 'accept' ELSE 'turn' END AS reason,
   coalesce((SELECT jsonb_agg(jsonb_build_object('id',a.alert_id::text,'rule',a.rule,'subject',a.subject,

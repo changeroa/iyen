@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,mkdirSync} from 'node:fs';
+import {mkdtempSync,rmSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createWorkWake} from './work-wake.mjs';
@@ -22,6 +22,7 @@ for(const order of ['DB first','watch first','overlap'])test('same deadline epis
   if(sql.includes('FROM work.alert a CROSS JOIN t'))return delivered?[]:[a];
   return [];
  }};
+ writeFileSync(join(inbox,'work-wake-seen'),'{}'); // switched on before this deadline passed
  const gate=createWorkWake({dir:inbox,cfg:{},clock:()=>now,readConfig:()=>({mode:'on',botUserIds:['BOT']}),query:async()=>({healthy:true,at:raised_at.toISOString(),turns:[{ob_id:'ob:test',title:'제출 확인',state:'open',rev:1,alerts:[{...a,raised_at:raised_at.toISOString(),delivered_at:delivered}]}]})});
  gate.refresh();await gate.ready;
  const watch=async()=>tick({cfg:{mode:'on',node:'mac-test',role:'lead',stateFile:join(dir,'watch.txt')},open:async()=>db,sender:await inboxSender(),now,log:()=>{}});
