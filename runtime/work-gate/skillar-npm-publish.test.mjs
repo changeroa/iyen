@@ -12,7 +12,7 @@ case "$1" in
   pack) echo '[{"integrity":"sha512-here"}]' ;;
   view) [ -e "$WORLD/down" ] && exit 1
         [ -e "$WORLD/registry" ] || { echo '{"error":{"code":"E404"}}'; exit 1; }
-        printf '"%s"\\n' "$(cat "$WORLD/registry")" ;;
+        if [ -e "$WORLD/array" ]; then printf '[\\n  "%s"\\n]\\n' "$(cat "$WORLD/registry")"; else printf '"%s"\\n' "$(cat "$WORLD/registry")"; fi ;;
   publish) [ -e "$WORLD/after" ] && cp "$WORLD/after" "$WORLD/registry" ;;
   *) echo x ;;
 esac
@@ -43,6 +43,15 @@ test('레지스트리의 판이 폴더를 싼 것과 같으면 0, 없거나 다�
   assert.equal(verify(w), 0);
   writeFileSync(join(w.dir, 'down'), '');
   assert.equal(verify(w), 2);
+});
+
+test('npm 12처럼 배열로 답해도 같음과 다름을 가립니다', t => {
+  const w = world(t);
+  writeFileSync(join(w.dir, 'array'), '');
+  writeFileSync(join(w.dir, 'registry'), 'sha512-other');
+  assert.equal(verify(w), 1);
+  writeFileSync(join(w.dir, 'registry'), 'sha512-here');
+  assert.equal(verify(w), 0);
 });
 
 test('문지기를 거친 게시는 레지스트리를 본 결과를 적습니다', t => {

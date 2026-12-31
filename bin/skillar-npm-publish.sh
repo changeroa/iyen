@@ -13,7 +13,10 @@ if [ "$1" = --verify ]; then
     [ $rc = 0 ] && [ -n "$there" ] && break
     [ $try = 4 ] || sleep "${SKILLAR_VERIFY_POLL_SECONDS:-5}"
   done
-  [ "$there" = "\"$here\"" ]; exit
+  [ $rc = 0 ] && [ -n "$there" ] || exit 1
+  # npm 10·11은 문자열, npm 12는 배열로 답합니다.
+  there=$(node -p '[].concat(JSON.parse(require("fs").readFileSync(0,"utf8")))[0]' <<<"$there" 2>/dev/null) || exit 2
+  [ "$there" = "$here" ]; exit
 fi
 SRC="${1:-/tmp/skillar-pub}"
 BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
