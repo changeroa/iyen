@@ -5,6 +5,7 @@
 // Usage: bun dui-decisions-sync.mjs [--dry-run [--dump <owner-only local file>]]
 //        bun dui-decisions-sync.mjs --resend <backup body.json>   (rollback: re-send a backed-up body with a fresh observedAt)
 // Every real send first copies the last sent body (= what DUI stores) to SENT_DIR/backup-<time>.json, then records the new one as last-sent.json.
+import {iyenHome} from './home.mjs';
 import {readFile, writeFile, copyFile, mkdir} from 'node:fs/promises';
 import {decisionSnapshot} from './dui-contract/decisions.mjs';
 import {kstDay} from './kst.mjs';
@@ -13,13 +14,13 @@ import {loadDuiConfig} from './dui-contract/config.mjs';
 import {bareLink, loadTerms, redact} from './dui-redact.mjs';
 
 const arg = k => process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : null;
-const SENT_DIR = '/Users/iyen/.dori/state/dui-decisions';
+const SENT_DIR = iyenHome()+'/state/dui-decisions';
 const QA_FIELDS = ['value', 'title', 'rec', 'statusCategory', 'url'];
-const TOKEN = '/Users/iyen/.dori/secrets/dui-ingest-service-token.json';
+const TOKEN = iyenHome()+'/secrets/dui-ingest-service-token.json';
 const INGEST = 'https://dui.iyen.dev/api/ingest/decisions';
 const dryRun = process.argv.includes('--dry-run');
 
-const dui = await loadDuiConfig(process.env.DUI_CONFIG ?? '/Users/iyen/.dori/dui.config.json');
+const dui = await loadDuiConfig(process.env.DUI_CONFIG ?? iyenHome()+'/dui.config.json');
 const listed = loadTerms(dui.paths.redactTerms);
 // Tickets are shown without a list too, as on the board (dui-now-sync.mjs).
 const terms = await listed.catch(error => { console.error(error.message); return []; });

@@ -6,9 +6,9 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inboxDir, root, settings } from "../inbox.mjs";
-import { atomic, json } from "../slack-common.mjs";
+import { atomic } from "../slack-common.mjs";
 import { leadSection } from "./prompt.ts";
-import { haltPath, makeHalt, MODEL, PROVIDER } from "./subscription.ts";
+import { haltPath, MODEL, PROVIDER } from "./subscription.ts";
 
 /** Written by `herdr integration install pi`. It shows the lead's state in Herdr. */
 const HERDR = join(homedir(), ".pi/agent/extensions/herdr-agent-state.ts");
@@ -22,33 +22,9 @@ const LIMITS = { contextWindow: 1_000_000, maxTokens: 128_000 };
  *  hard valve at 20% and structurally disabled every softer trigger above it. */
 /** Another program on this machine is called pi as well: OmO's own engine. Config `leadPi` gives the path of the right one. */
 const PI_VERSION = "1.11.0";
-const TEST_CALL = [
-  ...["-p", "Reply with OK only.", "--model", MODEL, "--tools", "", "--setting-sources", "", "--strict-mcp-config"],
-  ...["--no-session-persistence", "--output-format", "stream-json", "--verbose"],
-];
-
-type AuthStatus = { loggedIn?: boolean; authMethod?: string; subscriptionType?: string | null };
-
 /** Any of these variables would move the calls off the subscription, so the lead never sees them. */
 export const subscriptionEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([name]) => !BILLED.test(name)));
-
-export function subscriptionProblem(status: AuthStatus): string | null {
-  if (!status.loggedIn) return "Claude is not logged in";
-  if (status.authMethod !== "claude.ai" || !status.subscriptionType)
-    return `Claude is logged in without a subscription (${status.authMethod})`;
-  return null;
-}
-
-/** Claude Code reports with every call whether it could go on past the plan at extra cost. Only a firm no will do. */
-export function extraUsageProblem(output: string): string | null {
-  const events = output.split("\n").filter(Boolean).map((line) => JSON.parse(line));
-  const result = events.find(({ type }) => type === "result");
-  if (!result || result.is_error) return `Claude refused a test call: ${result?.result ?? "no result"}`;
-  const limits = events.findLast(({ type }) => type === "rate_limit_event")?.rate_limit_info;
-  if (limits?.overageStatus === "rejected" && !limits.isUsingOverage) return null;
-  return `extra usage is not confirmed off (${limits?.overageStatus ?? "not reported"})`;
-}
 
 export async function upstreamPi(env: NodeJS.ProcessEnv): Promise<string> {
   const path: string = settings().leadPi ?? "pi";
@@ -69,7 +45,7 @@ export const piArgs = (): string[] => [
 
 /** With this file the next start opens a new session, which reads the onboarding first. The file is used up by that start. */
 export const freshPath = (): string => join(BASE, "fresh");
-const ONBOARDING = "새 리드 세션이에요. ~/.dori/runtime/ONBOARDING.md를 읽고 순서대로 확인해 주세요. 그 사이 회장님 글이 오면 그 글이 먼저예요.";
+const ONBOARDING = `새 리드 세션이에요. ${fileURLToPath(new URL("../ONBOARDING.md", import.meta.url))}를 읽고 순서대로 확인해 주세요. 그 사이 회장님 글이 오면 그 글이 먼저예요.`;
 
 export function leadArgs(fresh = false): string[] {
   const extension = (name: string) => ["-e", fileURLToPath(new URL(name, import.meta.url))];
@@ -86,20 +62,6 @@ export function leadArgs(fresh = false): string[] {
     ...["--provider", PROVIDER, "--model", MODEL],
     ...(fresh ? [ONBOARDING] : []),
   ];
-}
-
-function claude(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = execFile("claude", args, { env, timeout: 60_000 }, (error, stdout) =>
-      stdout.trim() ? resolve(stdout) : reject(error ?? new Error("claude printed nothing")),
-    );
-    child.stdin?.on("error", () => {}).end();
-  });
-}
-
-export async function billingProblem(env: NodeJS.ProcessEnv): Promise<string | null> {
-  const status: AuthStatus = JSON.parse(await claude(["auth", "status", "--json"], env));
-  return subscriptionProblem(status) ?? extraUsageProblem(await claude(TEST_CALL, env));
 }
 
 /**
@@ -128,17 +90,16 @@ async function start(): Promise<number> {
   if (settings().leadTransport !== "pi") throw new Error("leadTransport is not pi: the pi lead is not enabled");
   const env = subscriptionEnv(process.env);
   const path = await upstreamPi(env);
-  const problem = await billingProblem(env).catch((error: Error) => error.message);
-  if (problem) {
-    await atomic(haltPath(inboxDir()), makeHalt(problem, await json(haltPath(inboxDir()), null), Date.now()));
-    throw new Error(problem);
-  }
-  await rm(haltPath(inboxDir()), { force: true });
   leadSection();
+  // Restart lets the next real request try again. Opening Pi never calls Claude.
+  await rm(haltPath(inboxDir()), { force: true });
   await forgetLostTranscripts();
   await mkdir(join(BASE, "agent"), { recursive: true, mode: 0o700 });
+  // `iyen compact set N` writes leadCompactAt: the conversation is summarized once it reaches N tokens.
+  const compactAt: unknown = settings().leadCompactAt;
   await atomic(join(BASE, "agent/settings.json"), {
     retry: { enabled: false },
+    ...(typeof compactAt === "number" ? { compaction: { reserveTokens: LIMITS.contextWindow - compactAt } } : {}),
     // Several owner messages enter the turn together instead of one per turn.
     steeringMode: "all",
   });

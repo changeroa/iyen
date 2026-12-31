@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {hostname} from 'node:os';
 process.env.IYEN_PRIVATE_DIR=new URL('../private.example',import.meta.url).pathname;
 const {track,redispatchDue,nudgeDue,nudgeText,alertText,telegramAlert,ALERT_MS,REDISPATCH_MS,MAX_REDISPATCH,NUDGE_MS,MAX_NUDGE,TELEGRAM_ALERT_CHAT}=await import('./slack-stuck.mjs');
-const {subscriptionProblem,extraUsageProblem}=await import('./pi-lead/start.ts');
+const {subscriptionProblem,extraUsageProblem}=await import('./pi-lead/agent.ts');
 
 test('alerts once after the threshold for the same event',()=>{
  let r=track(null,'Ev1','lead_busy',0);

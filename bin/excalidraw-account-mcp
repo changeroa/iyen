@@ -2,7 +2,9 @@
 set -euo pipefail
 source /Users/iyen/.config/op-claw/1password.env
 # op CLI hangs on this Mac and leaked ~1,100 processes (2026-11-02); resolve via 1Password SDK with a 20s cap.
-key=$(cd /Users/iyen/.dori/tools/op-sdk && perl -e 'alarm shift; exec @ARGV' 20 /Users/iyen/.bun/bin/bun resolve.mjs 'op://claw/rrbz6jvjellxqunlzgv6jgn55y/credential')
+# The same choice as runtime/home.mjs.
+if [ -n "${IYEN_HOME:-}" ]; then D=$IYEN_HOME; elif [ -f "$HOME/.iyen/.home" ]; then D=$HOME/.iyen; else D=$HOME/.dori; fi
+key=$(cd "$D/tools/op-sdk" && perl -e 'alarm shift; exec @ARGV' 20 /Users/iyen/.bun/bin/bun resolve.mjs 'op://claw/rrbz6jvjellxqunlzgv6jgn55y/credential')
 export EXCALIDRAW_AUTH_HEADER="Bearer $key"
 unset key OP_SERVICE_ACCOUNT_TOKEN
 export PATH="/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:/usr/bin:/bin"

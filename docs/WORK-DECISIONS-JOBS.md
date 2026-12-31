@@ -58,7 +58,7 @@ node runtime/work-jobs.mjs off <이름> --why "<까닭>"   # 쓰는 작업이 �
 1. `bin/work-job`(실행 권한 포함)과 `runtime/`을 먼저 옮깁니다. `bash ~/.dori/bin/work-job x -- echo ok`가 `ok`를 내는지 봅니다.
 2. `list`의 `skipped`와 `duplicates`를 보고 `~/.work/jobs.json`을 채웁니다.
 3. 지금 등록을 백업합니다: `cp -R ~/Library/LaunchAgents ~/.dori/backups/<날짜>-LaunchAgents`
-4. 기능이 꺼진 채로 **하나만** 바꿔 다음 실행이 전과 같은지 보고, 나머지를 바꿉니다. 저장소에 plist가 있으면 `sed "s|__HOME__|$HOME|g"`로 만들고, 없으면 `wrap`으로 만듭니다. 실행 중이 아닐 때 바꿉니다.
+4. 기능이 꺼진 채로 **하나만** 바꿔 다음 실행이 전과 같은지 보고, 나머지를 바꿉니다. 저장소에 plist가 있으면 `node runtime/plist.mjs <원본>`의 출력으로 만들고, 없으면 `wrap`으로 만듭니다. 실행 중이 아닐 때 바꿉니다.
 
    ```sh
    agent=~/Library/LaunchAgents/<레이블>.plist

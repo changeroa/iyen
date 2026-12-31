@@ -1,5 +1,6 @@
 // Lead machine side, one run every 30 seconds from launchd: tells the watch server when both receive services were
 // last alive. It sends nothing while either is down, so the time kept on the server stops moving.
+import {iyenHome} from '../home.mjs';
 import {readFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -39,7 +40,7 @@ export const sshArgs=({target,port=22,identityFile})=>['ssh','-F','/dev/null','-
  '-o','ServerAliveInterval=5','-o','ServerAliveCountMax=2','--',target];
 
 async function main(){
- const cfg=JSON.parse(await readFile(process.env.DORI_LEAD_WATCH_CONFIG??homedir()+'/.dori/lead-watch.json','utf8'));
+ const cfg=JSON.parse(await readFile(process.env.DORI_LEAD_WATCH_CONFIG??iyenHome()+'/lead-watch.json','utf8'));
  if(!cfg.target||!cfg.identityFile)throw new Error('target_and_identityFile_required');
  const telegram=(await telegramConfig()).stateDir+'/telegram-health.json',slack=(await slackConfig()).stateDir+'/slack-health.json';
  const at=await freshAliveAt(()=>Promise.all([json(telegram,null),json(slack,null)]));

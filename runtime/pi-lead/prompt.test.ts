@@ -62,3 +62,9 @@ test("a missing skill is recorded and named without stopping the lead", () => {
   assert.deepEqual(entries, [["dori_skill_read", { path: join(home, skill), sha256: null }]]);
   assert.ok(leadSection().includes(`읽지 못했습니다: ${join(home, skill)}`));
 });
+
+test("the installed LEAD.md, which policy-sync writes, is read before the checkout's", () => {
+  put(".dori/runtime/LEAD.md", "installed rules");
+
+  assert.match(leadSection(), /installed rules/);
+});

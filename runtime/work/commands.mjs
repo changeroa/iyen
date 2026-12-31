@@ -40,6 +40,18 @@ export function createCommands({cfg, dir, db, spool, write}) {
   }
   return {
     run: async request => ({run: await runOf(request)}),
+    /** The caller's run, when it works on `ob` and this change of holder will be taken: the run hands the work over. */
+    async handover({ob, to, rev, ...caller}) {
+      const run = await runOf(caller), past = spool.history(run);
+      let on = past.some(e => e.kind === 'run.started' && e.body.ob_id === ob) && !past.some(e => e.kind === 'run.ended');
+      if (db.connected()) {
+        const [now] = await db.query('SELECT rev, state, holder FROM work.obligation WHERE ob_id = $1', [ob]);
+        if (now && (now.rev !== rev || now.state !== 'open' || now.holder === to)) return {};
+        const [there] = await db.query('SELECT ob_id, ended_at FROM work.run WHERE run_id = $1', [run]);
+        if (there) on = there.ob_id === ob && there.ended_at === null;
+      }
+      return on ? {run} : {};
+    },
     async mine({who: name = actor, due}) {
       const limit = due && Date.now() + due;
       if (db.connected()) return within(await db.query(`SELECT ${OPEN} FROM work.v_open ORDER BY due_at`), name, limit);

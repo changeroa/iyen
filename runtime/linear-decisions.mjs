@@ -7,6 +7,7 @@
 // node linear-decisions.mjs decide <KEY> --question-id <comment id> --decision "<확정 내용>" --at <RFC 3339> --source dm|decision-inbox [--release-hold]
 // node linear-decisions.mjs sync
 // --key, --hold, --release-hold and sync belong to the work ledger (IYEN-354, work-decisions.mjs), off by default.
+import {iyenHome} from './home.mjs';
 import {readFile} from 'node:fs/promises';
 import {readJson,root} from './inbox.mjs';
 import {assertLeadMay} from './lead-mode.mjs';
@@ -16,7 +17,7 @@ import {claimQuestion,ledgerDir,questionAsked,settle,syncDecisions} from './work
 
 // The `결정 대기` label id is team-specific; dui.config.json overrides the IYEN default.
 export const WAIT_LABEL_ID=readJson(process.env.DUI_CONFIG??root+'/dui.config.json')?.linear.waitLabelId??'30caebed-4361-4abc-83d8-b4153eccbc79';
-const READ_KEY=process.env.LINEAR_READ_KEY_FILE??'/Users/iyen/.dori/secrets/hyeonhwangpan-linear-status.key';
+const READ_KEY=process.env.LINEAR_READ_KEY_FILE??iyenHome()+'/secrets/hyeonhwangpan-linear-status.key';
 const SOURCES=['decision-inbox','dm'];
 const MARKED='comments(first:50,filter:{body:{startsWith:"[decision-"}}){pageInfo{hasNextPage endCursor} nodes{id url body createdAt}}';
 const ISSUE=`id identifier title url state{name} assignee{name displayName} labels{nodes{id}} ${MARKED}`;

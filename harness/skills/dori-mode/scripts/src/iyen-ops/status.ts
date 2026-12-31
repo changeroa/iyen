@@ -1,4 +1,5 @@
-import { DISPATCHER_HEALTH, INBOX_BIN, LEAD_HALT, LEAD_LEASE } from "./config.ts";
+import { loadConfig } from "../config.ts";
+import { DEFAULT_LEAD_NAME, DISPATCHER_HEALTH, INBOX_BIN, LEAD_HALT, LEAD_LEASE } from "./config.ts";
 import { hcGet } from "./hc.ts";
 import { exists, parseJsonSafe, readText, sh } from "./io.ts";
 import { launchdList } from "./launchd.ts";
@@ -33,8 +34,10 @@ function ago(iso: string): string {
 }
 
 export async function run(): Promise<number> {
+  const { leadPane } = await loadConfig();
+  const registered = leadPane.startsWith("hc:") ? leadPane.slice(3) : DEFAULT_LEAD_NAME;
   const [lead, healthRaw, lease, halt, inboxOut, services] = await Promise.all([
-    hcGet("lead"),
+    hcGet(registered),
     readText(DISPATCHER_HEALTH),
     readText(LEAD_LEASE),
     exists(LEAD_HALT),

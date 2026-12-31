@@ -9,6 +9,7 @@
 // Lanes from a DM or private channel are shown in full (owner decision 2026-12-17) and marked private; every item's text
 // goes through dui-redact.mjs first, which masks secrets, personal information and customer-internal terms.
 // Usage: bun dui-now-sync.mjs [--dry-run [--dump <owner-only local file>]]
+import {iyenHome} from './home.mjs';
 import {execFile} from 'node:child_process';
 import {readFile, readdir} from 'node:fs/promises';
 import {promisify} from 'node:util';
@@ -20,7 +21,7 @@ import {bareLink, holdsTerm, loadTerms, redact, redactDeep} from './dui-redact.m
 import {loadDuiConfig} from './dui-contract/config.mjs';
 
 // Team-specific values live in dui.config.json (schema: dui-contract/config.mjs).
-const dui = await loadDuiConfig(process.env.DUI_CONFIG ?? '/Users/iyen/.dori/dui.config.json');
+const dui = await loadDuiConfig(process.env.DUI_CONFIG ?? iyenHome()+'/dui.config.json');
 const LANES = dui.paths.lanes;
 const EXPLAIN = dui.paths.explain;
 const WORKLOG = dui.paths.worklog;

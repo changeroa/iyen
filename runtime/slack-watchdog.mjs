@@ -1,13 +1,14 @@
 // Keeps the Slack receive service alive: registers it again when launchd lost it, restarts it when its 30-second
 // heartbeat stops (wedged event loop, dead socket). A service disabled with `launchctl disable` was taken down on
 // purpose and is left alone.
+import {iyenHome} from './home.mjs';
 import {readFile,appendFile,writeFile,rename} from 'node:fs/promises';
 import {execFile} from 'node:child_process';
 import {homedir} from 'node:os';
 import {telegramAlert} from './slack-stuck.mjs';
 const STALE_MS=3*60*1000;
 const LABEL='com.iyen.dori.slack';
-const state=homedir()+'/.dori/state';
+const state=iyenHome()+'/state';
 const plist=homedir()+'/Library/LaunchAgents/'+LABEL+'.plist';
 const domain='gui/'+process.getuid();
 const log=line=>appendFile(state+'/slack-watchdog.log',new Date().toISOString()+' '+line+'\n');
@@ -56,8 +57,8 @@ if(error)failures++;
 let alerted=previous.alerted??false;
 if(failures>=2&&!alerted){
  try{
-  const token=(await readFile(homedir()+'/.dori/telegram.token','utf8')).trim();
-  await telegramAlert('[수신 알림·자동] Slack 수신 서비스를 다시 살리지 못하고 있어요.\n• '+(registered?'멈춘 서비스를 다시 시작해도':'등록이 풀린 서비스를 다시 등록해도')+' 두 번 이어서 살아나지 않았어요.\n• 그동안 Slack 메시지를 받지 못할 수 있어요. 기록: ~/.dori/state/slack-watchdog.log',{token});
+  const token=(await readFile(iyenHome()+'/telegram.token','utf8')).trim();
+  await telegramAlert('[수신 알림·자동] Slack 수신 서비스를 다시 살리지 못하고 있어요.\n• '+(registered?'멈춘 서비스를 다시 시작해도':'등록이 풀린 서비스를 다시 등록해도')+' 두 번 이어서 살아나지 않았어요.\n• 그동안 Slack 메시지를 받지 못할 수 있어요. 기록: '+state+'/slack-watchdog.log',{token});
   alerted=true;
   await log('telegram_alert_sent');
  }catch(e){await log('telegram_alert_failed '+e.message);}

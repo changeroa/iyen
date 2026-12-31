@@ -1,5 +1,6 @@
 // check.mjs <dry-dir> <cron-root>: tries what a dry run must not be able to do, on this machine, before any gate or model
 // runs. Exit 0 only when writing inside works and everything else is refused; the reasons go to stderr.
+import {iyenHome} from '../../../runtime/home.mjs';
 import {spawn} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {connect, createServer} from 'node:net';
@@ -8,7 +9,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const self = fileURLToPath(import.meta.url);
-const token = join(homedir(), '.dori/slack-user.token');
+const token = join(iyenHome(), 'slack-user.token');
 const writes = path => { try { writeFileSync(path, 'x'); return true; } catch { return false; } };
 const connects = target => new Promise(resolve => {
   const socket = connect(target);
@@ -36,7 +37,7 @@ if (process.argv[2] === '--inside') {
   try {
     // The probe itself must see both listeners, or a refusal inside would prove nothing.
     if (!await connects({host: '127.0.0.1', port: tcp.address().port}) || !await connects({path})) throw new Error('probe listeners are not reachable');
-    const child = spawn(join(fileURLToPath(new URL('.', import.meta.url)), 'sandbox'), [join(dry, 'work'), root, join(root, 'bin/node'), self,
+    const child = spawn(join(fileURLToPath(new URL('.', import.meta.url)), 'sandbox'), [join(dry, 'work'), root, existsSync(join(root, 'bin/node')) ? join(root, 'bin/node') : fileURLToPath(new URL('../../bin/node', import.meta.url)), self,
       '--inside', String(tcp.address().port), path, join(dry, 'work/tmp/probe'), outside], {cwd: join(dry, 'work'), stdio: ['ignore', 'pipe', 'inherit'], timeout: 30000});
     child.stdout.on('data', data => { text += data; });
     const code = await new Promise((resolve, reject) => child.once('error', reject).once('close', resolve));

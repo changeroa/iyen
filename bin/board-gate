@@ -6,17 +6,19 @@
 //                                       list on the boards it builds now
 // Run it from a checkout: ~/.dori/runtime is what gets replaced. Entries of the list are never printed.
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { copyFile, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
-const RUNTIME = join(homedir(), ".dori/runtime");
+// After the move to ~/.iyen the jobs run from the live checkout.
+const RUNTIME = join(homedir(), existsSync(join(homedir(), ".iyen/.home")) ? "work/iyen-live/runtime" : ".dori/runtime");
 const JOBS = { "com.iyen.dori.cron.dui-now": "dui-now-sync.mjs", "com.iyen.dori.cron.dui-decisions-daily": "dui-decisions-sync.mjs" };
 // The code before #113 does not mask the decision list and cuts names before it masks them. One clean board says nothing
 // about the next one, so only the code that checks every board before sending may be switched on.
-const CODE = [...Object.values(JOBS), "dui-redact.mjs"];
+const CODE = [...Object.values(JOBS), "dui-redact.mjs", "home.mjs"];
 const CHECKOUT = join(import.meta.dir, "../runtime");
 async function current() {
   const [here, live] = await Promise.all([CHECKOUT, RUNTIME].map((dir) => realpath(dir).catch(() => null)));

@@ -16,12 +16,22 @@ function* userTexts(entries: Iterable<Entry>): Iterable<string> {
   }
 }
 
+/**
+ * A resumed conversation brings back its tool set, and a tool once removed stays off. A bare pi that opened the lead's
+ * conversation records the lead's tools as removed, so the lead turns its own back on.
+ */
+export function enableOwnTools(pi: Pick<ExtensionAPI, "getActiveTools" | "getAllTools" | "setActiveTools">, here = import.meta.dirname): void {
+  const own = pi.getAllTools().filter(({ sourceInfo }) => sourceInfo.path.startsWith(here)).map(({ name }) => name);
+  pi.setActiveTools([...new Set([...pi.getActiveTools(), ...own])]);
+}
+
 /** Makes this pi session the lead: it takes the lease and receives inbox items until the session ends. */
 export default function lead(pi: ExtensionAPI): void {
   const dir = inboxDir();
   let server: Server | undefined;
   recordSubscriptionFailures(pi, haltPath(dir));
   pi.on("session_start", async (_event, ctx) => {
+    enableOwnTools(pi);
     const lease = await claimLease(dir, { pid: process.pid, sessionId: ctx.sessionManager.getSessionId() });
     const idle = () => ctx.isIdle() && !ctx.hasPendingMessages();
     const mailbox = new LeadMailbox({

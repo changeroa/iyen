@@ -26,7 +26,7 @@ try{
   const event=external?activeContext('telegram',configPath(),opt('event')):active.id?await json(cfg.stateDir+'/inbox/'+active.id+'.json',null):null;
   if(!event||event.status==='handled'||(!external&&await json(cfg.stateDir+'/receipts/'+event.id+'.finish.json',null)))throw new Error('event_context_required');
   if(!mayReply(cfg,event,to))throw new Error('recipient_not_allowed');
-  await outbound({stateDir:cfg.stateDir,service:'telegram',fields:{eventId:event.id,chat:to},text,again:args.includes('--again'),send:async()=>{
+  await outbound({stateDir:cfg.stateDir,service:'telegram',fields:{eventId:event.id,chat:to},text,item:event,again:args.includes('--again'),send:async()=>{
    const once=async()=>run(['/Users/iyen/.bun/bin/dori','send','telegram','--to',to,'--text',text],{DORI_TELEGRAM_TOKEN:await token(cfg)});
    const r=await sendRetrying(once);
    return {result:r.out.trim()};

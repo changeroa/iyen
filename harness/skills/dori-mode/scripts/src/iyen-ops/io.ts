@@ -31,10 +31,6 @@ export async function readText(path: string): Promise<string | null> {
   return await f.text();
 }
 
-export async function writeText(path: string, data: string): Promise<void> {
-  await Bun.write(path, data);
-}
-
 export async function exists(path: string): Promise<boolean> {
   return await Bun.file(path).exists();
 }

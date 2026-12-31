@@ -3,8 +3,8 @@
 읽을 것(이번 점검 대상 범위, 읽기만):
 1. 완료 티켓의 병합 PR 목록과 조회 상태는 게이트 출력의 "완료 티켓 병합 PR 근거"를 사용한다. 직접 검색으로 대체하거나 누락된 결과를 0건으로 해석하지 않는다. 목록에 나온 PR의 근거 기록을 읽는다. IYENTeam/agent-team의 "병합 뒤 준수 확인" 댓글(<!-- policy-ci --> 표시, 불준수 항목), 정책 CI 경고, 열린 이슈는 별도 정책 근거다. 티켓의 병합 PR 조회 범위에는 포함하지 않는다.
 2. oracle-1 ~/roles/metrics/turns.jsonl 의 실패·멈춤 턴(ssh oracle-1, 읽기만), Linear 팀 IYEN 에서 In Progress 30분 넘게 산출물 없는 티켓.
-3. ~/.dori/state/guardrail/violations.jsonl(가드레일 위반, origin owner-flagged 포함).
-4. 슬랙: #agent-team({{@agent-team-channel:slack}})과 역할 봇 채널(#skillar {{@skillar-channel:slack}}, #healine {{@healine-channel:slack}}, #dui {{@dui-channel:slack}}, #iyen {{@iyen-channel:slack}})에서 회장님({{@owner:slack}})이 지적·정정한 메시지. 읽기는 /Users/iyen/.dori/cron/bin/node 로 slack-common.mjs 의 config/secret 를 써서 conversations.history·replies 를 부른다. 토큰은 출력하지 않는다.
+3. {{state}}/state/guardrail/violations.jsonl(가드레일 위반, origin owner-flagged 포함).
+4. 슬랙: #agent-team({{@agent-team-channel:slack}})과 역할 봇 채널(#skillar {{@skillar-channel:slack}}, #healine {{@healine-channel:slack}}, #dui {{@dui-channel:slack}}, #iyen {{@iyen-channel:slack}})에서 회장님({{@owner:slack}})이 지적·정정한 메시지. 읽기는 {{code}}/cron/bin/node 로 slack-common.mjs 의 config/secret 를 써서 conversations.history·replies 를 부른다. 토큰은 출력하지 않는다.
 5. 현재 규칙 원문: agent-team policies/*.md, guardrail/rules.json.
 
 분류: 각 사례를 (A) 규칙이 틀림 (B) 규칙이 없음 (C) 규칙은 맞는데 안 지킴 으로 나눈다. 근거 링크(PR 댓글, 슬랙 퍼머링크, 위반 기록 id)를 반드시 붙인다. 추측으로 사례를 만들지 않는다.
@@ -14,4 +14,4 @@
 
 최종 답: 초안 기록을 마치면 정확히 `NO_REPLY`. 이는 게시 여부나 후보 수를 뜻하지 않는다. 필수 단계(초안 기록 등)가 실패하면 첫 줄을 `JOB_FAILED <이유>`로 쓴다.
 
-추가: /Users/iyen/.dori/state/policy-review/inbox-owner-*.md 에 리드가 적어 둔 회장님 제안이 있으면 근거로 읽고 해당 항목을 items에 넣는다(근거 링크는 원 슬랙 스레드). 이 점검에서는 원본 파일을 변경하지 않는다.
+추가: {{state}}/state/policy-review/inbox-owner-*.md 에 리드가 적어 둔 회장님 제안이 있으면 근거로 읽고 해당 항목을 items에 넣는다(근거 링크는 원 슬랙 스레드). 이 점검에서는 원본 파일을 변경하지 않는다.

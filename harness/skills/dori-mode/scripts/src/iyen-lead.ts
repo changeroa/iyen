@@ -19,16 +19,20 @@ export async function lead() {
   const config = await loadConfig();
   const pi = config.leadTransport === "pi";
   const started = pi && (await ensureLead());
-  const name = !pi && config.leadPane.startsWith("hc:") ? config.leadPane.slice(3) : DEFAULT_LEAD_NAME;
+  // By name or address: an attached lead runs in a terminal that is not named `lead`.
+  const registered = config.leadPane.startsWith("hc:") ? config.leadPane.slice(3) : DEFAULT_LEAD_NAME;
   const terminals = (await hcJson(["ls", "--json"]))["terminals"];
-  const live = (Array.isArray(terminals) ? terminals : []).find(
-    (t) => t?.name === name && t.state === "live" && typeof t.address === "string" && !t.address.includes("/"),
-  ) as { address: string } | undefined;
+  const own = (Array.isArray(terminals) ? terminals : []).filter(
+    (t) => t?.state === "live" && typeof t.address === "string" && !t.address.includes("/"),
+  );
+  const named = (name: string) =>
+    own.find((t) => t.name === name || t.address === name) as { address: string } | undefined;
+  const live = named(registered) ?? (pi ? named(DEFAULT_LEAD_NAME) : undefined);
   if (!live)
     throw new Error(
       pi
-        ? `a lead is running, but not in an hc terminal named ${name}; not starting a second one`
-        : `no hc terminal named ${name} is live, and iyen starts only the pi lead: set leadTransport to "pi" in the config`,
+        ? `a lead is running, but not in the hc terminal ${registered}; not starting a second one`
+        : `no hc terminal ${registered} is live, and iyen starts only the pi lead: set leadTransport to "pi" in the config`,
     );
   const { address } = live;
   const space = await ensureIyenSpace("hc");

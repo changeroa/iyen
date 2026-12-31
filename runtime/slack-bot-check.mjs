@@ -1,3 +1,4 @@
+import {iyenHome} from './home.mjs';
 import {enqueue,list,slackSource} from './inbox.mjs';
 // IYEN-91: register a new bot and verify it reaches Iyen through the running adapter.
 // Register (the only way to add a bot): ~/.dori/bin/slack bot-add <botUserId> --by <who> [--window <seconds, default 120>]
@@ -14,7 +15,7 @@ import {execFile,spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 const BOT_ID=/^[UBW][A-Z0-9]+$/;
-const SERVICES={[configPath]:'com.iyen.dori.slack','/Users/iyen/.dori/slack-dat-runtime.json':'com.iyen.dori.slack-dat'};
+const SERVICES={[configPath]:'com.iyen.dori.slack',[iyenHome()+'/slack-dat-runtime.json']:'com.iyen.dori.slack-dat'};
 
 export function botCheck({health,inbox,botUserId,since}){
  if(!(health.trustedBotUserIds??[]).includes(botUserId))return {ok:false,reason:'not_trusted',botUserId};

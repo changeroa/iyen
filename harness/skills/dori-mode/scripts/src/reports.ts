@@ -166,7 +166,8 @@ export class Reports {
     if (this.inboxDir) {
       // Standalone harness installations only need the runtime module when opted in.
       const local = join(import.meta.dir, "../../../../../runtime/inbox.mjs");
-      const path = existsSync(local) ? local : join(homedir(), ".dori/runtime/inbox.mjs");
+      const installed = existsSync(join(homedir(), ".iyen", ".home")) ? "work/iyen-live" : ".dori";
+      const path = existsSync(local) ? local : join(homedir(), installed, "runtime/inbox.mjs");
       const inbox: unknown = require(path);
       if (!inbox || typeof inbox !== "object" || !("enqueue" in inbox) || typeof inbox.enqueue !== "function")
         throw new ReportError("missing inbox enqueue");

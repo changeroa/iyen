@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {call, disabled, isMain, post, recording, workConfig, workDir} from './client.mjs';
 import {Refused} from './refused.mjs';
-import {cut, hash, who} from './events.mjs';
+import {cut, hash, runEnded, who} from './events.mjs';
 import {duration, when} from './when.mjs';
 
 const DB_MS = 2000;
@@ -47,8 +47,10 @@ async function record(events, look, shape = () => ({})) {
   const answer = await post({events, wait: DB_MS, look}, {timeout: DB_MS + 1000});
   if (!answer) throw new Refused('REFUSED', '이 기기 디스크에 적지 못했어요');
   if (answer.refused) throw new Refused('REFUSED', answer.refused);
-  const {key} = events.find(e => e.kind !== 'effect.intended') ?? events[0], row = answer.results?.find(r => r.error) ?? answer.results?.[0];
-  const clash = answer.results?.some(r => r.clash) ? {queued: false, error: 'KEY_CLASH', detail: '같은 키에 다른 내용이 이미 있어요'} : {};
+  const {key} = events.find(e => !['effect.intended', 'run.ended'].includes(e.kind)) ?? events[0];
+  // The end of the caller's run goes along with a handover; the answer is about the handover.
+  const results = answer.results?.filter(r => events.length === 1 || !r.key.startsWith('run.ended:')), row = results?.find(r => r.error) ?? results?.[0];
+  const clash = results?.some(r => r.clash) ? {queued: false, error: 'KEY_CLASH', detail: '같은 키에 다른 내용이 이미 있어요'} : {};
   return {queued: true, key, ...(row?.result ? {result: row.result} : {}), ...(row?.error ? {error: row.error} : {}), ...clash, ...shape(answer.look ?? {})};
 }
 async function command(op, request = {}, timeout = 20_000) {
@@ -77,9 +79,11 @@ export const COMMANDS = {
     return record([fact('ob.open', ob, {kind: v.kind, title: title(v.title), holder: v.to, due_at: due, ticket: v.ticket, source_ref: v.source, accept_by: v['accept-by'],
       wait_ob: v.after && pre('ob:', v.after), wait_decision: v['on-decision'] && pre('dec:', v['on-decision']), then_next: v.then && json(v.then, 'then')})], {name: 'ob', key: ob}, row => ({ob_id: ob, due_at: row.due_at ?? due}));
   }],
-  change: [{rev: S, to: S, by: S, 'on-decision': S, after: S, why: S}, ['ob'], (v, ob) => {
+  change: [{rev: S, to: S, by: S, 'on-decision': S, after: S, why: S}, ['ob'], async (v, ob) => {
     if (!v.why?.trim()) throw new Refused('WHY_REQUIRED');
-    return record([fact('ob.change', ob, {base_rev: whole(v.rev, 'rev'), holder: v.to, due_at: v.by && deadline(v.by), why: cut(v.why, 300),
+    // A run that gives its own work to someone else ends as `handed`, and first: the watch looks for a taker after the end.
+    const {run} = v.to ? await command('handover', {ob, to: v.to, rev: Number(v.rev), ...caller(v)}, 1000).catch(() => ({})) : {};
+    return record([...(run ? [runEnded(run, me(), Date.now(), 'handed')] : []), fact('ob.change', ob, {base_rev: whole(v.rev, 'rev'), holder: v.to, due_at: v.by && deadline(v.by), why: cut(v.why, 300),
       wait_decision: v['on-decision'] && pre('dec:', v['on-decision']), wait_ob: v.after && pre('ob:', v.after)})], {name: 'ob', key: ob}, row => ({rev: row.rev}));
   }],
   claim: [{ttl: S, run: S}, ['ob'], (v, ob) => command('claim', {ob, ...(v.ttl ? {ttl: interval(v.ttl)} : {}), ...caller(v)})],

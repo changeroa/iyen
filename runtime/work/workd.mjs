@@ -2,22 +2,37 @@
 // It sends no message to anyone: what it has to say goes to files in ~/.work.
 import {appendFileSync, chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync} from 'node:fs';
 import {createServer} from 'node:net';
+import {homedir} from 'node:os';
 import {join} from 'node:path';
+import {inboxDir, root, settings} from '../inbox.mjs';
 import {serviceLock} from '../service-lock.mjs';
 import {disabled, isMain, socketPath, workDir} from './client.mjs';
 import {createCommands, errorOf, LOOK, refusal} from './commands.mjs';
 import {connect as connectDb} from './db.mjs';
 import {who} from './events.mjs';
+import {createLanes} from './lanes.mjs';
+import {scanInbox} from './scan.mjs';
 import {Spool} from './spool.mjs';
 
-const BATCH = 200, MINUTE = 60_000, OFFLINE_ALERT_MS = 5 * MINUTE, MAX_REQUEST = 1024 * 1024;
-export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')), connect = connectDb, backoff = 1000, intakeMs = 10_000, minuteMs = MINUTE} = {}) {
+const BATCH = 200, MINUTE = 60_000, OFFLINE_ALERT_MS = 5 * MINUTE, MAX_REQUEST = 1024 * 1024, LOOK_BACK_MS = 21 * 24 * 60 * MINUTE;
+/** The files of other programs that are read again: the inboxes and the lane records. */
+function sources(cfg) {
+  const home = path => path.replace(/^~(?=\/)/, homedir()), {dutyInbox} = settings();
+  return {
+    inboxes: (cfg.inboxes ?? [inboxDir(), ...(dutyInbox ? [dutyInbox] : [])]).map(home),
+    lanes: (cfg.lanes ?? [join(process.env.DORI_STATE_DIR ?? join(root, 'state'), 'lanes')]).map(home),
+  };
+}
+export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')), connect = connectDb, laneState, backoff = 1000, catchUpMs = 5 * MINUTE, intakeMs = 10_000, minuteMs = MINUTE} = {}) {
   const {node, actor} = who(cfg);
   if (!/^[a-z0-9-]{2,40}$/.test(node)) throw new Error('config_node_required');
   mkdirSync(dir, {recursive: true, mode: 0o700});
   const release = await serviceLock(join(dir, 'workd.lock'));
   const spool = new Spool(join(dir, 'spool.db'));
   const note = (file, record) => appendFileSync(join(dir, file === 'refusals' ? 'refusals.jsonl' : 'workd-alerts.jsonl'), JSON.stringify({at: new Date().toISOString(), node, ...record}) + '\n', {mode: 0o600});
+  if (spool.get('since') === undefined) spool.set('since', new Date().toISOString());
+  // Never as far back as the ledger is pruned, or old records would come in again.
+  const since = () => new Date(Math.max(Date.parse(cfg.since ?? spool.get('since')), Date.now() - LOOK_BACK_MS)).toISOString();
 
   let conn = null, connecting = null, stopped = false, flushing = null, failures = 0, offlineSince = Date.now(), offlineTold = false, halted = null, tailTold = false, cap = BATCH;
   const waiting = new Map(), timers = new Set(), sockets = new Set();
@@ -103,6 +118,12 @@ export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSyn
   });
 
   const commands = createCommands({cfg, dir, db, spool, write});
+  const places = sources(cfg), seen = new Map(), lanes = createLanes({cfg, dirs: places.lanes, spool, write, note, db, ...(laneState ? {state: laneState} : {})});
+  async function catchUp() {
+    let added = 0;
+    for (const inbox of places.inboxes) added += await scanInbox({dir: inbox, cfg, spool, write, since: Date.parse(since()), seen});
+    return added;
+  }
   function intake() {
     let names;
     try { names = readdirSync(join(dir, 'fallback')).filter(name => name.endsWith('.json')).sort(); } catch { return 0; }
@@ -126,7 +147,9 @@ export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSyn
     if (due.length) spool.set('due_told', [...told, ...due.map(r => `${r.id} ${r.at}`)].slice(-1000));
   }
   async function minute() {
+    const alive = await lanes(since());
     if (!db.connected()) return dueLocally();
+    if (alive.length) await db.query('SELECT work.beat($1, $2::jsonb)', [node, JSON.stringify(alive)]);
     const rows = await db.query('SELECT ob_id, kind, title, due_at, state, waits_for, source_ref, rev, epoch::float8 AS epoch, who FROM work.v_open ORDER BY due_at');
     const schedules = await db.query("SELECT schedule_id, title, next_due_at + grace AS late_at FROM work.schedule WHERE node_id = $1 AND disabled_at IS NULL AND next_due_at < now() + interval '24 hours'", [node]);
     spool.set('open_copy', {at: new Date().toISOString(), rows, schedules});
@@ -180,7 +203,7 @@ export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSyn
   });
 
   return {
-    spool, handle, flush, intake, minute, write,
+    spool, handle, flush, intake, catchUp, minute, write,
     get connected() { return db.connected(); },
     get halted() { return halted; },
     async start() {
@@ -190,6 +213,7 @@ export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSyn
       chmodSync(socketPath(dir), 0o600);
       wake();
       void every('intake', intake, intakeMs);
+      void every('catch_up', catchUp, catchUpMs);
       void every('minute', minute, minuteMs);
       void every('prune', () => spool.prune(), 24 * 60 * MINUTE);
       console.log(`WORKD ${node} last=${spool.last()} pending=${spool.pending()}`);

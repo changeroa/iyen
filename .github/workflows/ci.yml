@@ -35,6 +35,13 @@ jobs:
       - run: bun install --frozen-lockfile
         working-directory: runtime
       - run: npm install --prefix "$RUNNER_TEMP/iyen-pi" --no-audit --no-fund @earendil-works/pi-coding-agent@1.10.0
+      # The work database tests start a PostgreSQL 18 of their own and are skipped without WORK_DB_PG.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-18
+          echo "WORK_DB_PG=/usr/lib/postgresql/18" >> "$GITHUB_ENV"
       - run: IYEN_TEST_PI_BIN="$RUNNER_TEMP/iyen-pi/node_modules/.bin/pi" node --test $(find runtime -path '*/node_modules' -prune -o \( -name '*.test.mjs' -o -name '*.test.ts' \) -print | sort)
       - run: bun test
         working-directory: cron
@@ -57,3 +64,6 @@ jobs:
       - run: bun test test/engine.test.mjs
         if: always()
         working-directory: cron
+      # The move to ~/.iyen runs on a Mac, where its copies are APFS clones.
+      - run: node --test runtime/home-move.test.mjs
+        if: always()

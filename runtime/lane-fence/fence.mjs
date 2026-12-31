@@ -134,7 +134,7 @@ export async function tell({ records, sent, send, remember }) {
 }
 
 // Runs on the lead's machine with the item on stdin: the same inbox the other monitors use.
-const ENQUEUE = `cd ~/.dori/runtime && /opt/homebrew/opt/node@24/bin/node --input-type=module -e "import {enqueue} from './inbox.mjs'; let s=''; for await (const c of process.stdin) s+=c; enqueue(JSON.parse(s))"`;
+const ENQUEUE = `d=$HOME/.dori; [ -f $HOME/.iyen/.home ] && d=$HOME/work/iyen-live; cd $d/runtime && /opt/homebrew/opt/node@24/bin/node --input-type=module -e "import {enqueue} from './inbox.mjs'; let s=''; for await (const c of process.stdin) s+=c; enqueue(JSON.parse(s))"`;
 
 async function main() {
   const home = homedir(), state = join(home, '.local/state/lane-fence'), hc = join(home, '.local/bin/hc');

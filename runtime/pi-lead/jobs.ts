@@ -1,13 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { atomic, json, locked } from "../slack-common.mjs";
 import { nodePath } from "./node-path.ts";
-import { enqueueWake, KEEP_MS } from "./wake-store.ts";
+import { enqueueWake, KEEP_MS, readRecords } from "./wake-store.ts";
 
 export type Job = {
   id: string;
@@ -48,10 +48,7 @@ export class JobStore {
   read = (id: string): Promise<Job | null> => json(this.path(id), null);
 
   async list(): Promise<Job[]> {
-    const dir = join(this.dir, "jobs");
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    const names = (await readdir(dir)).filter((name) => name.endsWith(".json"));
-    return Promise.all(names.map((name) => json(join(dir, name))));
+    return (await readRecords<Job>(join(this.dir, "jobs"))).records;
   }
 
   async start({ command, cwd, note, filter, persistent = false }: JobRequest): Promise<Job> {

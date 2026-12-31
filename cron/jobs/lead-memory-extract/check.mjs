@@ -1,6 +1,7 @@
 // The range it hands over becomes the state only when the run succeeds, so a failed run is tried again with the same range.
-import {batchEnd, conversation} from '../../../runtime/pi-lead/conversation.ts';
-import {fire, prev, skip} from '../../lib/gate.mjs';
+// The code is not beside the job once the state folder has moved, so it is found through IYEN_CODE (run-job).
+const {batchEnd, conversation} = await import(`${process.env.IYEN_CODE}/runtime/pi-lead/conversation.ts`);
+const {fire, prev, skip} = await import(`${process.env.IYEN_CODE}/cron/lib/gate.mjs`);
 
 const QUIET_MS = 10 * 60_000, DAY_MS = 86_400_000;
 const after = prev.until ?? new Date(Date.now() - DAY_MS).toISOString();

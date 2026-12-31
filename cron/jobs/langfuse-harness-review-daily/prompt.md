@@ -1,8 +1,8 @@
 Langfuse 실제 trace를 분석하고, 확인된 하네스 문제를 가능한 범위에서 직접 해결한 뒤 검증 결과를 한국어로 보고한다. 결과는 러너가 자동으로 iyen 슬랙 #당직실에 전달한다. 보고서만 작성하고 끝내지 않는다.
 
-1. `/Users/iyen/.dori/cron/state/langfuse-harness-review.json`을 읽는다. 성공한 lastAnalyzedAt이 없으면 Asia/Seoul 지난주 월요일 00:00~이번 주 월요일 00:00를 분석한다. 성공 기록이 있으면 최근 24시간의 새 문제를 우선 분석하고 최근 7일과 비교한다. 미조회 날짜 범위가 남았으면 해당 범위를 먼저 보완한다.
+1. `{{state}}/cron/state/langfuse-harness-review.json`을 읽는다. 성공한 lastAnalyzedAt이 없으면 Asia/Seoul 지난주 월요일 00:00~이번 주 월요일 00:00를 분석한다. 성공 기록이 있으면 최근 24시간의 새 문제를 우선 분석하고 최근 7일과 비교한다. 미조회 날짜 범위가 남았으면 해당 범위를 먼저 보완한다.
 
-2. Langfuse 도구는 `/Users/iyen/.dori/cron/bin/node /Users/iyen/.dori/cron/lib/mcp.mjs langfuse call <listObservations|getObservation|getObservationFieldSchema|getObservationFilterSchema> '<json args>'`로 부른다(스키마는 `mcp.mjs langfuse list`). 이 연결은 2026-10-15 직접 시험해 정상 응답을 확인했다. 호출이 실패하면 출력된 `MCP_ERROR` 전문(HTTP 상태·본문)을 그대로 기록한다. MCP 호출은 한 번에 하나씩 순차 실행한다. 병렬 Promise.all 호출은 금지한다. 요청 사이 최소 3초 간격을 두고 이 실행의 Langfuse 호출은 최대 24회로 제한한다. 필드 스키마를 확인하는 조회도 이 횟수에 포함한다. HTTP 429 또는 paused 응답이면 명시된 retry-after 시각까지 기다린 다음 한 번만 재시도한다. 같은 실패가 두 번 나오면 해당 조회를 중단하고 이미 확보한 자료로 범위를 밝혀 보고한다.
+2. Langfuse 도구는 `{{code}}/cron/bin/node {{code}}/cron/lib/mcp.mjs langfuse call <listObservations|getObservation|getObservationFieldSchema|getObservationFilterSchema> '<json args>'`로 부른다(스키마는 `mcp.mjs langfuse list`). 이 연결은 2026-10-15 직접 시험해 정상 응답을 확인했다. 호출이 실패하면 출력된 `MCP_ERROR` 전문(HTTP 상태·본문)을 그대로 기록한다. MCP 호출은 한 번에 하나씩 순차 실행한다. 병렬 Promise.all 호출은 금지한다. 요청 사이 최소 3초 간격을 두고 이 실행의 Langfuse 호출은 최대 24회로 제한한다. 필드 스키마를 확인하는 조회도 이 횟수에 포함한다. HTTP 429 또는 paused 응답이면 명시된 retry-after 시각까지 기다린 다음 한 번만 재시도한다. 같은 실패가 두 번 나오면 해당 조회를 중단하고 이미 확보한 자료로 범위를 밝혀 보고한다.
 
 이번 연결 복구 검증에 사용한 sessionId는 4c4a93b7-c116-4f37-bbf8-f48fe273d49d, e3c562be-6686-447f-8630-f342d457a9d1, 41951004-7249-45df-b657-ca904c0f2514, 2c149ad0-259e-4f64-b1c1-e26d1c92ed28이다. 목록의 sessionId 또는 metadata.run.session_id가 이 ID를 포함하는 관측은 검증 기록이므로 운영 개선 후보와 통계에서 제외한다. synthetic=false여도 이 명시적 검증 출처가 우선한다. 이 제외로 후보가 없으면 남은 cursor로 다음 표본을 확인한다.
 
@@ -12,7 +12,7 @@ Langfuse 실제 trace를 분석하고, 확인된 하네스 문제를 가능한 �
 
 5. 확인된 문제 중 재현 가능하고 원인이 로컬 하네스 코드·프롬프트·자동화 설정에 있는 항목을 영향도 순으로 최대 2개 해결한다. 최소 한 건이 안전하게 수정 가능하면 반드시 수정 시도한다.
 - 수정 전 정확한 재현 조건, 원인 파일/설정, 기대 동작을 확인한다. 추정만으로 수정하지 않는다.
-- 수정 가능 범위는 `/Users/iyen/.dori/cron`(정기 작업 정의·도구) 중 해당 문제에 직접 관련된 최소 범위다. `/Users/iyen/.dori/runtime`, 리드 설정, omo 설정, 다른 호스트는 직접 바꾸지 말고 바로 적용할 수 있는 수정안(파일·변경 내용·검증 명령)을 보고에 남긴다. 기존 미커밋 변경을 덮어쓰지 않는다.
+- 수정 가능 범위는 `{{state}}/cron`(정기 작업 정의·도구) 중 해당 문제에 직접 관련된 최소 범위다. `{{code}}/runtime`, 리드 설정, omo 설정, 다른 호스트는 직접 바꾸지 말고 바로 적용할 수 있는 수정안(파일·변경 내용·검증 명령)을 보고에 남긴다. 기존 미커밋 변경을 덮어쓰지 않는다.
 - 가장 작은 수정으로 원인을 해결한다. 광범위 리팩터링, 모델/인증정보 변경, 비밀정보 출력, 데이터 삭제·마이그레이션, 패키지 전체 업그레이드, 배포·공개 설정 변경, 외부 메시지 전송, 무관한 서비스 재시작은 금지한다.
 - 파일을 바꿀 때는 원본 상태와 변경 파일을 기록한다. 기존 변경이 있거나 안전한 병합이 불가능하면 그 파일은 건드리지 않고 차단 사유를 적는다.
 - 코드 수정은 관련 테스트·린트·빌드 또는 최소 재현 명령을 실행한다. 설정 수정은 저장 후 재조회하여 값이 반영됐는지 확인한다. 검증 실패 시 자신의 변경만 원복하고 실패로 기록한다.
@@ -22,7 +22,7 @@ Langfuse 실제 trace를 분석하고, 확인된 하네스 문제를 가능한 �
 
 7. 최종 보고는 기간·표본 커버리지, 해결한 문제(증상→원인→변경 파일/설정→검증 결과), 해결하지 못한 문제와 차단 사유, 이전 대비 변화, 확인 한계 순서로 짧게 쓴다. trace 링크와 날짜를 포함한다. 이미 보고한 문제는 새 증거·수정·악화가 있을 때만 갱신한다. 새 문제가 없으면 확인한 범위와 함께 알린다. 모델이 전체 기록을 검토했다거나 수정 완료라고 과장하지 않는다. 접속 오류는 실제 오류와 단계를 명시하고 인증 문제라고 추측하지 않는다.
 
-8. 상세 보고서를 `/Users/iyen/.dori/cron/reports/langfuse-harness-review/YYYY-MM-DD.md`에 저장한다. 분석 성공 시 상태 JSON에는 lastAnalyzedAt, window, coverage(조회수·고유 trace 수·남은 cursor와 날짜 범위·검증 한계), findings(issueKey, evidenceTraceIds, lastIncludedInReportAt, remediationStatus), remediation(changedFiles, changedSettings, verification, blocked), reportPath를 저장한다. 상태를 같은 폴더의 임시 파일에 쓴 뒤 셸 mv로 교체하고 임시 파일을 정리한다. 실패한 분석으로 lastAnalyzedAt을 갱신하지 않는다. 보고서·상태와 실제 문제 해결에 필요한 파일 외에는 만들지 않는다. 25분 안에 끝낸다.
+8. 상세 보고서를 `{{state}}/cron/reports/langfuse-harness-review/YYYY-MM-DD.md`에 저장한다. 분석 성공 시 상태 JSON에는 lastAnalyzedAt, window, coverage(조회수·고유 trace 수·남은 cursor와 날짜 범위·검증 한계), findings(issueKey, evidenceTraceIds, lastIncludedInReportAt, remediationStatus), remediation(changedFiles, changedSettings, verification, blocked), reportPath를 저장한다. 상태를 같은 폴더의 임시 파일에 쓴 뒤 셸 mv로 교체하고 임시 파일을 정리한다. 실패한 분석으로 lastAnalyzedAt을 갱신하지 않는다. 보고서·상태와 실제 문제 해결에 필요한 파일 외에는 만들지 않는다. 25분 안에 끝낸다.
 
 
 후보 판정의 필수 경계:

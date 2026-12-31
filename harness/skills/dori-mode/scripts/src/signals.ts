@@ -5,12 +5,16 @@ import { fetchHttp, type Http } from "./messenger/http.ts";
 import type { Ran, Runner } from "./run.ts";
 import { parseSignal, type Signal, SignalSyntaxError, splitDone } from "./signals-parse.ts";
 
-/** `unreached`: the lane's machine gave no answer, so the signal neither passed nor failed. */
+/**
+ * `unreached`: the lane's machine gave no answer, so the signal neither passed nor failed. `unqueried`: GitHub, npm or
+ * the URL's server did not answer the question; the signal is not passing, but it may be live.
+ */
 export type Check = {
   readonly signal: string;
   readonly ok: boolean;
   readonly detail: string;
   readonly unreached?: true;
+  readonly unqueried?: true;
 };
 
 export type FileSeen = { readonly path: string } & (
@@ -108,12 +112,18 @@ const judge = async (s: string, run: Runner, io: SignalIo): Promise<Check> => {
         signal: s,
         ok: j.state === "MERGED" && sha.length > 0,
         detail: j.state ? `${j.state} ${sha.slice(0, 10)}`.trim() : r.err || "no answer",
+        ...(j.state ? {} : { unqueried: true }),
       };
     }
     case "closed": {
       const r = await run(["gh", "issue", "view", sig.n, "--repo", sig.repo, "--json", "state"], limit);
       const j = r.code === 0 ? (JSON.parse(r.out) as { state?: string }) : {};
-      return { signal: s, ok: j.state === "CLOSED", detail: j.state ?? (r.err || "no answer") };
+      return {
+        signal: s,
+        ok: j.state === "CLOSED",
+        detail: j.state ?? (r.err || "no answer"),
+        ...(j.state ? {} : { unqueried: true }),
+      };
     }
     case "published": {
       const r = await run(["npm", "view", `${sig.pkg}@${sig.version}`, "version", "--json"], limit);
@@ -123,6 +133,8 @@ const judge = async (s: string, run: Runner, io: SignalIo): Promise<Check> => {
         signal: s,
         ok,
         detail: ok ? `registry has ${sig.pkg}@${sig.version}` : r.err || r.out || "not published",
+        // E404 is the registry's answer that there is no such version.
+        ...(r.code !== 0 && !`${r.out}${r.err}`.includes("E404") ? { unqueried: true } : {}),
       };
     }
     case "command": {
@@ -176,10 +188,15 @@ const judge = async (s: string, run: Runner, io: SignalIo): Promise<Check> => {
       try {
         res = await (io.http ?? fetchHttp)({ method: "GET", url: sig.url });
       } catch (e) {
-        return { signal: s, ok: false, detail: `request failed: ${short(String(e))}` };
+        return { signal: s, ok: false, unqueried: true, detail: `request failed: ${short(String(e))}` };
       }
       if (res.status !== sig.status)
-        return { signal: s, ok: false, detail: `status ${res.status}, want ${sig.status}` };
+        return {
+          signal: s,
+          ok: false,
+          detail: `status ${res.status}, want ${sig.status}`,
+          ...(res.status === 429 || res.status >= 500 ? { unqueried: true } : {}),
+        };
       if (sig.body && !sig.body.test(res.body))
         return { signal: s, ok: false, detail: `status ${res.status} but body does not match ${sig.body}` };
       return { signal: s, ok: true, detail: `status ${res.status}${sig.body ? ", body matches" : ""}` };

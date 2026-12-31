@@ -1,3 +1,4 @@
+import {iyenHome} from './home.mjs';
 import {joinPoint} from './aspects/index.mjs';
 import {readFile} from 'node:fs/promises';
 import {homedir,hostname} from 'node:os';
@@ -59,7 +60,7 @@ export async function notify(cfg,{id,reason,minutes,detail},post){
  if(post)try{await post(text);console.log('ALERT '+id+' '+reason);}catch(e){console.error('alert_failed '+e.message);}
  if(cfg.telegramAlertDryRun){console.log('TELEGRAM_ALERT_DRYRUN '+id);return;}
  try{
-  const token=(await readFile(cfg.telegramTokenFile??homedir()+'/.dori/telegram.token','utf8')).trim();
+  const token=(await readFile(cfg.telegramTokenFile??iyenHome()+'/telegram.token','utf8')).trim();
   await telegramAlert(text,{token,chatId:cfg.telegramAlertChat??TELEGRAM_ALERT_CHAT});
   console.log('TELEGRAM_ALERT '+id);
  }catch(e){console.error('telegram_alert_failed '+e.message);}

@@ -37,7 +37,7 @@
 
    ```sh
    agent=~/Library/LaunchAgents/com.iyen.dori.work-feed.plist
-   sed "s|__HOME__|$HOME|g" ~/.dori/runtime/work-feed/com.iyen.dori.work-feed.plist > "$agent"
+   node ~/work/iyen-live/runtime/plist.mjs ~/work/iyen-live/runtime/work-feed/com.iyen.dori.work-feed.plist > "$agent"
    plutil -lint "$agent" && launchctl bootstrap "gui/$(id -u)" "$agent"
    ```
 

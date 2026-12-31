@@ -40,7 +40,7 @@
 - **바뀜**: 수신함이 리드에게 항목을 건네는 방식, 리드 프로그램, 리드의 알림·배경 명령·기억·웹 도구, `bot-overdue`를 켜 두는 곳.
 - **그대로**: 메신저 서비스, 수신함 파일, 레인 실행과 장부, 보드 동기화, 예약 작업. 예약 작업은 전환 뒤에도 OmO로 돌고, pi로 옮기는 일은 따로 합니다.
 - **달라지는 동작**: 약속한 보고의 자료가 없으면 리드가 한 줄로 알리고 항목을 열어 둡니다. `inbox list`에 `owed`로 보이고, 보고한 곳을 적어야 닫힙니다.
-- **달라지는 동작**: 구독 호출이 막히면 다른 계정으로 넘어가지 않고 멈춥니다. 3분 뒤 이유가 알림으로 오고, 호출이 다시 되면 스스로 이어 갑니다.
+- **달라지는 동작**: 리드는 시작할 때 Claude 로그인 상태나 한도를 조회하거나 시험 요청을 보내지 않습니다. 실제 요청이 실패하면 자동 수신을 보류합니다. 열린 세션에서 `/model`로 모델을 바꿀 수 있습니다. 3분 뒤 이유가 알림으로 오고, 호출이 다시 되면 스스로 이어 갑니다.
 
 ## 준비 (라이브 동작에 영향 없음)
 
@@ -75,7 +75,7 @@ OmO와 pi를 동시에 리드로 켜지 않습니다. 순서를 지키면 그 �
 3. dispatcher를 멈춥니다: `launchctl bootout gui/$(id -u)/com.iyen.dori.lead-dispatcher`
 4. OmO 리드를 `/quit`로 끝내고 프로세스가 사라진 것을 확인합니다. `config.json`에 `"leadTransport": "pi"`를 넣은 뒤 시작합니다: `node ~/.dori/runtime/pi-lead/start.ts`
    - `/quit`로 끝내면 `hc` 터미널도 닫힙니다. 같은 이름 `lead`로 새로 열고, 주소로 리드를 부르던 레인에는 이름으로 부르라고 알립니다. 레인은 리드의 자식이 아니라 계속 돕니다.
-   - `pi lead not started: 이유`가 나오면 되돌립니다. 구독 로그인이나 추가 사용량 설정이 원인이면 고치기 전에 다시 시도하지 않습니다.
+   - `pi lead not started: 이유`가 나오면 되돌립니다. Pi 버전과 리드 설정을 확인합니다.
 5. dispatcher를 다시 켭니다: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.iyen.dori.lead-dispatcher.plist`. pi 리드에게 2번 목록을 주고 알림과 배경 명령을 다시 걸게 합니다.
 6. `com.iyen.dori.bot-overdue`를 등록합니다([plist](../../runtime/launchd/com.iyen.dori.bot-overdue.plist)). OmO 세션에서 돌던 같은 감시가 끝났는지 먼저 봅니다. 둘 다 돌면 알림이 두 번 옵니다.
 7. 기억 정리 두 개(`lead-memory-extract`, `lead-memory-nightly`)를 예약하고 저장소를 옮깁니다. 순서는 아래 [기억 정리 예약과 저장소 이동](#기억-정리-예약과-저장소-이동)에 있습니다. OmO의 자동 기억 정리가 같은 저장소를 고치지 않는지 확인합니다.
@@ -90,18 +90,18 @@ OmO와 pi를 동시에 리드로 켜지 않습니다. 순서를 지키면 그 �
 
    ```sh
    N=/opt/homebrew/opt/node@24/bin/node
-   bash ~/work/iyen-migrate/cutover-lead.sh stop
+   iyen lead stop
    $N ~/.dori/bin/lead-memory-move
    ```
 
-2. 리드를 다시 켭니다: `bash ~/work/iyen-migrate/cutover-lead.sh start-pi`. 리드는 시작할 때 읽은 경로를 계속 쓰므로 꼭 다시 켜야 합니다.
+2. 리드를 다시 켭니다: `iyen lead start`. 리드는 시작할 때 읽은 경로를 계속 쓰므로 꼭 다시 켜야 합니다.
 3. 두 작업을 pi로 돌리도록 적고 예약합니다. plist가 `~/.dori/bin/work-job`을 거치므로 그 파일이 먼저 있어야 합니다. `.engine` 파일이 없으면 OmO로 돌아 실패합니다.
 
    ```sh
    for n in lead-memory-extract lead-memory-nightly; do
      echo pi > ~/.dori/cron/state/$n.engine
      agent=~/Library/LaunchAgents/com.iyen.dori.cron.$n.plist
-     sed "s|__HOME__|$HOME|g" ~/.dori/runtime/launchd/com.iyen.dori.cron.$n.plist > "$agent"
+     node ~/work/iyen-live/runtime/plist.mjs ~/work/iyen-live/runtime/launchd/com.iyen.dori.cron.$n.plist > "$agent"
      plutil -lint "$agent" && launchctl bootstrap "gui/$(id -u)" "$agent"
    done
    ```

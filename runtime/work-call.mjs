@@ -1,5 +1,6 @@
 // Calls the `work` command (work ledger, IYEN-354) for programs that must go on without it: every failure is a returned
 // value, never a throw. A feature is on when ~/.work/<name>-on exists or WORK_<NAME>=1; WORK_<NAME>=0 is off.
+import {code} from './home.mjs';
 import {accessSync,constants,existsSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
@@ -10,7 +11,7 @@ export function workOn(name,env=process.env){
  return set?set==='1':existsSync(join(homedir(),'.work',name+'-on'));
 }
 // launchd gives programs a short PATH without `work` or the node it needs.
-const path=()=>[process.env.PATH,...['.dori/bin','.local/bin','.bun/bin'].map(d=>join(homedir(),d)),
+const path=()=>[process.env.PATH,join(code,'bin'),...['.local/bin','.bun/bin'].map(d=>join(homedir(),d)),
  '/opt/homebrew/opt/node@24/bin','/opt/homebrew/bin','/usr/local/bin'].filter(Boolean).join(':');
 function find(){
  if(process.env.WORK_BIN)return process.env.WORK_BIN;

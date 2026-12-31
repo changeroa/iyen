@@ -1,5 +1,6 @@
 // 펜던트 버튼으로 이연이를 부른 말을 가져온다(IYEN-278). 한 건에 "PENDANT_CALL {json}" 한 줄.
 // 출력하고 기록한 뒤에만 ack한다. ack를 잃어 다시 와도 같은 id는 다시 출력하지 않는다.
+import {iyenHome} from './home.mjs';
 import {readFileSync, writeFileSync, renameSync, mkdirSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {enqueue} from './inbox.mjs';
@@ -19,7 +20,7 @@ const HOW = `[펜던트 버튼 부름] 회장님이 펜던트 버튼을 누르�
 `;
 export const toInbox = (c, owner, put = enqueue, now = new Date().toISOString()) => put({source: 'telegram', id: 'pendant-' + c.id, kind: 'pendant_call',
   chat: owner, user: owner, owner: true, text: HOW + 'PENDANT_CALL ' + JSON.stringify(c), attachments: [], sentAt: c.at,
-  receivedAt: now, config: HOME + '/.dori/telegram-runtime.json'});
+  receivedAt: now, config: iyenHome()+'/telegram-runtime.json'});
 export async function poll({http, seenFile, print}) {
   const res = await http('/v1/calls');
   if (!res.ok) throw new Error(`calls ${res.status}`);
@@ -55,7 +56,7 @@ if (import.meta.main) {
   let bad = 0;
   for (;;) {
     try {
-      await poll({http, seenFile: HOME + '/.dori/state/pendant-calls/seen.json', print: c => { toInbox(c, owner); console.log('CALL ' + c.id + ' ' + c.at); }});
+      await poll({http, seenFile: iyenHome()+'/state/pendant-calls/seen.json', print: c => { toInbox(c, owner); console.log('CALL ' + c.id + ' ' + c.at); }});
       if (bad >= 120) console.log('PENDANT_CALLS_BACK 다시 받을 수 있음');
       bad = 0;
     } catch (e) {

@@ -9,7 +9,7 @@ ROOT=$(cd "$2" && pwd -P) || exit 126
 shift 2
 mkdir -p "$OUT/tmp" || exit 126
 SECRETS=(.ssh .aws .gnupg .netrc .claude .claude.json .codex .omo .pi .kube .docker .config/secrets .config/op-claw .config/op
-  .config/gh .config/gcloud .config/iyen .config/rclone .dori/pi-lead .dori/slack-user.token .dori/discord.token Library/Keychains
+  .config/gh .config/gcloud .config/iyen .config/rclone .dori/pi-lead .dori/slack-user.token .dori/discord.token .iyen/pi-lead .iyen/slack-user.token .iyen/discord.token Library/Keychains
   Library/Cookies "Library/Application Support/Google" "Library/Application Support/BraveSoftware")
 # macOS compares the path without symlinks, and a listed path may itself be a link to somewhere else.
 HIDE=()
@@ -18,7 +18,7 @@ for path in "${SECRETS[@]}"; do
 done
 ENV=(HOME="$HOME" PATH="$PATH" TMPDIR="$OUT/tmp" TZ="${TZ:-Asia/Seoul}" LANG="${LANG:-en_US.UTF-8}" DORI_CRON_ROOT="$ROOT"
   DORI_LEAD_MODE=shadow DORI_SHADOW_LOG="$OUT/refused-sends.jsonl")
-for name in IYEN_PRIVATE_DIR GATE_STATE GATE_PENDING; do [ -z "${!name-}" ] || ENV+=("$name=${!name}"); done
+for name in IYEN_PRIVATE_DIR IYEN_DIR IYEN_CODE IYEN_NODE GATE_STATE GATE_PENDING; do [ -z "${!name-}" ] || ENV+=("$name=${!name}"); done
 
 case $(uname -s) in
   Darwin)
@@ -33,7 +33,7 @@ case $(uname -s) in
 (allow file-read*) (allow file-map-executable)
 (allow file-write* (subpath (param "OUT")))
 (allow file-write-data (literal "/dev/null") (literal "/dev/zero"))
-(deny file-read* (regex #"/\.dori/[^/]*(token|secret)[^/]*$"))'
+(deny file-read* (regex #"/\.(dori|iyen)/[^/]*(token|secret)[^/]*$"))'
     for path in ${HIDE[@]+"${HIDE[@]}"}; do PROFILE="$PROFILE
 (deny file-read* (subpath \"$path\"))"; done
     # The folders a real pi run is kept out of. run-job finds the refusals by the dry-run folder's name.

@@ -2,6 +2,7 @@
 // node migrate.mjs plan > draft.json    then the lead fills in holder and due
 // node migrate.mjs apply draft.json [--fill]
 // node migrate.mjs check
+import {iyenHome} from '../home.mjs';
 import {execFile} from 'node:child_process';
 import {readFileSync,readdirSync} from 'node:fs';
 import {homedir} from 'node:os';
@@ -85,7 +86,7 @@ export async function check(paths,{work,actors}){
 }
 
 export function defaultPaths(){
- const root=join(homedir(),'.dori');
+ const root=iyenHome();
  let cfg={};try{cfg=JSON.parse(readFileSync(process.env.DORI_CONFIG??join(root,'config.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
  const at=p=>p.replace(/^~(?=\/)/,homedir());
  return {worklog:process.env.WORK_OLD_WORKLOG??join(at(cfg.stateDir??join(root,'state')),'worklog.jsonl'),
