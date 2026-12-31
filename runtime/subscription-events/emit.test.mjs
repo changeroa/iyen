@@ -28,3 +28,21 @@ test('parent failures preserve run identity, require effect reconciliation and A
   assert.equal(saved.subscription.uncertainEffects, true);
   assert.equal(saved.subscription.sessionId, 'saved-session');
 });
+
+test('a delayed launcher timeout cannot overwrite an already observed response or notify failure', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'late-startup-')), runId = randomUUID();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const states = join(home, '.local/state/iyen-subscription');
+  await mkdir(states, { recursive: true });
+  await mkdir(join(home, '.config/iyen'), { recursive: true });
+  await writeFile(join(home, '.config/iyen/subscription-events.json'), '{"local":true}');
+  const file = join(states, runId + '.json'), response = JSON.stringify({runId, sequence: 2, type: 'response',
+    responseAt: new Date().toISOString(), actualModel: 'openai-codex/gpt-6.1-sol', errorKind: null});
+  await writeFile(file, response);
+  const {stdout} = await exec(process.execPath, [script, 'startup', 'openai-codex/gpt-6.1-sol', 'lane'], {
+    env: {HOME: home, PATH: process.env.PATH, NODE_ENV: 'test', IYEN_HOME: home,
+      DORI_INBOX_DIR: join(home, 'inbox'), IYEN_SUBSCRIPTION_RUN_ID: runId},
+  });
+  assert.equal(JSON.parse(stdout).skipped, 'response_already_observed');
+  assert.equal(await readFile(file, 'utf8'), response);
+});

@@ -23,6 +23,6 @@ async function put(file, text, mode = 0o600) {
 }
 await put(join(configDir, 'subscription-events.json'), JSON.stringify({ ...(values.local ? { local: true } :
   { machine: values.machine, node: values.node, receiver: values.receiver }), accounts }, null, 2) + '\n');
-await put(join(monitorDir, 'monitor.mjs'), `export { default } from ${JSON.stringify(new URL('./monitor.mjs', import.meta.url).href)};\n`);
+await put(join(monitorDir, 'monitor.mjs'), `export { default } from ${JSON.stringify(new URL('./loader.mjs', import.meta.url).href)};\n`);
 await put(join(monitorDir, 'report-error.mjs'), `#!${process.execPath}\nimport { main } from ${JSON.stringify(new URL('./emit.mjs', import.meta.url).href)}; await main();\n`, 0o755);
 console.log('subscription observer installed; no models or logins changed');

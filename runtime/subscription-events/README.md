@@ -4,7 +4,13 @@
 
 ## 실행과 증거
 
-`monitor.mjs`를 pi 확장으로 읽으면 실행 UUID와 세션 ID를 기록합니다. 준비 상태와 화면 문자열은 pi의 시작 성공 근거가 아닙니다. 해당 실행의 첫 assistant 응답을 관찰하고, `provider_stream_event.data.response.model` 또는 `.message.model`이 지정값과 같을 때만 `iyen launch`가 STARTUP_OK를 반환합니다. 정규화된 assistant 메시지의 model과 모델의 자기소개는 실제 모델 증거로 사용하지 않습니다. 제공자가 원시 모델 정보를 주지 않으면 실제 모델은 확인 불가이고 STARTUP_UNCONFIRMED입니다.
+설치된 `monitor.mjs`는 안전 로더(`loader.mjs`)를 통해 관찰기를 읽고 실행 UUID와 세션 ID를 기록합니다. bun 번들의 가상 `argv[1]`은 CLI 진입점이 아닌 import로 취급합니다. 관찰기 import·초기화 실패는 레인을 중단시키지 않으며 ‘관찰 안 됨’ 경고로 구분합니다. 이 경고는 작업 실패나 시작 성공이 아니며, 실행 중일 수 있는 작업을 자동으로 다시 실행하지 않습니다.
+
+`iyen launch`의 원격 상태 읽기는 10초(hc 내부 9초)까지 허용합니다. 현재 실행의 상태를 한 번도 읽지 못하면 ‘확인 못 함’으로만 남기고 startup 실패를 보내지 않습니다. 현재 실행 상태는 읽었지만 첫 응답이 없는 경우에만 시작 제한시간을 적용합니다. 기기 관찰기가 이미 첫 응답을 기록한 뒤 도착한 launcher startup 보고는 상태와 수신함을 덮지 않습니다.
+
+`bin/hc-oracle`은 운영 래퍼의 SSH 연결 재사용을 관리하는 원본입니다. 기본 호스트는 `oracle-1`, 원격 실행은 `herdr-core`이며 `HC_ORACLE_HOST`·`HC_ORACLE_COMMAND`로 바꿀 수 있습니다. `~/.ssh`가 쓰기 가능하면 작업 명령 없이 master 연결을 준비하고 15분 재사용합니다. 폴더가 없거나 master 준비가 실패하면 새 연결에서 작업을 한 번 실행합니다. 실제 작업 명령의 실패는 자동 재실행하지 않습니다. 이 파일은 명시적 운영 반영 전까지 기존 래퍼를 바꾸지 않습니다.
+
+준비 상태와 화면 문자열은 pi의 시작 성공 근거가 아닙니다. 해당 실행의 첫 assistant 응답을 관찰하고, `provider_stream_event.data.response.model` 또는 `.message.model`이 지정값과 같을 때만 `iyen launch`가 STARTUP_OK를 반환합니다. 정규화된 assistant 메시지의 model과 모델의 자기소개는 실제 모델 증거로 사용하지 않습니다. 제공자가 원시 모델 정보를 주지 않으면 실제 모델은 확인 불가이고 STARTUP_UNCONFIRMED입니다.
 
 pi의 `session_start`에서 모델 레지스트리가 로그인 부재를 확인하면 첫 요청 전에도 즉시 `auth` 오류를 보냅니다. 인증 해석 자체의 예외·3초 초과는 부재로 단정하지 않습니다.
 

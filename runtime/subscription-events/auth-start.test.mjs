@@ -18,7 +18,7 @@ test('real pi with an empty login directory delivers auth before rejecting its f
     const started = Date.now();
     try {
       const child = exec(process.env.IYEN_TEST_PI_BIN, ['--offline', '--agent-dir', join(home, 'empty-agent'), '--no-extensions',
-        '-e', fileURLToPath(new URL('./monitor.mjs', import.meta.url)), '--no-session', '--provider', 'openai-codex',
+        '-e', fileURLToPath(new URL('./loader.mjs', import.meta.url)), '--no-session', '--provider', 'openai-codex',
         '--model', 'gpt-6.1-sol', '-p', 'Do not use tools. Reply OK.'], {
         cwd: home, timeout: 15000, maxBuffer: 100000,
         // execFile keeps stdin open by default; pi otherwise waits for piped prompt input forever.

@@ -181,7 +181,7 @@ export async function recordModelFailure({root,model,text,code,now=Date.now()}){
  return `${cause}: ${model}, exit ${code}; scheduled output not delivered; partial work may exist, output/log retained; no automatic replay`;
 }
 
-if(process.argv[1]&&await realpath(process.argv[1])===fileURLToPath(import.meta.url)){
+if(process.argv[1]&&await realpath(process.argv[1]).catch(()=>null)===fileURLToPath(import.meta.url)){
  const [action,root,...args]=process.argv.slice(2);
  try{
   if(action==='select'){
