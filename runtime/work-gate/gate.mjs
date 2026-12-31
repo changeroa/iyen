@@ -58,6 +58,8 @@ function readPr({repo, pr}) {
   const run = spawnSync('gh', ['pr', 'view', pr, '--repo', repo, '--json', 'state,mergeCommit,headRefOid'], {encoding: 'utf8', timeout: 20_000, stdio: ['ignore', 'pipe', 'ignore']});
   try { return run.status === 0 ? JSON.parse(run.stdout) : null; } catch { return null; }
 }
+/** What the deploy's own check says: 0 it is this commit, 1 it is not, anything else unknown. Null without a check. */
+const seen = job => job.verify ? spawnSync('bash', ['-c', job.verify], {timeout: 60_000, stdio: 'ignore'}).status : null;
 /** confirmed, failed, or unknown when the outside world does not show clearly which. */
 async function outcome(job, {code, timedOut}, waitMs) {
   if (job.kind === 'merge') {
@@ -73,9 +75,9 @@ async function outcome(job, {code, timedOut}, waitMs) {
     return open >= 2 && code && !timedOut ? {state: 'failed', ref: `gh 종료 ${code}, PR은 병합되지 않음`} : {state: 'unknown'};
   }
   if (!job.verify) return code === 0 ? {state: 'confirmed', ref: '배포 명령 종료 0'} : {state: 'unknown'};
-  const seen = spawnSync('bash', ['-c', job.verify], {timeout: 60_000, stdio: 'ignore'});
-  if (seen.status === 0) return {state: 'confirmed', ref: `실물 확인 ${job.sha}`};
-  return seen.status === 1 && code && !timedOut ? {state: 'failed', ref: `배포 명령 종료 ${code}, 실물은 이 커밋이 아님`} : {state: 'unknown'};
+  const status = seen(job);
+  if (status === 0) return {state: 'confirmed', ref: `실물 확인 ${job.sha}`};
+  return status === 1 && code && !timedOut ? {state: 'failed', ref: `배포 명령 종료 ${code}, 실물은 이 커밋이 아님`} : {state: 'unknown'};
 }
 
 /** Runs the command with this process's own input and output. A limit ends it and everything it started. */
@@ -126,6 +128,8 @@ function ask(job, {work, journal, id, shadow}) {
   const refused = answer => answer.ok !== true || answer.blockers?.length ? (answer.blockers?.length ? answer.blockers : ['not_ok']).map(b => no(cut(b))).some(Boolean) : false;
   const offline = answer => ['OFFLINE', 'WORK_FAILED'].includes(answer.error);
   const done = () => ({reasons, ...got});
+  // Results this machine could not tell the database yet go first, so that what it says about an earlier run is current.
+  tell(journal, work);
 
   if (job.kind === 'merge') {
     const gate = work('gate', job.change, job.sha);
@@ -136,6 +140,8 @@ function ask(job, {work, journal, id, shadow}) {
   if (lease.error || !lease.token) { if ((lease.error ? failed(lease) : no('WORK_FAILED', 'token 없음')) || offline(lease)) return done(); }
   else got.token = String(lease.token);
 
+  // A key of this run's own: the work record repeats its first answer to a repeated key, so another run would look new.
+  const write = effect => work('record', 'effect.intended', effect, '--body', JSON.stringify({kind: job.kind, target: job.kind === 'merge' ? job.change : job.resource}), '--key', `effect.intended:${effect}:${process.pid}.${Date.now()}`);
   // The intention goes in before the effect, under a key made from what is done. A second deploy of a commit that was
   // already deployed (a rollback) is a new effect and gets the next number.
   for (let nth = 1; nth <= 20; nth++) {
@@ -144,8 +150,7 @@ function ask(job, {work, journal, id, shadow}) {
     // Look first and write only what is not there: a second intention stays in the database as a conflict somebody has to resolve.
     let known = work('show', effect);
     if (known.error === 'NOT_FOUND') {
-      // A key of this run's own: the work record repeats its first answer to a repeated key, so another run would look new.
-      const wrote = work('record', 'effect.intended', effect, '--body', JSON.stringify({kind: job.kind, target: job.kind === 'merge' ? job.change : job.resource}), '--key', `effect.intended:${effect}:${process.pid}.${Date.now()}`);
+      const wrote = write(effect);
       const result = String(wrote.result ?? '');
       if (!wrote.error) journal.set(id, {effect, intended: 1});
       if (result === 'applied') break;
@@ -162,18 +167,26 @@ function ask(job, {work, journal, id, shadow}) {
       if (no('ALREADY_DONE', effect)) return done();
       break;
     }
-    // Tried before. Here only when this machine knows how that ended, or GitHub still shows an open pull request.
-    const mine = journal.before(effect, id);
-    if (mine === 'failed' || (known.result === 'failed' && job.kind === 'merge')) {
-      journal.set(id, {effect, intended: 1}); // how this run ends must reach the database too
-      break;
+    // Tried before. It goes again only when the record says it failed: then the intention is written once more, which opens
+    // the effect again, so that an unknown end of this run is unknown to every machine and is told about.
+    // Before that a deploy is looked up where it runs, when there is a way to look.
+    if (job.kind === 'deploy' && seen(job) === 0) {
+      work('settle', effect, '--confirmed', `실물 확인 ${job.sha}`);
+      journal.set(id, {intended: 0});
+      no('ALREADY_DONE', effect);
+    } else if (known.result === 'failed') {
+      const again = write(effect);
+      if (!again.error && again.result === 'applied') { journal.set(id, {effect, intended: 1}); break; }
+      journal.set(id, {intended: 0});
+      if (again.error) failed(again); else no('RESULT_UNKNOWN', `다른 곳에서 시작한 ${effect}`);
+    } else {
+      journal.set(id, {intended: 0});
+      no('RESULT_UNKNOWN', `다른 곳에서 시작한 ${effect}`);
     }
-    journal.set(id, {intended: 0});
-    if (no('RESULT_UNKNOWN', `다른 곳에서 시작한 ${effect}`)) return done();
     break;
   }
   if (got.token) {
-    const check = work('check', job.resource, got.token, ...(job.kind === 'merge' ? ['--pr', job.change] : []), '--sha', job.sha);
+    const check = work('check', job.resource, got.token, ...(job.kind === 'merge' ? ['--pr', job.change] : ['--effect', got.effect]), '--sha', job.sha);
     if (check.error) failed(check); else refused(check);
   }
   return done();

@@ -25,7 +25,7 @@ SHAPE = """SELECT pg_get_functiondef(p.oid) || coalesce(p.proacl::text, '-') || 
 SELECT c.relname, c.relkind, c.relacl, CASE WHEN relkind = 'v' THEN pg_get_viewdef(c.oid) END, (SELECT string_agg(attname || ' ' || atttypid::regtype, ',' ORDER BY attnum) FROM pg_attribute WHERE attrelid = c.oid AND attnum > 0) FROM pg_class c WHERE relnamespace = 'work'::regnamespace ORDER BY 1"""
 ROWS = "SELECT md5(string_agg(t, '|' ORDER BY t)) FROM (SELECT 'e' || e::text t FROM work.event e UNION ALL SELECT 'o' || o::text FROM work.obligation o UNION ALL SELECT 'r' || r::text FROM work.run r UNION ALL SELECT 'h' || h::text FROM work.hold h UNION ALL SELECT 'a' || a::text FROM work.alert a) q"
 RULES = "SELECT string_agg(rule || ' ' || subject, ', ' ORDER BY rule, subject) FROM work.problems('2026-01-03T01:00:00Z') WHERE rule IN ('wait_overdue', 'run_handed_open')"
-SAVE = """SELECT pg_get_functiondef(p::regproc) || ';' FROM unnest('{work.claim,work.problems}'::text[]) p;
+SAVE = """SELECT pg_get_functiondef(p::regprocedure) || ';' FROM unnest('{"work.claim(text,text,interval,timestamptz)",work.apply_event(work.event),work.problems(timestamptz),"work.final_check(text,bigint,text,text,timestamptz)"}'::text[]) p;
 SELECT 'CREATE OR REPLACE VIEW work.v_decisions AS ' || pg_get_viewdef('work.v_decisions'::regclass)"""   # README 8절의 1)
 
 old = subprocess.run(['git', '-C', HERE, 'show', f'{FIRST}:work-db/server/sql/schema.sql'], check=True, capture_output=True, text=True).stdout
@@ -57,7 +57,8 @@ r = psql("SELECT work.claim('ob:held', 'run:t')", 'old', check=False)
 ok('막음이 있는 일은 잡히지 않는다', 'held: 승인 전 금지' in r[2], r[2])
 upgrade()
 ok('다시 돌려도 같다', psql(SHAPE, 'old') == psql(SHAPE, 'fresh') and psql(ROWS, 'old') == rows)
-psql('BEGIN;' + saved + ';COMMIT;', 'old')
+psql('BEGIN; DROP FUNCTION work.final_check(text,bigint,text,text,timestamptz,text);' + saved + '''; REVOKE ALL ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) FROM PUBLIC;
+  GRANT EXECUTE ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) TO work_node; COMMIT;''', 'old')
 ok('남겨 둔 정의로 되돌리면 처음과 똑같다', psql(SHAPE, 'old') == shape)
 print(sum(R), '/', len(R))
 sys.exit(not all(R))

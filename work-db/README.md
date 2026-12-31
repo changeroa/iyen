@@ -186,6 +186,17 @@ db -c 'SELECT rule, count(*) FROM work.problems() GROUP BY 1 ORDER BY 1'     # �
 # 되돌리기: db -q -1 -f - < /root/work-db-before-001.sql
 ```
 
+002는 결과를 모르는 배포를 막는 규칙이에요(IYEN-353). 001을 넣은 뒤에 해요.
+
+```sh
+db -Atq -c "SELECT pg_get_functiondef(p::regprocedure) || ';' FROM unnest('{work.apply_event(work.event),work.problems(timestamptz),"work.final_check(text,bigint,text,text,timestamptz)"}'::text[]) p" > /root/work-db-before-002.sql
+db -q -f - < sql/upgrade/002-unknown-deploy.sql
+# 되돌리기: 코드(문지기)를 먼저 되돌린 뒤
+db -c 'DROP FUNCTION work.final_check(text,bigint,text,text,timestamptz,text)'
+db -q -1 -f - < /root/work-db-before-002.sql
+db -c 'REVOKE ALL ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) FROM PUBLIC; GRANT EXECUTE ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) TO work_node'
+```
+
 ## 시험
 
 ```sh
