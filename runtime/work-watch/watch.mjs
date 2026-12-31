@@ -70,7 +70,7 @@ async function deliver(ctx,db){
  };
  // Taken before and never confirmed: the text may be with the lead already. Of its own takes this machine knows which it tried to send.
  const tried=new Set(Object.values(state.sent).flatMap(s=>s.keys??[])),isUnsure=a=>a.send_by&&(a.send_by!==me||tried.has(alertKey(a)));
- const unsure=taken.filter(isUnsure),found=unsure.length?await sender.find(unsure.map(alertKey)):new Map();
+ const found=taken.length?await sender.find(taken.map(alertKey)):new Map();
  const fresh=[];
  for(const a of taken){
   const ref=state.told[alertKey(a)]?.ref??found.get(alertKey(a))??(a.rule==='overdue'?state.told[a.subject+' '+a.episode]?.ref:undefined)??a.told_ref;
@@ -80,10 +80,19 @@ async function deliver(ctx,db){
  for(const group of chunks(fresh)){
   if(Date.now()-takenAt>LEND_MS){log('lease_nearly_over, rest next time');break;}
   const again=group.some(isUnsure)?'앞서 보내다 끊긴 알림이 섞여 있어 두 번 보일 수 있어요.\n':'';
-  let ref;
-  try{ref=await sendOnce(ctx,idOf(group.map(alertKey)),HEAD+again+group.map(line).join('\n'),group.map(alertKey));}
+  let refs;
+  const send=async()=>{
+   // Inbox DB wakes and the watch share a short local lock. Recheck after acquiring it, before publishing.
+   const known=await sender.find(group.map(alertKey)),unsent=group.filter(a=>!known.has(alertKey(a)));
+   if(unsent.length){
+    const keys=unsent.map(alertKey),ref=await sendOnce(ctx,idOf(keys),HEAD+again+unsent.map(line).join('\n'),keys);
+    for(const key of keys)known.set(key,ref);
+   }
+   return known;
+  };
+  try{refs=await (sender.exclusive?sender.exclusive(send):send());}
   catch(e){log(e.message);ok=false;continue;}
-  for(const a of group)await settle(a,ref);
+  for(const a of group)await settle(a,refs.get(alertKey(a)));
  }
  return ok;
 }

@@ -6,13 +6,23 @@ import {
   spawnHcTransport,
 } from "./lane-events.ts";
 import { LANE_KEY, type Registry, statusOf } from "./registry.ts";
+import { helperEvents } from "./helper-events.ts";
 
 /** A death is reported only while the lane is open and still bound to that terminal, then the binding clears: one report across finished+removed, reconnects and service restarts. */
 export const laneEventSink =
-  (registry: Registry, log: (line: string) => void): LaneEventSink =>
+  (registry: Registry, log: (line: string) => void, helper?: LaneEventSink): LaneEventSink =>
   async (e) => {
     if (!LANE_KEY.test(e.lane)) return;
     const lane = await registry.read(e.lane);
+    if (e.helperParent && lane && statusOf(lane) !== "closed") {
+      // The tracker label and the registry must agree: title and status never establish parentage.
+      await helper?.({
+        ...e,
+        helperVerified:
+          e.helperVerified === true && lane.sessionRef?.runtime === "hc" && lane.sessionRef.id === e.helperParent,
+      });
+      return;
+    }
     if (
       !lane ||
       statusOf(lane) === "closed" ||
@@ -34,6 +44,7 @@ export const startLaneEvents = async (
   registry: Registry,
   connect: () => HcTransport | Promise<HcTransport> = () => spawnHcTransport(),
   log: (line: string) => void = console.log,
+  inboxDir?: string,
 ): Promise<LaneEventSource> => {
   const source: HcLaneEvents = new HcLaneEvents(connect, {
     onSync: async () => {
@@ -47,7 +58,7 @@ export const startLaneEvents = async (
     },
   });
   try {
-    await source.start(laneEventSink(registry, log));
+    await source.start(laneEventSink(registry, log, inboxDir ? helperEvents(registry.dir, inboxDir) : undefined));
     return source;
   } catch (error) {
     throw new Error(

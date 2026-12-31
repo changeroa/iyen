@@ -73,6 +73,7 @@ function intent(subject) {
 const S = {type: 'string'}, B = {type: 'boolean'}, M = {type: 'string', multiple: true};
 // name: [options, positional names, run]
 export const COMMANDS = {
+  'wake-snapshot': [{}, [], () => command('wake-snapshot', {}, 1000)],
   mine: [{who: S, due: S}, [], v => command('mine', {who: v.who ?? me(), due: v.due ? duration(v.due) ?? undefined : undefined})],
   show: [{}, ['키'], (_, key) => command('show', {key})],
   open: [{kind: S, title: S, to: S, by: S, ticket: S, source: S, 'accept-by': S, after: S, 'on-decision': S, then: S, key: S}, [], v => {

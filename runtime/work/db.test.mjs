@@ -55,6 +55,10 @@ test('a hung workd holds a program for 0.3 seconds at most, and both copies of t
 test('work commands answer with the fields and codes of the interface', options, async t => {
   const h = await setup(t);
   await h.start(); await sent(h);
+  const snapshot = await work(h, ['wake-snapshot']);
+  assert.equal(snapshot.code, 0);
+  assert.equal(snapshot.healthy, false); // the bot node has not synced yet: do not hold anything
+  assert.ok(Array.isArray(snapshot.turns));
   pg.sql("INSERT INTO work.deploy_target VALUES ('deploy:p', 'o/r') ON CONFLICT DO NOTHING");
   const open = await work(h, ['open', '--kind', 'deliver', '--title', '표 만들기', '--to', 'iyen', '--by', '2h', '--key', 'table']);
   assert.deepEqual([open.queued, open.ob_id, open.result, open.code], [true, 'ob:table', 'applied', 0]);
