@@ -198,7 +198,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   let result;
   try{
    if(monitor){console.log('DORI_EVENT_READY '+prompt);result='queued';}
-   else result=await deliver(paneId,'Read '+prompt+' and follow its event instructions.',{queueWhileBusy:e.class==='owner',submitLeftover:false});
+   else result=await deliver(paneId,'Read '+prompt+' and follow its event instructions.',{queueWhileBusy:e.class==='owner'||e.source==='subscription'&&e.kind==='error',submitLeftover:false});
   }catch(error){
    if(!(error instanceof Error))throw error;
    result='failed';
@@ -301,6 +301,17 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
    const midwork=flowing.length>0||!await resting();
    for(const e of mine){
     const given=await hand({...e,midwork},flowing,now,held);
+    if(!active(given))return;
+    flowing.push(given);
+   }
+   return;
+  }
+  // Model failures bypass normal notice digests, triage and the resting-lead gate. Inbox receipt is independent of
+  // when the lead can read it; delivery uses the same steering channel as an owner's message, without aborting work.
+  const errors=pending.filter(e=>e.source==='subscription'&&e.kind==='error');
+  if(errors.length){
+   for(const error of errors){
+    const given=await submit(error,flowing,now,held);
     if(!active(given))return;
     flowing.push(given);
    }

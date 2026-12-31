@@ -158,17 +158,17 @@ if [ "$KIND" = agent ]; then
   case $ENGINE in
     omo) ;;
     pi)
-      # One Claude subscription and no second candidate: a limit ends the round. Its checks stay apart from omo's.
+      # pi checks each candidate's subscription separately. Selection before work may move to GPT; a failed run is
+      # never automatically replayed, since its tools may already have changed external state.
       OMO=$PI_AGENT MODELS=$STATE/pi
       export DORI_OMO_BIN=$PI_AGENT
       # agent.ts starts with "env node", and the PATH above has none.
       export PATH=$(dirname "$NODE_BIN"):$PATH
-      [ -n "$MODEL" ] || MODEL=$("$NODE_BIN" -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).find(m=>m.startsWith("anthropic-subscription/")))' "$LIB/model-candidates.json")
       ;;
     *) fail "JOB_FAILED: engine_invalid in $STATE/$JOB.engine (pi or omo)" ;;
   esac
 fi
-select_model() { "$NODE_BIN" "$LIB/model-selection.mjs" select "$MODELS" "$MODEL" 2>"$RUN.model-error"; }
+select_model() { "$NODE_BIN" "$LIB/model-selection.mjs" select "$MODELS" "$MODEL" "$ENGINE" 2>"$RUN.model-error"; }
 # A replay checks the connection before the gate: a gate that fails offline must not spend the round.
 SELECTED=
 if [ -n "$REPLAY" ] && [ "$KIND" = agent ]; then

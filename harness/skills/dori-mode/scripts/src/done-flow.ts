@@ -24,6 +24,16 @@ export type FlowDeps = {
   readonly rts?: ChosenRuntimes;
   /** The environment the runtimes are chosen from and run with; process.env when absent. */
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Structured observations for this process launch only, never screen text or an earlier session response. */
+  readonly subscriptionState?: (
+    ref: SessionRef,
+    runId: string,
+  ) => Promise<{
+    runId: string;
+    errorKind?: string | null;
+    responseAt?: string | null;
+    actualModel?: string;
+  } | null>;
 };
 
 export const signalIo = (deps: FlowDeps, lane: Lane): SignalIo => {

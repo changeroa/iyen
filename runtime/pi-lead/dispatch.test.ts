@@ -82,6 +82,20 @@ async function setup(t: TestContext) {
   };
 }
 
+test("subscription errors bypass the busy-lead gate while normal work stays pending", async (t) => {
+  const h = await setup(t);
+  await h.lead.start();
+  h.lead.work();
+  h.add("normal", false);
+  enqueue({ source: "subscription", id: "quota", kind: "error", text: "text quota exhausted", at: iso(0) }, h.dir);
+  await h.at(0);
+  assert.notEqual(readEvent(h.dir, "subscription-quota").status, "pending");
+  assert.equal(h.status("normal"), "pending");
+  h.lead.toolsFinish();
+  await h.at(1);
+  assert.ok(h.log.some((text) => text.startsWith("[inbox subscription-quota]")));
+});
+
 test("an item waits while no lead runs and is delivered once when one starts", async (t) => {
   const h = await setup(t);
   h.add("1");

@@ -50,7 +50,12 @@ async function locked(root,fn){
      catch(e){if(!['ENOENT','ENOTEMPTY','EEXIST'].includes(e.code))throw e;}
     }
     if(expired)throw new Error('model_selection_busy: no agent started');
-    if(!changed)await new Promise(resolve=>{wake=resolve;});
+    if(!changed)await new Promise(resolve=>{
+     // Filesystem watchers may coalesce the final unlock with an earlier change. Recheck the atomic mkdir as a
+     // bounded fallback; a missed notification must not stall all subscription candidates until the 2-minute deadline.
+     const timer=setTimeout(resolve,100);
+     wake=()=>{clearTimeout(timer);resolve();};
+    });
    }
   }
   await writeFile(join(lock,owner),'',{flag:'wx',mode:0o600});
@@ -160,8 +165,11 @@ if(process.argv[1]&&await realpath(process.argv[1])===fileURLToPath(import.meta.
  const [action,root,...args]=process.argv.slice(2);
  try{
   if(action==='select'){
-   const candidates=await json(new URL('./model-candidates.json',import.meta.url),[]);
-   console.log(await selectModel({root,candidates,override:args[0]||''}));
+   const configured=await json(new URL('./model-candidates.json',import.meta.url),[]);
+   const pi=args[1]==='pi';
+   const selector=model=>pi?model.replace(/^chatgpt-subscription\//,'openai-codex/'):model;
+   const candidates=configured.map(selector).filter(model=>!pi||/^(anthropic-subscription|openai-codex)\//.test(model));
+   console.log(await selectModel({root,candidates,override:selector(args[0]||'')}));
   }else if(action==='failure'){
    const [model,code,file]=args;
    console.log(await recordModelFailure({root,model,code,text:await readFile(file,'utf8')}));

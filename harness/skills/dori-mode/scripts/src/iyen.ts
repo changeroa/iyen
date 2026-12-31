@@ -14,6 +14,7 @@ import {
   launchUsage,
   machineRules,
   placement,
+  piModelCommand,
   readPolicy,
   routes,
 } from "./iyen-placement.ts";
@@ -82,7 +83,10 @@ async function runLaunch(rest: string[]) {
   const { place, agentCommand, checkCommand } = placement({ task, agent, named, policy, config, hc });
   if (values["dry-run"]) {
     const { evidence, command: workerCommand } = await place();
-    const command = shownCommand(workerCommand, model ?? config.defaultModel);
+    const command = shownCommand(
+      agent === "pi" && workerCommand !== false ? piModelCommand(workerCommand ?? agentCommand) : workerCommand,
+      model ?? config.defaultModel,
+    );
     console.log(JSON.stringify({ dryRun: true, admitted: true, command, evidence }));
     return;
   }
@@ -114,7 +118,18 @@ async function runLaunch(rest: string[]) {
     if (home.code !== 0 || !home.out.trim().startsWith("/"))
       throw new AdmissionError("PLACEMENT_UNAVAILABLE", `Cannot read the home folder on ${machine}`, evidence);
     // `~` is the target's home: launchLane quotes each word, so the shell there would not expand it.
-    if (workerCommand) worker.agentCommand = workerCommand.map((part) => expandHome(part, home.out.trim()));
+    if (workerCommand)
+      worker.agentCommand = (agent === "pi" ? piModelCommand(workerCommand) : workerCommand).map((part) =>
+        expandHome(part, home.out.trim()),
+      );
+    if (agent === "pi" && !worker.agentCommand[0]!.endsWith("lane-pi")) {
+      worker.agentCommand = [
+        worker.agentCommand[0]!,
+        "-e",
+        `${home.out.trim()}/.local/share/iyen-subscription/monitor.mjs`,
+        ...worker.agentCommand.slice(1),
+      ];
+    }
     if (values.machine === undefined) {
       cwd = expandHome(cwd ?? config.defaultCwd, home.out.trim());
       await checkFolder(hc, machine, cwd, evidence);
@@ -165,7 +180,23 @@ async function runLaunch(rest: string[]) {
       () => runtime,
     );
     const result = await launchLane(
-      { config: worker, rts, run, clock: realClock, registry: new Registry(config.stateDir) },
+      {
+        config: worker,
+        rts,
+        run,
+        clock: realClock,
+        registry: new Registry(config.stateDir),
+        subscriptionState: async (_ref, runId) => {
+          const path = `${home.out.trim()}/.local/state/iyen-subscription/${runId}.json`;
+          const result = await run([hc, "exec", ...on, "--timeout", "2", "--", "cat", path], { timeoutMs: 3000 });
+          if (result.code !== 0) return null;
+          try {
+            return JSON.parse(result.out);
+          } catch {
+            return null;
+          }
+        },
+      },
       {
         key,
         title,

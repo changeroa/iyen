@@ -1,4 +1,5 @@
 import { basename, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
 import { configPath, fill } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { laneGoalActive } from "./goal-record.ts";
@@ -145,12 +146,26 @@ const startLane = async (
   await Bun.write(input.brief, preamble);
   const rts = runtimesOf(deps);
   const group = deps.config.laneWorkspace || undefined;
+  const piLaunch = input.agent === "pi" || ["pi", "lane-pi"].includes(basename(deps.config.agentCommand[0] ?? ""));
+  const runId = piLaunch ? randomUUID() : undefined;
   let hosted: boolean;
   let ref: SessionRef;
   try {
     hosted = AGENT_SESSION_KINDS.has(rts.lane.kind);
     // #197: the state dir may come from the config file, so the lane gets it absolute (DORI_CONFIG: laneLaunchEnv).
-    const env = hosted ? {} : { ...laneEnv(deps), DORI_STATE_DIR: resolve(deps.config.stateDir) };
+    const env = hosted
+      ? {}
+      : {
+          ...laneEnv(deps),
+          DORI_STATE_DIR: resolve(deps.config.stateDir),
+          ...(runId
+            ? {
+                IYEN_SUBSCRIPTION_RUN_ID: runId,
+                IYEN_SUBSCRIPTION_MODEL: model,
+                IYEN_SUBSCRIPTION_STARTUP_MS: String(deps.config.startupWaitSeconds * 1000),
+              }
+            : {}),
+        };
     const spec = { name: input.key, role: "lane", container: "tab", cwd, env, model } as const;
     ref = await rts.lane.create(group === undefined ? spec : { ...spec, group });
   } catch (e) {
@@ -168,9 +183,38 @@ const startLane = async (
   } catch (e) {
     return { lane, startup: `STARTUP_ERROR ${input.key} ${pane}: start failed: ${lastLines(String(e))}` };
   }
-  const startup = await startupCheck(deps, rts, ref, input.key, cwd);
-  const outcome = (await closedMeanwhile(deps, rts, ref, input.key)) ? `STARTUP_DONE ${input.key}` : startup;
+  const startup = runId
+    ? await piStartupCheck(deps, ref, input.key, runId, model)
+    : await startupCheck(deps, rts, ref, input.key, cwd);
+  const outcome = !runId && (await closedMeanwhile(deps, rts, ref, input.key)) ? `STARTUP_DONE ${input.key}` : startup;
   return { lane, startup: outcome + shown };
+};
+
+const piStartupCheck = async (
+  deps: FlowDeps,
+  ref: SessionRef,
+  key: string,
+  runId: string,
+  model: string,
+): Promise<string> => {
+  if (!deps.subscriptionState) return `STARTUP_UNCONFIRMED ${key} ${ref.id}: first-response observer unavailable`;
+  const end = deps.clock.now() + deps.config.startupWaitSeconds * 1000;
+  const requested = model.replace(/^anthropic-subscription\//, "claude-sdk/");
+  while (deps.clock.now() <= end) {
+    const state = await deps.subscriptionState(ref, runId);
+    if (state?.runId === runId) {
+      if (state.errorKind) return `STARTUP_ERROR ${key} ${ref.id}: ${state.errorKind}; run ${runId}`;
+      if (state.responseAt) {
+        if (!state.actualModel || state.actualModel === "확인 불가")
+          return `STARTUP_UNCONFIRMED ${key} ${ref.id}: first response observed; actual model unavailable; run ${runId}`;
+        if (state.actualModel !== requested) return `STARTUP_ERROR ${key} ${ref.id}: model_mismatch; run ${runId}`;
+        return `STARTUP_OK ${key} ${ref.id}: first response and provider model confirmed; run ${runId}`;
+      }
+    }
+    if (deps.clock.now() >= end) break;
+    await deps.clock.sleep(Math.min(1000, end - deps.clock.now()));
+  }
+  return `STARTUP_UNCONFIRMED ${key} ${ref.id}: no first model response within ${deps.config.startupWaitSeconds} s; run ${runId}`;
 };
 
 const startupCheck = async (
