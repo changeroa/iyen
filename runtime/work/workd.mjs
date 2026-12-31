@@ -42,7 +42,7 @@ export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSyn
 
   function write(events, how) {
     if (!events.length) return [];
-    const out = spool.write(events, how);
+    const out = spool.write(events, {since: Date.parse(since()), ...how});
     out.forEach((row, i) => { if (row.clash) note('refusals', {code: 'KEY_CLASH', key: row.key, kind: events[i].kind}); });
     if (out.some(row => !row.known)) wake();
     return out;

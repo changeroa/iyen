@@ -36,16 +36,19 @@ export class Spool {
    * All or none, committed before it returns. A known key is not written again; `clash` says its content differs.
    * `scanned`: workd read these from the files because no program had recorded them. A key is kept as such until a
    * program's own record of it arrives, which may be after the look (a slow hook, a fallback file not yet read).
+   * An event with `backfill` is a program repeating an earlier step along with its own: it is not that step's record, so
+   * it leaves the mark, and makes one when the step is new and no older than `since`.
    */
-  write(events, {scanned = false} = {}) {
+  write(events, {scanned = false, since} = {}) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const out = events.map(raw => {
         const event = {key: raw.key, kind: raw.kind, subject: raw.subject, actor: raw.actor, at: raw.at, body: clean(raw.body ?? {})};
         for (const name of ['key', 'kind', 'subject', 'actor', 'at']) if (typeof event[name] !== 'string' || !event[name]) throw new TypeError(`event_${name}_required`);
         const old = this.sql.byKey.get(event.key);
-        if (!scanned) this.sql.theirs.run(event.key);
-        else if (!old) this.sql.mine.run(event.key, event.kind, event.subject, Date.now());
+        const filled = scanned || (raw.backfill && Date.parse(event.at) >= since);
+        if (!scanned && !raw.backfill) this.sql.theirs.run(event.key);
+        else if (filled && !old) this.sql.mine.run(event.key, event.kind, event.subject, Date.now());
         if (old) return {key: event.key, seq: old.seq, known: true, ...(content(JSON.parse(old.x)) === content(event) ? {} : {clash: true})};
         this.sql.add.run(event.key, event.kind, event.subject, JSON.stringify(event));
         return {key: event.key, seq: this.sql.byKey.get(event.key).seq};
@@ -57,7 +60,7 @@ export class Spool {
       throw error;
     }
   }
-  /** What only the look at the files recorded: those programs missed it. */
+  /** What only the look at the files or a later step's program recorded: the step's own program missed it. */
   scanned() { return this.db.prepare('SELECT key, kind, subject FROM scanned').all(); }
   has(key) { return this.sql.byKey.get(key) !== undefined; }
   result(key) {

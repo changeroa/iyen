@@ -7,6 +7,7 @@ import {after, before, test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {command} from '../inbox-command.mjs';
 import {enqueue, readEvent, save} from '../inbox.mjs';
+import {noteHanded, noteReceived} from './hooks.mjs';
 import {outbound} from '../outbound.mjs';
 import {connect} from './db.mjs';
 import {BOTS, database, machine, NODE, PG, until} from './fixtures.mjs';
@@ -46,6 +47,7 @@ function take(h, item) {
   assert.equal(enqueue(item, h.inbox), true);
   const id = `slack-${item.id}`;
   save(h.inbox, {...readEvent(h.inbox, id), status: 'submitted', submittedAt: new Date().toISOString()});
+  void noteHanded([readEvent(h.inbox, id)], h.inbox);    // as the dispatcher does
   writeFileSync(join(h.inbox, 'active-event.json'), JSON.stringify({eventId: id}));
   return id;
 }
@@ -134,15 +136,44 @@ test('messages no hook recorded are found in the inbox files; older ones are lef
   assert.deepEqual(pg.rows('SELECT sender, outcome FROM work.message ORDER BY msg_key'), [{sender: 'owner', outcome: 'replied'}, {sender: 'slack:U1', outcome: null}]);
 });
 
-test('a record the look made first is not missing once the program\'s own arrives', options, async t => {
+const unrecorded = async (h, fn) => { delete process.env.WORK_DIR; try { return await fn(); } finally { process.env.WORK_DIR = h.dir; } };
+const inboxMisses = async (h, t) => {
+  const db = await connect(pg.config()); t.after(() => db.end());
+  return async () => (await reconcile({cfg: h.cfg, query: db.query, spool: h.workd.spool, places: {inboxes: [h.inbox], lanes: [], turns: join(h.home, 'none')},
+    from: Date.now() - 60_000, until: Date.now() + 60_000})).inbox.missing.map(m => m.filled);
+};
+
+test('a missed hook stays missing after the close hook repeats the item, until its own record arrives', options, async t => {
   const h = await setup(t);
   await h.start(); await sent(h);
-  delete process.env.WORK_DIR;
-  const item = owner(h, 1), id = take(h, item);
-  process.env.WORK_DIR = h.dir;
-  await h.workd.catchUp();                              // before the hook got through
-  assert.deepEqual(h.workd.spool.scanned().map(row => row.kind), ['message.received', 'message.handed']);
-  await command('finish', id, h.inbox);                 // its hook records the whole item again
+  const misses = await inboxMisses(h, t);
+  const item = owner(h, 1), id = await unrecorded(h, () => take(h, item));
+  await h.workd.catchUp();                              // neither hook got through
+  await command('finish', id, h.inbox);                 // its hook repeats the whole item
+  await sent(h);
+  assert.deepEqual(await misses(), [['received_at', 'handed_at']]);
+  await noteReceived(readEvent(h.inbox, id), h.inbox);  // late after all
+  await noteHanded([{...readEvent(h.inbox, id), status: 'submitted'}], h.inbox);
+  await sent(h);
+  assert.deepEqual(await misses(), []);
+});
+
+test('a hook missed on an item closed before the look is missing too', options, async t => {
+  const h = await setup(t);
+  await h.start(); await sent(h);
+  const misses = await inboxMisses(h, t);
+  const item = owner(h, 1), id = await unrecorded(h, () => take(h, item));
+  await command('finish', id, h.inbox);
+  await sent(h);
+  assert.equal(await h.workd.catchUp(), 0);
+  assert.deepEqual(await misses(), [['received_at', 'handed_at']]);
+});
+
+test('what came before recording began is filled by the close hook without counting', options, async t => {
+  const h = await setup(t), item = owner(h, 1), id = await unrecorded(h, () => take(h, item));
+  await new Promise(done => setTimeout(done, 5));
+  await h.start(); await sent(h);
+  await command('finish', id, h.inbox);
   await sent(h);
   assert.deepEqual(h.workd.spool.scanned(), []);
 });
