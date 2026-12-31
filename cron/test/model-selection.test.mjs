@@ -73,11 +73,11 @@ test('records runtime timeout and invalidates cached availability',async()=>{
  expect(state.selected).toBeNull();expect(state.verified[preferred]).toBeUndefined();
 });
 
-test('does not treat auth or a failed probe as availability',async()=>{
+test('skips a confirmed authentication failure',async()=>{
  // Given
  const root=await fixture(),calls=[];
  // When
- const selected=await selectModel({root,candidates,now,probe:async model=>{calls.push(model);return model===preferred?{ok:false,text:'connection reset'}:{ok:true};}});
+ const selected=await selectModel({root,candidates,now,probe:async model=>{calls.push(model);return model===preferred?{ok:false,text:'invalid_grant'}:{ok:true};}});
  // Then
  expect(selected).toBe(fallback);expect(calls).toEqual(candidates);
 });

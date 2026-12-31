@@ -95,7 +95,7 @@ export const placement = ({ task, agent, named, policy, config, hc }: Request) =
   // own agent (omo); any other agent must still be the configured command. The config may give that
   // command by a path that only the lead's machine has, so the worker is started by name from the target's login shell.
   const [configured = "", ...agentArgs] = config.agentCommand;
-  const agentCommand = agent === "pi" ? ["pi", "{prompt}"] : [basename(configured), ...agentArgs];
+  const agentCommand = agent === "pi" ? ["pi", "--model", "{model}", "{prompt}"] : [basename(configured), ...agentArgs];
   const checkCommand = (machine: Machine, evidence: unknown): void => {
     if (!commandOn(machine) && agent !== agentCommand[0])
       throw new AdmissionError(
@@ -122,6 +122,22 @@ export const placement = ({ task, agent, named, policy, config, hc }: Request) =
   };
   return { place, agentCommand, checkCommand };
 };
+
+/** A configured pi wrapper must receive the requested model too; never leave it to its saved default. */
+export function piModelCommand(command: readonly string[]): string[] {
+  const selectors = command
+    .map((part, index) => ({ part, index }))
+    .filter(({ part }) => part === "--model" || part.startsWith("--model="));
+  if (selectors.length === 1) {
+    const { part, index } = selectors[0]!;
+    if (part === "--model={model}" || (part === "--model" && command[index + 1] === "{model}")) return [...command];
+  }
+  if (selectors.length)
+    throw new AdmissionError("PLACEMENT_UNAVAILABLE", "The pi worker command must contain exactly one --model {model}");
+  const prompt = command.indexOf("{prompt}");
+  if (prompt < 0) throw new AdmissionError("PLACEMENT_UNAVAILABLE", "The pi worker command has no {prompt}");
+  return [...command.slice(0, prompt), "--model", "{model}", ...command.slice(prompt)];
+}
 
 /** The caller did not name the machine, so its folder may be one of the other machine. */
 export const checkFolder = async (hc: string, machine: Machine, cwd: string, evidence: unknown): Promise<void> => {

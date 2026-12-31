@@ -230,9 +230,15 @@ test.each(['probe', 'run'])('a used-up limit at the %s fails the round once and 
   expect(f.run([], {LIMIT: when}).code).toBe(1);
   expect(f.json('state/check.last.json')).toMatchObject({status: 'fail'});
   expect(f.json('state/check.last.json').detail).toContain('usage_exhausted');
-  expect(f.run().code).toBe(1);
+  // Failure never replays this run. A separately requested next round may select the healthy GPT subscription.
+  expect(ran(f)).toHaveLength(when === 'probe' ? 0 : 1);
+  expect(f.run().code).toBe(when === 'probe' ? 1 : 0);
   expect(f.calls().every(call => call.name === 'pi')).toBe(true);
-  expect(f.calls()).toHaveLength(when === 'probe' ? 1 : 2);
+  expect(f.calls()).toHaveLength(when === 'probe' ? 2 : 4);
+  if (when === 'run') {
+    const {args} = f.calls().at(-1);
+    expect(args[args.indexOf('--model') + 1]).toBe('openai-codex/gpt-6.1-sol');
+  }
   // omo's own record is not touched, so the other jobs go on
   expect(existsSync(join(f.root, 'state/model-selection.json'))).toBe(false);
 });

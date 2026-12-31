@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, watch } from "node:fs";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -18,9 +18,13 @@ const CLAUDE = (overageStatus: string) =>
   `#!/bin/sh\nif [ "$1" = auth ]; then echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}'
 else echo '{"type":"rate_limit_event","rate_limit_info":{"overageStatus":"${overageStatus}"}}'; echo '{"type":"result","result":"OK"}'; fi\n`;
 
-async function setup(t: TestContext, { pi = "exit 3", overage = "rejected" } = {}) {
+async function setup(t: TestContext, { pi = "exit 3", overage = "rejected", oauth = false } = {}) {
   const home = await mkdtemp(join(tmpdir(), "pi-agent-"));
   t.after(() => rm(home, { recursive: true, force: true }));
+  if (oauth) {
+    await mkdir(join(home, ".pi/agent"), { recursive: true });
+    await writeFile(join(home, ".pi/agent/auth.json"), JSON.stringify({ "openai-codex": { type: "oauth" } }), { mode: 0o600 });
+  }
   await writeFile(join(home, "pi"), `#!/bin/sh\n[ "$1" = --version ] && exec echo 1.11.0\nenv > "$HOME/env"; printf "%s\\n" "$@" > "$HOME/args"; echo $$ > "$HOME/pid"; ${pi}\n`);
   await writeFile(join(home, "claude"), CLAUDE(overage));
   for (const name of ["pi", "claude"]) await chmod(join(home, name), 0o755);
@@ -48,7 +52,7 @@ test("a job keeps its arguments, runs on the subscription and passes on pi's exi
 test("a model without a subscription login on pi is refused before pi starts", async (t) => {
   const h = await runAgent(t, ["-p", "--model", "chatgpt-subscription/gpt", "hi"]);
   assert.equal(h.code, 1);
-  assert.match(h.stderr, /no subscription login for chatgpt-subscription/);
+  assert.match(h.stderr, /no allowed subscription login/);
   await assert.rejects(h.read("args"), { code: "ENOENT" });
 });
 
@@ -79,7 +83,7 @@ test("a failed request ends the job with its reason", (t) => {
   handler({ message: { role: "assistant", stopReason: "stop" } });
   assert.equal(exit.mock.callCount(), 0);
   handler({ message: { role: "assistant", stopReason: "error", errorMessage: "You've hit your limit" } });
-  assert.deepEqual([exit.mock.calls[0].arguments, error.mock.calls[0].arguments], [[1], ["You've hit your limit"]]);
+  assert.deepEqual([exit.mock.calls[0].arguments, error.mock.calls[0].arguments], [[1], ["subscription text quota exhausted"]]);
 });
 
 test("a job does not start while extra usage could be charged", async (t) => {
