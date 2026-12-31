@@ -4,7 +4,9 @@
 
 ## Lead commands
 
-`iyen` and `iyen attach` connect to the existing registered pi lead, including one on another machine. The existing explicit `iyen attach <hc-address>` form remains available for a user-selected terminal. They never start a lead, change its registration, restart services, or close a leftover shell. A stopped lead is reported as stopped with a nonzero exit; host/registration lookup and terminal connection failures are reported separately. Detaching leaves the lead running.
+On a connection-only installation (`connection.json` present), `iyen` connects to the existing registered pi lead, including one on another machine. `iyen attach` connects only on every machine. The existing explicit `iyen attach <hc-address>` form remains available for a user-selected terminal. These connection-only paths never start a lead, change its registration, restart services, or close a leftover shell. A stopped lead is reported as stopped with a nonzero exit; host/registration lookup and terminal connection failures are reported separately. Detaching leaves the lead running.
+
+On the configured lead host with no `connection.json`, bare `iyen` preserves the existing host opener: it opens the registered running lead, or starts the configured pi lead through the host's lifecycle script when none is running. A missing client locator alone does not configure a new machine as a lead host; the existing host configuration and startup prerequisites still apply. Use `iyen attach` when you want connection only even on the host.
 
 Explicit host-only management commands are `iyen lead <verb>`:
 
@@ -35,7 +37,7 @@ iyen attach
 
 The installer creates `~/.local/bin/iyen` pointing to this checkout and a non-secret `~/.config/iyen/connection.json` containing `machine` and optional `home`. It refuses to replace an unrelated existing command. Keep the checkout; update with `git -C "$HOME/iyen-client" pull --ff-only`, then run the same installer again. It does not install any packages or restart anything. `IYEN_CONNECTION_CONFIG` can select another client locator file.
 
-The client queries the host's current `config.json` `leadPane` and pi lease through existing `hc exec`, verifies the lease process still belongs to that terminal, then runs `hc attach <machine/address>`. Terminal names need not be `lead`; a same-named local terminal is never a fallback. No host runtime update or hc name-resolution change is needed. With no client locator file, connection commands read the local host's registration instead. The default host state home is `~/.iyen` when its `.home` marker exists, otherwise `~/.dori`; `home` selects a custom root. A host using a custom `DORI_CONFIG` must expose that path in its hc-exec environment or use its normal root `config.json`.
+The client queries the host's current `config.json` `leadPane` and pi lease through existing `hc exec`, verifies the lease process still belongs to that terminal, then runs `hc attach <machine/address>`. Terminal names need not be `lead`; a same-named local terminal is never a fallback. No host runtime update or hc name-resolution change is needed. With no client locator file, `iyen attach` reads the local host's registration instead; bare `iyen` uses the host opener described above. The default host state home is `~/.iyen` when its `.home` marker exists, otherwise `~/.dori`; `home` selects a custom root. A host using a custom `DORI_CONFIG` must expose that path in its hc-exec environment or use its normal root `config.json`.
 
 For the Air acceptance check, record the host's registered `leadPane`, lease pid/start time and hc terminal address before and after each command. Confirm that both connect to the same existing terminal, detaching leaves its process alive, and no service restart or new terminal occurred. Test a stopped lead only in isolation, never by stopping the operating lead.
 

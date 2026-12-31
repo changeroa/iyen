@@ -174,6 +174,12 @@ test('iyen with no lead starts the pi lead by the machine\'s script, not agentCo
   assert.deepEqual(JSON.parse(again.stdout), { lead: started.lead, started: false, space: started.space, spaceCreated: false });
   assert.equal(runs().length, 1);
   assert.equal(lease().epoch, 1);
+
+  const bareAgain = spawnSync(cli, [], { encoding: 'utf8', timeout: 12000, env });
+  assert.equal(bareAgain.status, 0, bareAgain.stderr);
+  assert.deepEqual(JSON.parse(bareAgain.stdout), JSON.parse(again.stdout));
+  assert.equal(runs().length, 1);
+  assert.equal(lease().epoch, 1);
 });
 
 for (const action of ['restart', 'start']) {
@@ -206,6 +212,21 @@ test('iyen starts nothing when the config does not name the pi lead', t => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /leadTransport/);
   assert.ok(!c.calls().some(([command]) => command === 'run'));
+});
+
+test('bare iyen on the host opens the registered custom terminal rather than a terminal named lead', t => {
+  const c = core(t, { value: { spaces: [{ folder: '', id: 'sp1', name: 'iyen', tabs: [] }] }, version: 1 });
+  const config = join(c.dir, 'config.json');
+  writeFileSync(config, JSON.stringify({ leadPane: 'hc:t42', telegramAlertDryRun: true }));
+  writeFileSync(c.env.TERMS, JSON.stringify([
+    { address: 't1', name: 'lead', state: 'live', labels: {} },
+    { address: 't42', name: 'custom-lead', state: 'live', labels: { 'herdr.space': 'sp1' } },
+  ]));
+  const result = spawnSync(cli, [], { encoding: 'utf8', timeout: 12000,
+    env: { ...c.env, HOME: c.dir, PATH: `${c.dir}:${process.env.PATH}`, DORI_CONFIG: config } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { lead: 't42', started: false, space: 'sp1', spaceCreated: false });
+  assert.ok(!c.calls().some(([command]) => ['run', 'label', 'kill', 'send'].includes(command)));
 });
 
 test('iyen names and reuses an unnamed space shown as iyen, re-reading after a raced write', t => {

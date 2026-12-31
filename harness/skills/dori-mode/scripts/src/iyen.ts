@@ -7,6 +7,7 @@ import { AdmissionError } from "../../../../../runtime/launch/admission.mjs";
 import { expandHome, loadConfig } from "./config.ts";
 import { underLock } from "./heavy-lock.ts";
 import { lead } from "./iyen-lead.ts";
+import { readConnection } from "./iyen-ops/connection.ts";
 import {
   checkFolder,
   isMachine,
@@ -34,7 +35,7 @@ function printUsage() {
     "usage: iyen <command> [args]",
     "",
     "commands:",
-    "  (none)   Connect to the existing registered lead (same as iyen attach)",
+    "  (none)   Client: connect only; lead host: open/recover its configured pi lead",
     "  launch   Start a worker lane on a target machine",
     ...opsUsageLines(),
     "",
@@ -198,7 +199,7 @@ async function runLaunch(rest: string[]) {
 }
 
 async function main(args: string[]) {
-  // Bare iyen is read-only attach; only the explicit host command can start/recover a lead.
+  if (args.length === 0 && !(await readConnection())) return lead();
   const [command = "attach", ...rest] = args;
   if (command === "lead" && rest.length === 0) return lead();
   if (
@@ -218,8 +219,7 @@ async function main(args: string[]) {
     return runLaunch(rest);
   }
   if (isOpsCommand(command)) {
-    // Ops commands report errors in plain text and return their own exit code; they do not fall into the
-    // launch-side JSON error wrapper.
+    // Ops commands keep their plain text errors outside the launch-side JSON wrapper.
     try {
       const code = await runOps(command, rest);
       if (code !== 0) process.exitCode = code;

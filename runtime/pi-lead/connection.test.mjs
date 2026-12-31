@@ -133,6 +133,22 @@ test("custom host home and live local registration use the same read-only probe"
   assert.equal(result.stdout, "attached t42");
 });
 
+for (const kind of ["no-lease", "dead", "other-terminal"]) {
+  test(`host iyen attach refuses ${kind} without entering host recovery`, { skip }, (t) => {
+    const h = setup(t);
+    rmSync(h.locator);
+    if (kind === "no-lease") rmSync(h.lease);
+    if (kind === "dead") h.put(h.lease, { pid: 2147483647, started: "gone" });
+    if (kind === "other-terminal") h.put(h.terminal, { address: "t42", state: "live", pid: 2147483647 });
+    const before = [h.config, h.terminal].map((path) => readFileSync(path, "utf8"));
+    const result = h.run(["attach"], { HOME: h.host, IYEN_HOME: join(h.host, ".dori") });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /리드가 꺼져/);
+    assert.ok(h.calls().every(({ args }) => args[0] === "get"));
+    assert.deepEqual([h.config, h.terminal].map((path) => readFileSync(path, "utf8")), before);
+  });
+}
+
 test("malformed client locators fail closed without exposing their contents, even for takeover", { skip }, (t) => {
   const h = setup(t);
   for (const value of ['{"machine": "--on"}', 'not-json-PRIVATE_SENTINEL']) {
