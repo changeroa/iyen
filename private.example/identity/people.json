@@ -94,6 +94,9 @@
     "bot-dev": {
       "slack": "U0TEST00036"
     },
+    "bot-bd": {
+      "slack": "U0TESTBOTBD"
+    },
     "iyen": {
       "slack": "U0TEST00037",
       "discord": "1000000000000000038",

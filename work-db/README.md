@@ -158,6 +158,17 @@ started | diff /root/langfuse-before.txt - && echo 'Langfuse는 그대로'
 - **기기를 더하거나 주소가 바뀔 때**: `accounts.conf`를 고치고 `bin/prepare.sh`, `bin/make-accounts.sh`, `docker compose exec -T -u postgres db psql -U postgres -c 'SELECT pg_reload_conf()'`. 지운 계정은 `pg_hba.conf`에서 빠져 못 들어와요.
 - **서버 인증서**(825일): `ca/ca.key`를 잠깐 가져와 `bin/make-certs.sh --renew`, `pg_reload_conf()`, 다시 `shred -u ca/ca.key`.
 
+### 역할 봇 더하기
+
+순서대로 해요. DB에 이름이 없으면 그 역할의 기록은 `actor_not_allowed`로 거절되니, 코드를 배포하기 전에 2번까지 끝내요.
+
+1. 서버의 `actors.conf`에 한 줄(`<역할> role_bot <기기> iyen <적을 수 있는 기기>`)을 더해요. DB에 직접 `INSERT`하면 다음 `make-accounts.sh`가 `node_actor`를 지우고 다시 채울 때 사라져요.
+2. `bin/make-accounts.sh`
+3. 개인 설정 `identity/people.json`에 `bot-<역할>`을 더해요.
+4. `~/.work/ledger.json`에 `actors`가 있으면 거기에도 더해요. 없으면 그대로 둬요.
+
+코드의 역할 목록은 `runtime/roles.mjs` 한 곳이에요.
+
 ## 7. 뒷일과 기다림을 여는 규칙
 
 앞일이 **취소되거나 질문을 거둬도** `wait_ob`, `wait_decision`의 기다림은 풀려요. 기다림은 "성공해야 함"이나 "승인받아야 함"이 아니라 "정해질 때까지 기다림"이에요.

@@ -70,7 +70,7 @@ test('the thread comes from the Slack attachment or description, and the line li
  assert.equal(stallLine([{id:'IYEN-1',url:'u1',reason:'r1'},{id:'IYEN-2',url:'u2',reason:'r2'}]),'[STALL] IYEN-1 u1 r1 | IYEN-2 u2 r2');
 });
 
-const ROLES=['po','pm','plan','design','dev'];
+const ROLES=['po','pm','plan','design','dev','bd'];
 const CH='C0T',ROOT='1797000000.000001',KEY=CH+'/'+ROOT,LINK=`https://iyen.slack.com/archives/${CH}/p${ROOT.replace('.','')}`;
 const min=n=>NOW+n*60000;
 const post=(minute,user,text)=>({user,ts:(min(minute)/1000).toFixed(6),text});

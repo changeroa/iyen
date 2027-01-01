@@ -10,7 +10,7 @@ const row = {version:1, role:'dev', updatedAt:now, active:b, pending:[a]};
 const parse = (...rows) => parseTurnStates(rows.map(x=>`${x.role}\t${JSON.stringify(x)}`).join('\n'),now);
 
 const idle = role => ({...row, role, active:null, pending:[]});
-const otherRoles = ['po', 'pm', 'design'].map(idle);
+const otherRoles = ['po', 'pm', 'design', 'bd'].map(idle);
 const complete = (...rows) => parse(...otherRoles, ...rows);
 
 test('a fresh candidate cannot rule out another role running the same thread', () => {

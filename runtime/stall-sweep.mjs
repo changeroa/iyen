@@ -16,6 +16,7 @@ import {everyPage,isWaiting,readGql,WAIT_LABEL_ID} from './linear-decisions.mjs'
 import {holdDeadline,threadOf,threadsOf} from './ticket-thread.mjs';
 import {idOf} from './aspects/personal.mjs';
 import {threadStatus,turnStateCommand} from './bridge-turn-state.mjs';
+import {ROLE_NAMES} from './roles.mjs';
 import {readOracle} from './oracle-read.mjs';
 import {recordOld} from './work-watch/old-watch.mjs';
 import {ghGraphql,hasGithubLink,readyForReview} from './merged-check.mjs';
@@ -25,7 +26,6 @@ export const QUIET_MIN=30,DEDUPE_MIN=60;
 const MERGED_DEDUPE_MS=24*60*60000;
 const ACTIVE_STATES=new Set(['To Do','Ready','In Progress']);
 const REVIEW_STATE='검수';
-const ROLE_NAMES={po:'PO',pm:'PM',plan:'기획',design:'디자인',dev:'개발'};
 const roleBotIds=()=>new Map(Object.entries(ROLE_NAMES).map(([role,name])=>[idOf(`bot-${role}`,'slack'),name]).filter(([id])=>id));
 
 // An ETA ("예상 N분") still runs while its message time plus N minutes is in the future.
@@ -154,7 +154,7 @@ async function closeFlags(repos,seen,now,readers){
 
 export async function sweep({closeRepos=[],dryRun=false,now=Date.now(),loadIssues=linearIssues,loadSignals=botSignals,roleBots=roleBotIds(),readGithub=ghGraphql,readLinear=readGql}={}){
  const cfg=await config();const token=await secret(cfg,cfg.userSecret);
- const botIds=new Set(cfg.trustedBotUserIds??[]);const owners=new Set([...botIds,cfg.selfUserId,...(cfg.ownerUserIds??[])]);
+ const botIds=new Set([...(cfg.trustedBotUserIds??[]),...roleBots.keys()]);const owners=new Set([...botIds,cfg.selfUserId,...(cfg.ownerUserIds??[])]);
  const statePath=cfg.stateDir+'/stall-sweep.json';const seen=await lastAlerts(statePath,now);
  const flags=[],threads=[];
  let issues;

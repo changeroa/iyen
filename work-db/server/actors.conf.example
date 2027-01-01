@@ -4,5 +4,6 @@
 owner       owner      -        -              node-a
 iyen        lead       node-a   -              node-a
 role-one    role_bot   node-b   iyen           node-b
+# 역할 봇은 한 줄씩. 이름은 runtime/roles.mjs와 같아야 한다(po pm plan design dev bd).
 receiver    program    -        iyen           node-a,node-b
 ops         program    -        iyen           node-a,node-c-ops
