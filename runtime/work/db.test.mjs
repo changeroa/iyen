@@ -77,6 +77,19 @@ test('work commands answer with the fields and codes of the interface', options,
   assert.equal((await work(h, ['done', 'ob:table', '--evidence', 'https://x', '--epoch', String(claim.epoch)])).error, 'NEXT_REQUIRED');
   const done = await work(h, ['done', 'ob:table', '--evidence', 'https://x', '--epoch', String(claim.epoch), '--next', 'dev: 표 검토 @1h']);
   assert.deepEqual([done.state, done.opened], ['done', ['ob:table>1']]);
+  // Said again after it closed, without an epoch on claimed work, without a next step, or of an unknown kind: refused
+  // before anything is written, so no conflict or invalid alert is left behind.
+  assert.equal((await work(h, ['done', 'ob:table', '--evidence', 'https://y', '--terminal', '끝'])).error, 'CLOSED');
+  await work(h, ['open', '--kind', 'deliver', '--title', '잡힌 일', '--to', 'iyen', '--by', '2h', '--key', 'held']);
+  const taken = await work(h, ['claim', 'ob:held', '--run', 'run:z']);
+  const bare = await work(h, ['done', 'ob:held', '--evidence', 'https://x', '--terminal', '끝']);
+  assert.deepEqual([bare.error, bare.epoch, bare.code], ['STALE_EPOCH', taken.epoch, 1]);
+  assert.match(bare.detail, new RegExp(`--epoch ${taken.epoch}`));
+  assert.equal((await work(h, ['done', 'ob:held', '--evidence', 'https://x', '--epoch', String(bare.epoch)])).error, 'NEXT_REQUIRED');
+  assert.equal((await work(h, ['open', '--kind', 'promise', '--title', 'x', '--to', 'iyen', '--by', '2h'])).error, 'REFUSED');
+  assert.equal((await work(h, ['done', 'ob:held', '--evidence', 'https://x', '--epoch', String(bare.epoch), '--terminal', '끝'])).state, 'done');
+  await sent(h);
+  assert.equal(pg.sql("SELECT count(*) FROM work.event_result WHERE subject = 'ob:held' AND result <> 'applied'"), '0');
   assert.equal((await work(h, ['cancel', 'ob:table', '--why', 'x'])).error, 'CLOSED');
 
   const ask = await work(h, ['ask', '--key', 'logo', '--title', '로고를 쓸까요?', '--ref', 'https://linear/1', '--hold', 'deploy:p']);
