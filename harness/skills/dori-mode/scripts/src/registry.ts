@@ -74,7 +74,9 @@ export const ignoreStale = (error: unknown): void => {
 
 const follows = (stored: Lane, next: Lane): boolean => {
   // A closed key may be launched again: that record starts its own history with a new openedAt.
-  if (statusOf(stored) === "closed") return next.openedAt !== stored.openedAt || statusOf(next) === "closed";
+  // A cancelled record is final: a close that read the lane before the cancel must not turn it into a completion.
+  if (statusOf(stored) === "closed")
+    return next.openedAt !== stored.openedAt || (!stored.cancelled && statusOf(next) === "closed");
   return (stored.history ?? []).every((entry, i) => {
     const same = next.history?.[i];
     return same?.at === entry.at && same.status === entry.status && same.note === entry.note;

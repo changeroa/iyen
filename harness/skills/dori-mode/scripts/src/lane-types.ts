@@ -35,6 +35,8 @@ export type Lane = {
   readonly history?: readonly HistoryEntry[];
   readonly openedAt: string;
   readonly closedAt?: string;
+  /** Set by `dori cancel`: the lane is closed but its work was not done (blocked, duplicate or dropped). */
+  readonly cancelled?: { readonly at: string; readonly reason: string; readonly successor?: string };
   readonly lastReplyAt?: number;
   readonly lastNudgeAt?: number;
   readonly lastAutoReplyAt?: number;

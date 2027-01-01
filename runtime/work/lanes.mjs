@@ -3,7 +3,7 @@
 import {execFile} from 'node:child_process';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {join} from 'node:path';
-import {laneDone, laneOb, laneOpened, laneRun, runEnded, who} from './events.mjs';
+import {laneCancelled, laneDone, laneOb, laneOpened, laneRun, runEnded, who} from './events.mjs';
 
 const CLAIM_MS = 4 * 3600_000, RENEW_MS = 3600_000;
 const REFUSED = {AS011: 'NOT_OPEN', AS012: 'WAITING', AS013: 'CLAIMED_BY', AS020: 'HELD'};
@@ -51,8 +51,12 @@ export function createLanes({cfg, dirs, spool, write, note, db, state = lane => 
       FROM work.run r LEFT JOIN work.obligation o ON o.ob_id = r.ob_id WHERE r.run_id = $1`, [run]);
     if (!now) return;
     const mine = now.state === 'open' && now.holder === actor && [null, run].includes(now.claimed_run);
-    write([...(mine ? [laneDone(lane, ob, now.claimed_run ? now.epoch : undefined, cfg)] : []),
-      ...(!now.outcome || now.outcome === 'lost' ? [runEnded(run, actor, lane.closedAt, 'ok', '레인 닫음')] : [])].filter(e => !spool.has(e.key)));
+    // A cancelled lane's work was not done. It stays open only when the successor lane carries the same work on.
+    const next = lane.cancelled?.successor && [...seen.values()].find(v => v.lane.key === lane.cancelled.successor)?.lane;
+    const end = !mine ? [] : !lane.cancelled ? [laneDone(lane, ob, now.claimed_run ? now.epoch : undefined, cfg)] :
+      next && laneOb(next) === ob.split('#')[0] ? [] : [laneCancelled(lane, ob, cfg)];
+    write([...end, ...(!now.outcome || now.outcome === 'lost' ?
+      [runEnded(run, actor, lane.closedAt, 'ok', lane.cancelled ? '레인 취소' : '레인 닫음')] : [])].filter(e => !spool.has(e.key)));
     settled.add(run);
     setClaim(run);
   }
@@ -80,8 +84,8 @@ export function createLanes({cfg, dirs, spool, write, note, db, state = lane => 
       try {
         const {mtimeMs} = statSync(path), old = seen.get(path);
         if (old?.mtimeMs === mtimeMs) return [old.lane];
-        const {key, title, task, thread, done, openedAt, closedAt, sessionRef} = JSON.parse(readFileSync(path, 'utf8'));
-        const lane = {key, title, task, thread, done, openedAt, closedAt, sessionRef};
+        const {key, title, task, thread, done, openedAt, closedAt, cancelled, sessionRef} = JSON.parse(readFileSync(path, 'utf8'));
+        const lane = {key, title, task, thread, done, openedAt, closedAt, cancelled, sessionRef};
         seen.set(path, {mtimeMs, lane});
         return [lane];
       } catch { return []; }   // being replaced, or not a lane record

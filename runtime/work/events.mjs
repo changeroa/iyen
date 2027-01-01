@@ -128,6 +128,8 @@ export function laneOpened(lane, ob, cfg) {
     started: event('run.started', run, actor, lane.openedAt, {kind: 'lane', address, ob_id: ob}),
   };
 }
+export const laneCancelled = (lane, ob, cfg) => event('ob.cancelled', ob, who(cfg).actor, lane.closedAt,
+  {why: cut(lane.cancelled.reason, 300)}, hash(laneRun(lane, cfg).run, 8));
 export const laneDone = (lane, ob, epoch, cfg) => event('ob.done', ob, who(cfg).actor, lane.closedAt, {
   evidence: cut(lane.done || `레인 ${lane.key} 닫음`, 300), terminal: '완료 조건을 확인하고 레인을 닫음', ...(epoch ? {epoch} : {}),
 }, hash(laneRun(lane, cfg).run, 8));

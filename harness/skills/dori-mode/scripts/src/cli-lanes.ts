@@ -1,5 +1,6 @@
-/** dori launch, adopt, attach, set-done, claim-done, object-done, close, pause and resume. */
+/** dori launch, adopt, attach, set-done, claim-done, object-done, close, cancel, pause and resume. */
 import { OmoHostRuntime } from "../../../../src/runtime/omo-host/index.ts";
+import { cancelLane } from "./cancel-flow.ts";
 import { type Command, die } from "./cli-context.ts";
 import { changeDone, DoneChangeError } from "./done-change.ts";
 import { claimDone, closeLane, objectDone } from "./done-flow.ts";
@@ -91,6 +92,20 @@ const close: Command = async ({ key, opt, lane, deps }) => {
   process.exit(r.closed ? 0 : 2);
 };
 
+const cancel: Command = async ({ key, values, strings, lane, deps }) => {
+  const reason = strings("reason")
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .join("; ");
+  if (!reason) die("--reason is required");
+  const given = values["successor"];
+  const successor = typeof given === "string" ? given.trim() : undefined;
+  if (given !== undefined && !successor) die("--successor needs a lane key");
+  const r = await cancelLane(deps, await lane(key ?? die("cancel needs a lane key")), reason, successor);
+  for (const line of r.lines) console.log(line);
+  process.exit(r.cancelled ? 0 : 2);
+};
+
 const pauseOrResume: Command = async ({ command, key, opt, lane, deps }) => {
   const act = command === "pause" ? pauseLane : resumeLane;
   const r = await act(
@@ -127,6 +142,7 @@ export const laneCommands: Readonly<Record<string, Command>> = {
     console.log(await objectDone(deps, await lane(key ?? die("object-done needs a lane key")), reasons));
   },
   close,
+  cancel,
   pause: pauseOrResume,
   resume: pauseOrResume,
 };
