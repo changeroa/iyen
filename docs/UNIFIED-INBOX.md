@@ -35,6 +35,11 @@ costs the process: a thread of its own writes `tick_stalled` with the stage, the
 elapsed milliseconds to the log and kills it, and launchd starts it again. It also covers a
 synchronous call that blocks the event loop.
 
+The watch log, alarms and commands, the work-database step and alert sends are not waited for
+longer than a second. One that has not ended after 60 seconds (`sideLimitMs`) is logged as
+`side_stalled` with its stage and told to the lead once; delivery goes on, and it is not started
+again while it runs. A restart of the dispatcher clears it.
+
 ## Operations
 
 Use the prompt's source-qualified event ID, not the platform payload ID. `inbox accept --event ID`

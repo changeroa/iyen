@@ -5,7 +5,7 @@ import {Worker} from 'node:worker_threads';
 
 export const TICK_LIMIT_MS=60000;
 const STAGES=['wait','start','inbox','state_write','watch_log','wakes','db','lead_state','deliver','alert'];
-export const noWatch={begin(){},end(){},run:(_stage,fn)=>fn()};
+export const noWatch={begin(){},end(){},run:(_stage,fn)=>fn(),side:(_stage,fn)=>fn()};
 
 // The log line is written to the descriptor itself: console in a worker goes through the main thread.
 const source=`
@@ -35,6 +35,12 @@ export function createTickWatch({limitMs=TICK_LIMIT_MS}={}){
    const before=stage;
    enter(name);
    try{return await fn();}finally{enter(before);}
+  },
+  /** For work the tick does not wait for: the stage covers what it does before it first waits. */
+  side(name,fn){
+   const before=stage;
+   enter(name);
+   try{return fn();}finally{enter(before);}
   },
   close:()=>worker.terminate(),
  };

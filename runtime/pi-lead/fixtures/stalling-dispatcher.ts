@@ -6,7 +6,7 @@ import { createDispatcher } from "../../lead-dispatcher.mjs";
 import { createTickWatch } from "../../tick-watch.mjs";
 
 const [dir, plan] = process.argv.slice(2);
-const { stage, sync, after, nth = 1, limitMs, batch, slack } = JSON.parse(plan);
+const { stage, sync, after, always, nth = 1, limitMs, batch, slack } = JSON.parse(plan);
 const used = join(dir, "stalled-once");
 const watch = createTickWatch({ limitMs });
 let calls = 0;
@@ -19,19 +19,19 @@ function hang(): Promise<never> {
   return new Promise(() => setInterval(() => {}, 1000));
 }
 
+const wrapped = (name: string, fn: () => unknown) => () => {
+  if (name !== stage || (!always && (existsSync(used) || ++calls !== nth))) return fn();
+  return after ? Promise.resolve(fn()).then(hang) : hang();
+};
 const stalling = {
   ...watch,
-  run: (name: string, fn: () => unknown) =>
-    watch.run(name, async () => {
-      if (name !== stage || existsSync(used) || ++calls !== nth) return fn();
-      if (after) await fn();
-      return hang();
-    }),
+  run: (name: string, fn: () => unknown) => watch.run(name, wrapped(name, fn)),
+  side: (name: string, fn: () => unknown) => watch.side(name, wrapped(name, fn)),
 };
 
 const tick = createDispatcher({
   dir,
-  cfg: { leadPane: "lead", leadTransport: "pi", alertsEnabled: true, batch },
+  cfg: { leadPane: "lead", leadTransport: "pi", alertsEnabled: true, batch, sideLimitMs: limitMs, sideGraceMs: 200 },
   slack,
   watch: stalling,
   alert: async ({ id, reason }: { id: string; reason: string }) => writeFileSync(join(dir, "alerts"), `${reason} ${id}\n`, { flag: "a" }),
