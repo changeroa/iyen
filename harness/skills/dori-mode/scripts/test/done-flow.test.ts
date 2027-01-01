@@ -44,6 +44,16 @@ test("an objection inside the window keeps the lane open and the lane hears why"
   expect(sent(world).some((t) => t.startsWith("[LEAD] not done: changelog entry missing"))).toBe(true);
 });
 
+test("a claim types nothing into the lane; its result says when the lane closes", async () => {
+  world.panes = [{ pane_id: "w:p1", workspace_id: "w", agent: "pi", agent_status: "idle" }];
+  const result = await claimDone(at(T0), lane, "merged acme/app#1 abc123");
+  expect(sent(world)).toEqual([]);
+  expect(result.split("\n")).toEqual([
+    "LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123",
+    "closes after 12:05Z unless the lead objects; wait until then, an objection arrives here as [LEAD] not done.",
+  ]);
+});
+
 test("five quiet minutes after a claim the lane is closed, its thread marked done and its worktree removed", async () => {
   await claimDone(at(T0), lane, "merged acme/app#1 abc123");
   expect(await watchTick(at(T0 + 4 * MIN))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123"]);
