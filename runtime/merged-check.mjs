@@ -2,14 +2,23 @@
 // while its GitHub issue is still open: whoever forgets the move may forget to close the issue too (IYEN-430)
 // (first IYEN-308, the "감시" 15 min rule in agent-team policies/iyen-operations.md). It only reads; it moves nothing.
 // A failed read throws, so no caller takes it for "nothing to move".
-import {existsSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {run} from './slack-common.mjs';
 import {everyPage,readGql} from './linear-decisions.mjs';
 
 const BREW_GH='/opt/homebrew/bin/gh';   // launchd's PATH has no Homebrew.
+// Repositories the default account cannot see are read as the account named in cleanup-repos.json (IYEN-443). The
+// token goes only into that one gh process.
+export async function ghEnv(repo,exec=run){
+ const account=JSON.parse(readFileSync(new URL('./cleanup-repos.json',import.meta.url),'utf8')).readAs?.[repo];
+ if(!account)return {};
+ const {code,out}=await exec([existsSync(BREW_GH)?BREW_GH:'gh','auth','token','--user',account]);
+ if(code!==0||!out.trim())throw new Error('github_account_unavailable: '+account);
+ return {GH_TOKEN:out.trim()};
+}
 export async function ghGraphql(query,variables){
  const args=Object.entries(variables).filter(([,v])=>v!=null).flatMap(([k,v])=>[typeof v==='number'?'-F':'-f',`${k}=${v}`]);
- const {code,out,err}=await run([existsSync(BREW_GH)?BREW_GH:'gh','api','graphql','-f','query='+query,...args]);
+ const {code,out,err}=await run([existsSync(BREW_GH)?BREW_GH:'gh','api','graphql','-f','query='+query,...args],await ghEnv(`${variables.owner}/${variables.name}`));
  if(code!==0)throw new Error('github_lookup_failed: '+err.trim().split('\n')[0].slice(0,120));
  return JSON.parse(out).data;
 }

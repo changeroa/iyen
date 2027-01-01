@@ -6,14 +6,14 @@ import {appendFileSync,existsSync,mkdirSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {cleanupRepos,closeTargets,openItems} from './close-check.mjs';
 import {readGql} from './linear-decisions.mjs';
-import {ghGraphql} from './merged-check.mjs';
+import {ghEnv,ghGraphql} from './merged-check.mjs';
 import {enqueue} from './inbox.mjs';
 import {atomic,config,run,selectedConfigPath} from './slack-common.mjs';
 
 export const STALE_DAYS=14,BEHIND=30;
 const GH='/opt/homebrew/bin/gh';   // launchd's PATH has no Homebrew.
 export async function behindBy(pull){
- const {code,out,err}=await run([existsSync(GH)?GH:'gh','api',`repos/${pull.repo}/compare/${encodeURIComponent(pull.defaultBranch)}...${pull.headRefOid}`,'--jq','.behind_by']);
+ const {code,out,err}=await run([existsSync(GH)?GH:'gh','api',`repos/${pull.repo}/compare/${encodeURIComponent(pull.defaultBranch)}...${pull.headRefOid}`,'--jq','.behind_by'],await ghEnv(pull.repo));
  const n=Number(out.trim());
  if(code!==0||!out.trim()||!Number.isFinite(n))throw new Error('github_compare_failed: '+err.trim().split('\n')[0].slice(0,120));
  return n;

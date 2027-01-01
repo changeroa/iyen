@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {closeTargets} from './close-check.mjs';
 import {candidates,eventText,weekly} from './cleanup-weekly.mjs';
 import {mergeRequired} from './automation-health.mjs';
+import {ghEnv} from './merged-check.mjs';
 
 const R='o/r',issueUrl=n=>`https://github.com/o/r/issues/${n}`,pullUrl=n=>`https://github.com/o/r/pull/${n}`;
 const NOW=Date.parse('2027-01-04T00:30:00Z'),OLD='2026-12-01T00:00:00Z',FRESH='2027-01-03T00:00:00Z';
@@ -15,8 +16,8 @@ const pr=(n,state='MERGED')=>({url:pullUrl(n),state,mergedAt:state==='MERGED'?'2
 const openPr=(n,extra={})=>({url:pullUrl(n),number:n,title:'fix',updatedAt:FRESH,headRefOid:'sha'+n,closingIssuesReferences:{nodes:[]},...extra});
 const openIssue=(n,updatedAt=FRESH)=>({url:issueUrl(n),number:n,title:'t'+n,updatedAt});
 
-// world: issues/pulls open in o/r, linked[n] = pull requests of issue n, tickets[url], comments[key], history[key], mentions.
-function fake({issues=[],pulls=[],linked={},tickets={},comments={},history={},mentions=[],fail}={}){
+// world: issues/pulls open in o/r, linked[n] = pull requests of issue n, tickets[url], comments[key], mentions.
+function fake({issues=[],pulls=[],linked={},tickets={},comments={},mentions=[],fail}={}){
  const github=async(q,v)=>{
   if(fail==='github')throw new Error('github_lookup_failed: 502');
   if(q.includes('issues(states:OPEN'))return {repository:{issues:page(issues)}};
@@ -27,7 +28,6 @@ function fake({issues=[],pulls=[],linked={},tickets={},comments={},history={},me
   if(fail==='linear')throw new Error('linear_lookup_failed:500');
   if(q.includes('attachmentsForURL'))return Object.fromEntries([...q.matchAll(/(a\d+):attachmentsForURL\(url:"([^"]+)"\)/g)].map(([,k,url])=>[k,page((tickets[url]??[]).map(issue=>({issue})))]));
   if(q.includes('comments(first'))return {issue:{comments:page(comments[v.id]??[])}};
-  if(q.includes('history(first'))return {issue:{history:page(history[v.id]??[])}};
   if(q.includes('description:{contains'))return {issues:page(mentions)};
   return {issue:{state:{name:'In Progress'}}};
  };
@@ -63,10 +63,25 @@ test("tells an open test pull request marked '닫을 예정'",async()=>{
  assert.deepEqual(await urls({pulls:[openPr(5,{title:'시험 (닫을 예정)'})]}),[pullUrl(5)]);
 });
 
-test('exception: sent back to fix a missing requirement, but not for a Canceled ticket',async()=>{
- const history={'IYEN-1':[{createdAt:'2026-12-31T00:00:00Z',fromState:{name:'Done'},toState:{name:'In Progress'}}]};
- assert.deepEqual(await urls({issues:[openIssue(1)],linked:{1:[pr(2)]},tickets:{[issueUrl(1)]:[ticket('IYEN-1','In Progress')]},history}),[]);
- assert.deepEqual(await urls({issues:[openIssue(1)],tickets:{[issueUrl(1)]:[ticket('IYEN-1','Canceled')]},history}),[issueUrl(1)]);
+test('the issue of an unfinished ticket is not told, though its pull requests are all merged',async()=>{
+ for(const state of ['To Do','Ready','In Progress','검수'])
+  assert.deepEqual(await urls({issues:[openIssue(1)],linked:{1:[pr(2)]},tickets:{[issueUrl(1)]:[ticket('IYEN-1',state)]}}),[]);
+ assert.deepEqual(await urls({issues:[openIssue(1)],linked:{1:[pr(2)]},tickets:{[issueUrl(1)]:[ticket('IYEN-1','Done')]}}),[issueUrl(1)]);
+});
+
+test('an issue whose ticket carries only the pull request waits for that ticket too',async()=>{
+ const world=state=>({issues:[openIssue(1)],linked:{1:[pr(2)]},tickets:{[pullUrl(2)]:[ticket('IYEN-1',state)]}});
+ assert.deepEqual(await urls(world('검수')),[]);
+ assert.deepEqual(await urls(world('Done')),[issueUrl(1)]);
+});
+
+test('only the repositories listed in readAs are read as another account',async()=>{
+ const asked=[],exec=async argv=>{asked.push(argv.slice(1));return {code:0,out:'fake-token\n'};};
+ assert.deepEqual(await ghEnv('IYENTeam/skillar',exec),{});assert.equal(asked.length,0);
+ for(const repo of ['changeroa/philopont','changeroa/youtube-automation'])
+  assert.deepEqual(await ghEnv(repo,exec),{GH_TOKEN:'fake-token'});
+ assert.deepEqual(asked[0],['auth','token','--user','changeroa']);
+ await assert.rejects(ghEnv('changeroa/philopont',async()=>({code:1,out:''})),/github_account_unavailable/);
 });
 
 test('exception: another unfinished ticket goes on with it',async()=>{
