@@ -2,9 +2,9 @@ import {code} from './home.mjs';
 import {readFile,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {rmSync,unlinkSync} from 'node:fs';
-import {atomic,json,locked,api,secret} from './slack-common.mjs';
-import {active,byPriority,inboxDir,itemPath,list,readEvent,readJson,receipt,root,save,settings} from './inbox.mjs';
+import {existsSync,rmSync,unlinkSync,writeFileSync} from 'node:fs';
+import {atomic,json,locked,api,secret,selectedConfigPath} from './slack-common.mjs';
+import {active,byPriority,enqueue,inboxDir,itemPath,list,readEvent,readJson,receipt,root,save,settings} from './inbox.mjs';
 import {instructions} from './inbox-prompts.mjs';
 import {ingestWatch} from './inbox-watch.mjs';
 import {MAX_REDISPATCH,notify,PROCESSING_ALERT_MS,recover,redispatchDue,track} from './slack-stuck.mjs';
@@ -123,7 +123,36 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  const staged=(stage,fn)=>(...args)=>watch.run(stage,()=>fn(...args));
  const socket=link;
  if(socket)link={deliver:staged('deliver',delivery=>socket.deliver(delivery)),state:staged('lead_state',()=>socket.state())};
- deliver=staged('deliver',deliver);leadState=staged('lead_state',leadState);alert=staged('alert',alert);
+ deliver=staged('deliver',deliver);leadState=staged('lead_state',leadState);
+ // Work that a message can be delivered without. The tick waits a moment for it, so that it normally ends inside the tick,
+ // and goes on when it does not. It is not started again while it runs; one that stays is logged and told to the lead once.
+ const sides=new Map(),stalled=stage=>join(dir,'side-stalled-'+stage);
+ async function aside(stage,fn,key=stage){
+  if(sides.has(key))return;
+  const job={stage,since:clock()};
+  sides.set(key,job);
+  let timer;
+  const done=Promise.resolve().then(()=>watch.side(stage,fn)).then(()=>{
+   sides.delete(key);
+   if(![...sides.values()].some(o=>o.stage===stage&&o.reported))rmSync(stalled(stage),{force:true});
+  },e=>{sides.delete(key);console.error('side_failed',stage,e.message);});
+  await Promise.race([done,new Promise(next=>{timer=setTimeout(next,cfg.sideGraceMs??1000);})]);
+  clearTimeout(timer);
+ }
+ function overrun(now){
+  for(const job of sides.values()){
+   const elapsedMs=now-job.since;
+   if(job.reported||elapsedMs<(cfg.sideLimitMs??60000))continue;
+   job.reported=true;
+   const at=new Date(now).toISOString();
+   console.error('side_stalled '+JSON.stringify({at,stage:job.stage,elapsedMs}));
+   if(existsSync(stalled(job.stage)))continue;
+   enqueue({source:'stall',id:'side-'+job.stage+'-'+now,owner:true,config:selectedConfigPath(),at,
+    text:'[배달 점검] '+job.stage+' 작업이 '+Math.round(elapsedMs/1000)+'초째 끝나지 않아요. 글 전달은 계속돼요. '+
+     'lead-dispatcher.log의 side_stalled를 확인하고, 풀리지 않으면 디스패처를 다시 켜 주세요.'},dir);
+   writeFileSync(stalled(job.stage),at,{mode:0o600});
+  }
+ }
  const workWake=createWorkWake({dir,cfg,clock,query:workWakeQuery,readConfig:workWakeConfig});
  let batching=cfg.batch===true;
  const triage=createTriage({dir,cfg,clock,ask});
@@ -145,7 +174,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   trackers.set(id,tracker);
   if(!due)return;
   save(dir,{...e,[field]:new Date(now).toISOString()});
-  await alert({id,reason,minutes:Math.round((now-tracker.since)/60000)});
+  await aside('alert',()=>alert({id,reason,minutes:Math.round((now-tracker.since)/60000)}),'alert:'+id+':'+reason);
  }
  // A pi lead answers from its session log. Until the log holds the item it stays 'dispatching' and is asked again.
  async function hand(e,others,now,held=[]){
@@ -179,7 +208,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   trackers.set('lead-halt',tracker);
   if(due&&cfg.alertsEnabled!==false&&readJson(haltAlerted)!==halt.since){
    await atomic(haltAlerted,halt.since);
-   await alert({id:'lead-halt',reason:'lead_halted',minutes:Math.round((now-since)/60000),detail:halt.reason});
+   await aside('alert',()=>alert({id:'lead-halt',reason:'lead_halted',minutes:Math.round((now-since)/60000),detail:halt.reason}),'alert:lead-halt');
   }
   const last=Math.max(Date.parse(halt.at),asked);
   if(waiting&&now-last>=Math.min(HALT_RETRY_MAX_MS,60000*2**(halt.failures-1))){
@@ -273,9 +302,9 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   let everything=list(dir);
   workWake.refresh(now);
   batching=cfg.batch===true||workWake.enabled;
-  // Owner messages do not wait for even a local DB-notification lock.
-  if(!everything.some(e=>e.class==='owner'&&e.status==='pending')){
-   await watch.run('db',()=>workWake.collect(now));everything=list(dir);
+  // Owner messages do not wait for even a local DB-notification lock, nor until the session holds them.
+  if(!everything.some(e=>e.class==='owner'&&['pending','dispatching'].includes(e.status))){
+   await aside('db',()=>workWake.collect(now));everything=list(dir);
   }
   workWake.record(everything,now);
   const logged=triage.enabled&&triage.record(everything),closed=batching&&closeRepeats(dir,everything,now);
@@ -339,7 +368,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
    return;
   }
   if(workWake.enabled){
-   await watch.run('db',()=>workWake.current(now));
+   await aside('db',()=>workWake.current(now));
    pending=workWake.gate(pending,!flowing.length&&await resting(),now,list(dir));
    if(!pending.length)return;
    // Calls, blockers and DB turns may steer a working lead without being marked as owner authority.
@@ -380,9 +409,14 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   try{
    const now=clock();
    await watch.run('state_write',()=>atomic(join(dir,'dispatcher-health.json'),{pid:process.pid,heartbeatAt:new Date(now).toISOString(),leadPane:paneId}));
-   if(slack?.dispatch==='external')await watch.run('watch_log',()=>ingestWatch(slack,{readFile,json,atomic,configFile,dir,now}));
-   if(link)await watch.run('wakes',()=>tickWakes(dir,clock).catch(e=>console.error('wakes_failed',e.message)));
-   await cycle(now);
+   overrun(now);
+   // Delivery comes first: even a call here that blocks the whole process every time lets the waiting messages in
+   // before the watch ends it. What these put in the inbox goes out on the next tick.
+   try{await cycle(now);}
+   finally{
+    if(slack?.dispatch==='external')await aside('watch_log',()=>ingestWatch(slack,{readFile,json,atomic,configFile,dir,now}));
+    if(link)await aside('wakes',()=>tickWakes(dir,clock));
+   }
   }finally{running=false;watch.end();}
  };
 }
@@ -398,7 +432,8 @@ if(import.meta.main){
  const watch=createTickWatch({limitMs});
  const release=await acquire(dir).catch(async e=>{await watch.close();throw e;}),tick=createDispatcher({dir,cfg,slack,configFile,watch});
  let stopped=false,timer;
- const end=async()=>{await release();await watch.close();};
+ // Work left aside may still hold the process open.
+ const end=async()=>{await release();await watch.close();process.exit(0);};
  const stop=()=>{stopped=true;if(timer){clearTimeout(timer);void end();}};
  process.once('SIGINT',stop);process.once('SIGTERM',stop);
  async function loop(){
