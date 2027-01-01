@@ -76,6 +76,7 @@ const remoteFooter = (
   identities: DoriConfig["repoIdentities"],
   piLane: boolean,
   rules: readonly string[],
+  collect: readonly string[],
 ): string => {
   const run = `sh ${shellQuote(tool)}`;
   return [
@@ -94,6 +95,7 @@ const remoteFooter = (
     `- Supervision ceilings: ${JSON.stringify(lane.budget ?? {})}. A breach marks blocked and alerts; it never kills the agent. Report a blocker and wait for the lead's decision rather than overriding the ceiling.`,
     "- For deployment briefs verify each target version and behavior checks; report partial or otherwise unverified results as blockers, not done claims.",
     `- When done, with every change pushed: ${run} claim-done ${lane.key} --evidence "<merge SHA, closed issue, version>". Then stay idle; an objection arrives here as [LEAD] not done.`,
+    ...collect,
     FOOTER_END,
     "",
   ].join("\n");
@@ -107,8 +109,10 @@ export const footer = (
   leadSend: readonly string[] | "inbox" | undefined = undefined,
   piLane = false,
   rules: readonly string[] = [],
+  collect = "",
 ): string => {
-  if (lane.outbox) return remoteFooter(lane, lane.outbox.tool, identities, piLane, rules);
+  const collected = collect ? ["", collect] : [];
+  if (lane.outbox) return remoteFooter(lane, lane.outbox.tool, identities, piLane, rules, collected);
   return [
     "",
     FOOTER_START,
@@ -129,6 +133,7 @@ export const footer = (
     `- Supervision ceilings: ${JSON.stringify(lane.budget ?? {})}. A breach marks blocked and alerts; it never kills the agent. Report a blocker and wait for the lead's decision rather than overriding the ceiling.`,
     "- For deployment briefs, follow Deployment lanes in references/done-protocol.md: verify each target version and behavior checks; report partial or otherwise unverified results as blockers, not done claims.",
     `- When done: ${cli} claim-done ${lane.key} --evidence "<merge SHA, closed issue, version>". See references/done-protocol.md.`,
+    ...collected,
     FOOTER_END,
     "",
   ].join("\n");
