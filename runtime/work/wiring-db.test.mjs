@@ -11,7 +11,7 @@ import {noteHanded, noteReceived} from './hooks.mjs';
 import {outbound} from '../outbound.mjs';
 import {connect} from './db.mjs';
 import {BOTS, database, machine, NODE, PG, until} from './fixtures.mjs';
-import {audit, reconcile} from './nightly.mjs';
+import {audit, reconcile, suspicious} from './nightly.mjs';
 import {createWorkd} from './workd.mjs';
 
 process.env.IYEN_PRIVATE_DIR = fileURLToPath(new URL('../../private.example', import.meta.url));
@@ -375,4 +375,16 @@ test('the nightly comparison names what is missing, and the audit finds text tha
   await work(h, ['open', '--kind', 'followup', '--title', '비밀스러운 본문이 여기 있어요 1', '--to', 'iyen', '--by', '1h', '--source', 'xoxb-1234567890-abc']);
   const {found} = await audit({cfg: h.cfg, query: db.query, spool: h.workd.spool});
   assert.ok(found.some(f => f.field === 'title' && f.why.includes('message_text')) && found.some(f => f.field === 'source_ref' && f.why.includes('looks_secret')));
+});
+
+test('the audit does not take the key of a Telegram effect for a bot token, and still finds one', () => {
+  const key = 'eff:telegram:123456789:telegram-123456789-4321:0123456789abcdef';
+  const found = text => suspicious('row', {subject: text}, []).map(f => f.why).flat();
+  assert.deepEqual(found(key), []);
+  assert.deepEqual(found(`effect.intended:${key}:1`), []);
+  assert.deepEqual(found('eff:telegram:123456789:pendant-01234567-89ab-cdef-0123-456789abcdef:0123456789abcdef'), []);
+  const token = ['123456789', 'A'.repeat(35)].join(':');
+  assert.deepEqual(found(token), ['looks_secret']);
+  assert.deepEqual(found(`eff:telegram:${token}`), ['looks_secret']);
+  assert.deepEqual(found(`${key} ${token}`), ['looks_secret']);
 });

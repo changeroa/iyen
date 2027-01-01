@@ -94,6 +94,9 @@ export async function reconcile({cfg, query, spool, places = sources(cfg), from,
 }
 
 const SECRET = /xox[a-z]-[\w-]{8,}|xapp-[\w-]{8,}|gh[opsu]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|\bsk-[\w-]{16,}|lin_(?:api|oauth)_\w{16,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|eyJ[\w-]{10,}\.[\w-]{10,}|\b\d{8,}:[\w-]{30,}|-----BEGIN|(?:password|passwd|secret|token)\s*[=:]\s*\S{6,}|:\/\/[^\s/:@]+:[^\s/@]+@/i;
+// The key of a Telegram effect starts `eff:telegram:<chat>:<event id>`, which reads like a bot token (digits, colon, 30
+// characters). Only the chat number of exactly that form is set aside; everything after it is still looked at.
+const TELEGRAM_KEY = /\beff:telegram:-?\d+:(?=(?:telegram-(?:edit-)?-?\d+-\d+|pendant-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}):[0-9a-f]{16}(?![\w-]))/g;
 const TITLES = new Set(['title', 'answer', 'last_detail']);
 const TABLES = ['message', 'obligation', 'run', 'decision', 'schedule', 'hold', 'change', 'verdict', 'ticket', 'effect', 'alert', 'resource'];
 function* strings(value, path = '') {
@@ -107,7 +110,7 @@ export function suspicious(where, value, texts) {
     const max = TITLES.has(field) ? 200 : field === 'message' ? 1000 : 300, why = [];
     if (Array.from(text).length > max) why.push('too_long');
     if (/[\r\n]/.test(text)) why.push('line_break');
-    if (SECRET.test(text)) why.push('looks_secret');
+    if (SECRET.test(text.replace(TELEGRAM_KEY, 'eff:telegram::'))) why.push('looks_secret');
     if (texts.some(words => text.includes(words))) why.push('message_text');
     if (why.length) found.push({where, field, why});   // never the value itself
   }
