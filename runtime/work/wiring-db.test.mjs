@@ -288,6 +288,23 @@ test('a cancelled lane cancels its work instead of finishing it, unless the succ
   assert.deepEqual(wrong(), []);
 });
 
+test('lanes cancelled together all end in one look, with their work cancelled', options, async t => {
+  const h = await setup(t), keys = ['a', 'b', 'c'];
+  h.terminals = {a: {live: true}, b: {live: true}, c: {live: true}};
+  await h.start(); await sent(h);
+  for (const key of keys) lane(h, key, {task: key});
+  await minutes(h);
+  for (const key of keys) {
+    const file = join(h.state, 'lanes', key + '.json'), at = new Date().toISOString();
+    writeFileSync(file, JSON.stringify({...JSON.parse(readFileSync(file)), closedAt: at, cancelled: {at, reason: '창이 꺼짐'}}));
+  }
+  await h.workd.minute();
+  await sent(h);
+  assert.deepEqual(pg.rows('SELECT o.state, r.ended_at IS NOT NULL AS ended FROM work.run r JOIN work.obligation o USING (ob_id)'),
+    keys.map(() => ({state: 'cancelled', ended: true})));
+  assert.deepEqual(wrong(), []);
+});
+
 test('handing over: the lead calls a role bot, and its run ends as handed before its work closes', options, async t => {
   const h = await setup(t), item = owner(h, 1);
   await h.start();
