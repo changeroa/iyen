@@ -1,17 +1,23 @@
 import {readFile, writeFile} from 'node:fs/promises';
 import {atomic, json} from '../../runtime/slack-common.mjs';
 import {formatPolicyPrEvidence} from './policy-review-pr-evidence.mjs';
+import {queue} from './policy-review-urgent.mjs';
 
 const line = value => value.replace(/\s+/g, ' ').trim().replace(/[&<>]/g,
   char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'})[char]);
 
-async function main([inputPath, draftPath, reportPath, outputPath, statePath, pendingPath, po]) {
+async function main([inputPath, draftPath, reportPath, outputPath, statePath, pendingPath, po, urgentPath]) {
   if ((await readFile(outputPath, 'utf8')).trim() !== 'NO_REPLY') throw new Error('unexpected_agent_output');
   const {targets, doneTickets, prEvidence} = await json(inputPath);
-  const {items, notes: draftNotes} = await json(draftPath);
-  if (!Array.isArray(items) || !Array.isArray(draftNotes) || !draftNotes.every(note => typeof note === 'string')) {
-    throw new Error('invalid_policy_draft');
+  const {items, notes: draftNotes, urgent = []} = await json(draftPath);
+  const strings = value => Array.isArray(value) && value.every(entry => typeof entry === 'string');
+  if (!strings(urgent)) throw new Error('invalid_policy_draft');
+  if (urgent.length) {
+    // Queued before the other checks, and the report exists even if one of them stops this run.
+    await atomic(reportPath, {date: new Date().toISOString(), urgent});
+    await queue(urgentPath, {lines: urgent, targets, report: reportPath});
   }
+  if (!Array.isArray(items) || !strings(draftNotes)) throw new Error('invalid_policy_draft');
   const ids = new Set();
   for (const item of items) {
     if (!/^[A-Za-z0-9_-]{1,120}$/.test(item.id ?? '') || typeof item.id !== 'string' || ids.has(item.id) ||
@@ -45,7 +51,7 @@ async function main([inputPath, draftPath, reportPath, outputPath, statePath, pe
     await atomic(pendingPath, {...pending, posted: {...prior, ...Object.fromEntries(fresh.map(({id}) => [id, now]))}});
     await writeFile(outputPath, `${body}\n`);
   }
-  await atomic(reportPath, {date: now, items, notes, prEvidence,
+  await atomic(reportPath, {date: now, items, notes, urgent, prEvidence,
     reviewStatus: incomplete ? 'incomplete' : 'complete', candidateCount: incomplete ? null : items.length});
 }
 

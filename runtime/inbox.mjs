@@ -20,7 +20,7 @@ export const classRules=[
  ['owner',e=>messengers.includes(e.source)&&e.owner===true],
  ['needed',e=>e.source==='bot-notice'&&e.text?.startsWith('[봇 등록 확인]')],
  ['notice',e=>['health','automation-health','bot-notice'].includes(e.source)],
- ['needed',e=>messengers.includes(e.source)||['recovery','stall','overdue','dui','wake','work-wake'].includes(e.source)],
+ ['needed',e=>messengers.includes(e.source)||['recovery','stall','overdue','dui','wake','work-wake','policy-review'].includes(e.source)],
  ['needed',e=>e.source==='subscription'&&e.kind==='error'],
  ['needed',e=>e.source==='lane'&&['blocker','question','done','halted'].includes(e.kind)],
  ['notice',e=>e.source==='lane'],
@@ -82,7 +82,7 @@ export const slackSource=file=>file.endsWith('/slack-dat-runtime.json')?'slack-d
 export function activeContext(source,file,eventId){
  const matches=lease(inboxDir(),eventId).filter(e=>e.config===resolve(file)&&(e.source===source||
   (e.source==='bot-notice'&&['slack','slack-dat'].includes(source))||
-  (source==='slack'&&['watch','recovery','stall','dui','dori-watch','automation-health','overdue','wake','work-wake'].includes(e.source))));
+  (source==='slack'&&['watch','recovery','stall','dui','dori-watch','automation-health','overdue','wake','work-wake','policy-review'].includes(e.source))));
  if(matches.length!==1)throw new Error('event_context_required');
  return matches[0];
 }
