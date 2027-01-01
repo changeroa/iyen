@@ -84,8 +84,8 @@ test('what GitHub shows becomes what the gate answers from', {skip}, async t => 
   const {sh, state} = await start(t);
   const github = (open, more = {}) => writeFileSync(state, JSON.stringify({open, view: {}, ...more}));
   const sync = async () => { const r = await sh(process.execPath, [join(repo, 'runtime/work-gate/github-sync.mjs'), '--repo', 'example/app']); assert.equal(r.status, 0, r.out); return r.out; };
-  const gate = async (n, sha) => JSON.parse((await sh(join(repo, 'bin/work'), ['gate', `example/app#${n}`, sha])).out).blockers;
-  const verdict = async (n, sha, actor, result = 'pass') => JSON.parse((await sh(join(repo, 'bin/work'), ['verdict', result, `example/app#${n}`, sha, '--ref', 'slack:C1/1.2', '--actor', actor])).out);
+  const gate = async (n, sha, name = 'example/app') => JSON.parse((await sh(join(repo, 'bin/work'), ['gate', `${name}#${n}`, sha])).out).blockers;
+  const verdict = async (n, sha, actor, result = 'pass', name = 'example/app') => JSON.parse((await sh(join(repo, 'bin/work'), ['verdict', result, `${name}#${n}`, sha, '--ref', 'slack:C1/1.2', '--actor', actor])).out);
   const pr = (number, headRefName, headRefOid, statusCheckRollup) => ({number, headRefName, headRefOid, body: 'IYEN-1\n', mergeable: 'MERGEABLE', statusCheckRollup});
 
   // A role bot's pull request and a lane's one, as GitHub lists them.
@@ -127,6 +127,25 @@ test('what GitHub shows becomes what the gate answers from', {skip}, async t => 
   assert.deepEqual(await gate(3, B), []);
   assert.deepEqual(await gate(1, A), ['already_merged']);
   assert.deepEqual(await gate(2, A), ['closed', 'ci:failure']);
+
+  // A repository that only has its one result check on a docs change: it passes, and one with no check yet does not.
+  db.sql(`INSERT INTO work.repo_policy (repo, required) VALUES ('example/docs', '{review}'), ('example/old', '{review}'), ('example/new', '{review}')`);
+  const syncOf = async name => { const r = await sh(process.execPath, [join(repo, 'runtime/work-gate/github-sync.mjs'), '--repo', name]); assert.equal(r.status, 0, r.out); };
+  github([pr(1, 'role-agents/x', A, [run('Server CI result', 'SUCCESS'), run('Server tests', 'SKIPPED'), run('Activity tests', 'SKIPPED')]), pr(2, 'role-agents/x', A, [])]);
+  await syncOf('example/docs');
+  for (const [n, blockers] of [[1, []], [2, ['ci:pending']]]) {
+    await verdict(n, A, 'plan', 'pass', 'example/docs');
+    assert.deepEqual(await gate(n, A, 'example/docs'), blockers);
+  }
+
+  // A renamed repository takes no new pull request, and the one already held is followed to its end.
+  const held = () => db.sql(`SELECT string_agg(change_id || ' ' || (merged_at IS NOT NULL), ', ' ORDER BY change_id) FROM work.change WHERE repo = 'example/old'`);
+  github([pr(1, 'role-agents/x', A, [run('t', 'SUCCESS')])]);
+  await syncOf('example/old');
+  db.sql(`UPDATE work.repo_policy SET renamed_to = 'example/new' WHERE repo = 'example/old'`);
+  github([pr(1, 'role-agents/x', A, [run('t', 'SUCCESS')]), pr(2, 'role-agents/x', A, [run('t', 'SUCCESS')])], {view: {1: {state: 'MERGED', mergeCommit: {oid: MERGED}}}});
+  await syncOf('example/old');
+  assert.equal(held(), 'pr:example/old#1 true');
 });
 
 test('the last deploy is the one the database took last, whatever the clock of the machine said', {skip}, async t => {

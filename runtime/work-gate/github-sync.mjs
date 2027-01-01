@@ -61,6 +61,7 @@ export function sync({work, repos, now = Date.now(), say = console.error}) {
   const held = work('changes');
   if (held.error) throw new Error(`work changes: ${held.error} ${held.text}`);
   const open = new Map(held.open.map(row => [row.change_id, row]));
+  const renamed = new Set(held.repos.filter(r => r.renamed_to).map(r => r.repo));
   let failures = 0, wrote = 0;
   const record = (kind, subject, body) => {
     const answer = work('record', kind, subject, '--body', JSON.stringify(body), '--key', `${kind}:${subject}:${now}`);
@@ -70,7 +71,8 @@ export function sync({work, repos, now = Date.now(), say = console.error}) {
   };
   const one = (name, act) => { try { act(); } catch (error) { failures++; say(`github-sync ${name}: ${error.message}`); } };
   for (const repo of repos?.length ? repos : held.repos.map(r => r.repo)) one(repo, () => {
-    const listed = gh('pr', 'list', '--repo', repo, '--state', 'open', '--limit', '500', '--json', 'number,headRefName,headRefOid,body,mergeable,statusCheckRollup');
+    // A renamed repository takes no new pull request; the ones already held are still followed until merged or closed.
+    const listed = renamed.has(repo) ? [] : gh('pr', 'list', '--repo', repo, '--state', 'open', '--limit', '500', '--json', 'number,headRefName,headRefOid,body,mergeable,statusCheckRollup');
     for (const pr of listed) one(`${repo}#${pr.number}`, () => {
       const subject = `pr:${repo}#${pr.number}`, known = open.get(subject);
       const ci = ciOf(repo, pr, known, now), author = maker(pr);

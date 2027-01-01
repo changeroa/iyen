@@ -235,6 +235,17 @@ systemctl --user restart workd && systemctl --user is-active workd          # or
 launchctl kickstart -k "gui/$(id -u)/com.iyen.dori.workd" && launchctl list | grep com.iyen.dori.workd   # 맥미니: 첫 칸에 PID
 ```
 
+007은 저장소 이름이 바뀐 것을 적는 것이에요(IYEN-398). `repo_policy`에 `renamed_to` 칸을 더하고, `IYENTeam/memoryown` 줄이 있으면 `changeroa/spdy.ai`를 CI 필수로 더해요. 코드보다 먼저 넣고, 넣은 뒤 두 줄이 나오는지 봐요. 안 나오면 옛 줄이 없던 것이에요.
+
+```sh
+db -q -f - < sql/upgrade/007-repo-rename.sql
+db -c "SELECT * FROM work.repo_policy WHERE repo ~ 'memoryown|spdy'"
+# 되돌리기: 코드(동기화와 workd)를 먼저 되돌린 뒤. changeroa/spdy.ai의 PR이 적히기 전이면 그 줄도 지워요
+db -c "ALTER TABLE work.repo_policy DROP COLUMN renamed_to; DELETE FROM work.repo_policy WHERE repo = 'changeroa/spdy.ai'"
+```
+
+저장소 이름이 또 바뀌면 `repo_policy`에 새 이름 줄을 더하고 옛 줄의 `renamed_to`에 새 이름을 적어요. 그 저장소를 가리키는 `deploy_target`의 `repo`와 걸려 있는 `merge:<옛 이름>` 보류도 새 이름으로 옮겨요.
+
 ## 시험
 
 ```sh

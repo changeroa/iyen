@@ -87,7 +87,7 @@ export function createCommands({cfg, dir, db, spool, write}) {
     },
     /** What the GitHub sync starts from: the repositories with a policy, and the pull requests the database holds as open. */
     async changes() {
-      const repos = await ask('SELECT repo, ci_required FROM work.repo_policy ORDER BY repo', []);
+      const repos = await ask('SELECT repo, ci_required, renamed_to FROM work.repo_policy ORDER BY repo', []);
       const open = await ask('SELECT change_id, repo, head_sha, head_at, ci, ci_sha, author FROM work.change WHERE merged_at IS NULL AND closed_at IS NULL', []);
       return {repos, open: open.map(row => ({...row, head_at: row.head_at.toISOString()}))};
     },
