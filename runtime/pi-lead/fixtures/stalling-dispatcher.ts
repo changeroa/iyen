@@ -1,12 +1,13 @@
 // The real dispatcher with the real watch, as a process of its own that a test may lose. Once, or every time with
 // `mode.always`, the named stage does not return: before its call goes out, or after it has answered.
 import { existsSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createDispatcher } from "../../lead-dispatcher.mjs";
 import { createTickWatch } from "../../tick-watch.mjs";
 
 const [dir, plan] = process.argv.slice(2);
-const { stage, sync, after, always, nth = 1, limitMs, batch, slack } = JSON.parse(plan);
+const { stage, sync, late, after, always, nth = 1, limitMs, batch, slack } = JSON.parse(plan);
 const used = join(dir, "stalled-once");
 const watch = createTickWatch({ limitMs });
 let calls = 0;
@@ -21,6 +22,8 @@ function hang(): Promise<never> {
 
 const wrapped = (name: string, fn: () => unknown) => () => {
   if (name !== stage || (!always && (existsSync(used) || ++calls !== nth))) return fn();
+  // `late`: only once the work has waited on something, as reading a file or taking a lock makes it.
+  if (late) return readFile(import.meta.filename).then(hang);
   return after ? Promise.resolve(fn()).then(hang) : hang();
 };
 const stalling = {

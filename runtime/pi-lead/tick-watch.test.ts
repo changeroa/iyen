@@ -98,6 +98,8 @@ for (const stage of STAGES)
       assert.equal(stall.stage, stage);
       assert.ok(stall.elapsedMs >= LIMIT && Date.parse(stall.at));
       assert.deepEqual(f.run.exits, survives ? [] : ["SIGKILL"]);
+      // The log line comes before the notice is saved.
+      if (survives) await until(`notice\n${f.run.output}`, () => notices(f.dir).length > 0);
       assert.equal(notices(f.dir).length, survives ? 1 : 0);
       assert.ok(!f.run.output.includes("body of"));
       assert.equal(f.count("1"), 1);
@@ -120,6 +122,19 @@ for (const stage of ASIDE)
       assert.equal(f.count("2"), 1);
       if (!sync) assert.deepEqual(f.run.exits, []);
     });
+
+for (const stage of ASIDE)
+  test(`an event loop that ${stage} blocks after it has waited is put down to ${stage}`, async (t) => {
+    const f = await setup(t, { stage, sync: true, late: true });
+    if (stage === "alert") saveBlocked(f.dir);
+    f.start();
+    await until(`stall\n${f.run.output}`, () => existsSync(join(f.dir, "stalled-once")));
+    f.add("1");
+    await f.submitted("1");
+    assert.deepEqual(f.stalls().map((stall) => stall.stage), [stage]);
+    assert.deepEqual(f.run.exits, ["SIGKILL"]);
+    assert.equal(f.count("1"), 1);
+  });
 
 test("a stall is told once, also by the next process", async (t) => {
   const f = await setup(t, { stage: "wakes", always: true });
