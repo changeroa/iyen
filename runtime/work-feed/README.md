@@ -45,6 +45,14 @@
 
 설정을 바꾸면 `launchctl kickstart -k "gui/$(id -u)/com.iyen.dori.work-feed"`나 `systemctl --user restart work-feed`로 다시 띄웁니다.
 
+### hc 창 상태
+
+창 상태는 IYEN-410의 표와 뷰를 읽으므로 DB에 `server/sql/upgrade/006-window.sql`이 먼저 적용돼 있어야 합니다. 받는 쪽도 먼저 배포합니다. 옛 받는 쪽은 새 칸과 `window` 행을 422로 거절합니다.
+
+`run`에는 `window_id`, `window_link`를, `window` 행에는 `window_id`, `node_id`, `state`, `reason`, `observed_at`, `tried_at`만 보냅니다. `work sessions`가 보는 실행(끝나지 않은 것, 열린 업무의 마지막 것)에 이어진 창만 보냅니다. 창 주소, 생성 시각, 라벨의 실행 목록은 보내지 않습니다. 창을 찾지 못한 실행(`unresolved`)의 조회 실패 이유는 보내지 않습니다.
+
+창 관측 시각은 30초마다 바뀌므로 보내는 창 하나가 받는 쪽에 하루 약 2,900번 씁니다. D1 무료 쓰기 한도(하루 100,000행)를 넘지 않는지, 켜기 전에 `work sessions --json --all`에서 창 수를 세어 확인합니다.
+
 ## 끄기
 
 `launchctl bootout "gui/$(id -u)/com.iyen.dori.work-feed"`나 `systemctl --user disable --now work-feed`를 하고 `~/.work/feed.json`을 지웁니다. DB와 다른 프로그램에는 영향이 없습니다. 받는 쪽은 5분 뒤 `stale`이 됩니다.

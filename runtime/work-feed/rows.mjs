@@ -12,9 +12,14 @@ const TABLES={
  obligation:{from:`${OBS} t`,
   fields:{ob_id:'id',root_id:'id',kind:'word',holder:'id',state:'word',ticket:'id',title:'title',opened_at:'time',started_at:'time',progress_at:'time',closed_at:'time',due_at:'time',wait_ob:'id',wait_decision:'id'},
   refs:['source_ref','report_to']},
- run:{from:`work.run t WHERE ended_at IS NULL OR ended_at>now()-interval '24 hours' OR run_id IN (
+ // The window link of IYEN-410, only for the runs work.sessions looks at. Another run has null: not observed.
+ run:{from:`(SELECT r.*,l.window_id,l.window_link FROM work.run r LEFT JOIN work.v_current_run c USING (run_id) LEFT JOIN work.v_window_link l ON l.run_id=c.run_id) t WHERE ended_at IS NULL OR ended_at>now()-interval '24 hours' OR run_id IN (
    SELECT DISTINCT ON (r.ob_id) r.run_id FROM work.run r JOIN work.obligation o USING (ob_id) WHERE o.state IN ('open','claimed_done') ORDER BY r.ob_id,r.started_at DESC,r.run_id DESC)`,
-  fields:{run_id:'id',kind:'word',actor_id:'id',ob_id:'id',node_id:'id',started_at:'time',last_seen_at:'time',progress_at:'time',ended_at:'time',quiet_until:'time',max_silence:'seconds',outcome:'word'}},
+  fields:{run_id:'id',kind:'word',actor_id:'id',ob_id:'id',node_id:'id',started_at:'time',last_seen_at:'time',progress_at:'time',ended_at:'time',quiet_until:'time',max_silence:'seconds',outcome:'word',window_id:'id',window_link:'word'}},
+ // Only windows a sent run is linked to: every scan moves the times of a row, and each row sent is a write there.
+ // address, born_ms and run_ids stay here.
+ window:{from:`work.window t WHERE window_id IN (SELECT l.window_id FROM work.v_current_run c JOIN work.v_window_link l USING (run_id))`,
+  fields:{window_id:'id',node_id:'id',state:'word',reason:'word',observed_at:'time',tried_at:'time'}},
  node:{from:'work.node t',fields:{node_id:'id',last_sync_at:'time',max_silence:'seconds'}},
  decision:{from:`work.decision t WHERE (answered_at IS NULL AND withdrawn_at IS NULL) OR answered_at>now()-interval '24 hours' OR withdrawn_at>now()-interval '24 hours'`,
   fields:{decision_id:'id',decider:'id',title:'title',asked_at:'time',answered_at:'time',withdrawn_at:'time',applied_at:'time'},

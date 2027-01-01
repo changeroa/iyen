@@ -235,3 +235,34 @@ test('a DB that is gone sends nothing, and the loop goes on by itself when it is
  assert.equal(h.receiver.rows('obligation').length,1);assert.ok(h.logs.filter(l=>l.startsWith('feed_failed')).length<=3);
  await h.admin.end();
 });
+
+test('hc windows: only those of runs looked at, the same values as work.sessions, and a failure removes nothing',{skip},async t=>{
+ const h=await world(t),started=new Date(Date.now()-600000).toISOString();
+ await h.put('node-b',['ob.open','ob:x','dev',ob()],['run.started','run:1','dev',{...lane,address:'node-b/t1',ob_id:'ob:x'},started],
+  ['run.started','run:2','dev',{...lane,address:'node-b/t2',ob_id:'ob:x'},started],['run.ended','run:2','dev',{outcome:'ok'},started]);
+ const born=Date.now()-700000,win=(address,status)=>({address,born_ms:born,status,run_ids:[]});
+ const observe=scan=>h.admin.query('SELECT work.observe($1,$2::jsonb)',['node-b',JSON.stringify({age_ms:0,...scan})]);
+ const sent=()=>({windows:h.receiver.rows('window'),runs:Object.fromEntries(h.receiver.rows('run').map(r=>[r.run_id,r]))});
+ await observe({windows:[win('t1','working'),win('t2','working'),win('t9','working')]});
+ await h.feed.round();
+ let {windows,runs}=sent();
+ assert.equal(windows.length,1);assert.deepEqual(Object.keys(windows[0]).sort(),['node_id','observed_at','reason','state','tried_at','window_id']);
+ assert.deepEqual([runs['run:1'].window_id,runs['run:1'].window_link],[windows[0].window_id,'linked']);
+ assert.deepEqual([runs['run:2'].window_id,runs['run:2'].window_link],[null,null]);
+ const [seen]=await h.admin.query("SELECT window_id,window_state,observed_at FROM work.sessions() WHERE run_id='run:1'");
+ assert.deepEqual([seen.window_id,seen.window_state,seen.observed_at.toISOString()],[windows[0].window_id,windows[0].state,windows[0].observed_at]);
+ // The same cases as the receiver judges, asked of the DB.
+ for(const c of JSON.parse(readFileSync(new URL('window-judgment.json',import.meta.url),'utf8'))){
+  await h.admin.query("UPDATE work.window SET state=$1,reason=$2,observed_at='2027-01-01T00:00:00Z'",[c.state,c.reason]);
+  const [row]=await h.admin.query("SELECT window_state FROM work.sessions($1) WHERE run_id='run:1'",[new Date(Date.parse('2027-01-01T00:00:00Z')+c.age*1000).toISOString()]);
+  assert.equal(row.window_state,c.current,c.name);
+ }
+ await observe({windows:[win('t1','working')]});
+ await observe({error:'timeout'});
+ await h.feed.round();
+ ({windows,runs}=sent());
+ assert.deepEqual([windows[0].state,windows[0].reason,runs['run:1'].window_link],['working','timeout','linked']);
+ await observe({windows:[]});
+ h.feed=h.start();await h.feed.round();
+ assert.deepEqual([sent().windows[0].state,sent().windows[0].reason],['gone',null]);
+});

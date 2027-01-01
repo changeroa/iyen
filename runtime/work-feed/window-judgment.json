@@ -1,0 +1,8 @@
+[
+ {"name":"179초","state":"working","reason":null,"age":179,"current":"working"},
+ {"name":"180초","state":"working","reason":null,"age":180,"current":"working"},
+ {"name":"181초","state":"working","reason":null,"age":181,"current":"unknown"},
+ {"name":"전송은 새것이나 관측이 오래됨","state":"working","reason":null,"age":3600,"current":"unknown"},
+ {"name":"실패 뒤 이전 성공값","state":"working","reason":"timeout","age":30,"current":"unknown"},
+ {"name":"창 없음","state":"gone","reason":null,"age":0,"current":"gone"}
+]
