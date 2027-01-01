@@ -172,7 +172,7 @@ test("a restart neither repeats an alert that went out nor loses an alarm", asyn
   assert.equal((await alarms.list()).find(({ id }) => id === later.id)?.state, "armed");
 });
 
-test("twenty messages and slow deliveries within the limit are not cut short", async (t) => {
+test("twenty messages within the limit are not cut short", async (t) => {
   const f = await setup(t, { limitMs: 10_000 });
   const ids = Array.from({ length: 20 }, (_, i) => String(i + 1));
   for (const id of ids) f.add(id);
