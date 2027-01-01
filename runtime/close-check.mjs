@@ -11,7 +11,7 @@ const ITEM='url number title updatedAt';
 const OPEN_ISSUES=`query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){
  issues(states:OPEN,first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{${ITEM}}}}}`;
 const OPEN_PULLS=`query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){defaultBranchRef{name}
- pullRequests(states:OPEN,first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{${ITEM} headRefOid closingIssuesReferences(first:20){nodes{url}}}}}}`;
+ pullRequests(states:OPEN,first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{${ITEM} body headRefOid closingIssuesReferences(first:20){nodes{url}}}}}}`;
 
 async function pages(github,query,repo,field){
  const [owner,name]=repo.split('/');
@@ -51,6 +51,11 @@ export async function ticketsByUrl(urls,linear){
  }
  return map;
 }
+
+// The issues a pull request body names, by URL or as owner/repo#n. Such a pull request is linked to them without Closes.
+const NAMED=/(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/|(?<![\w./-])([\w.-]+\/[\w.-]+)#)(\d+)/g;
+const linkedUrls=pull=>[pull.url,...pull.closingIssuesReferences.nodes.map(n=>n.url),
+ ...[...(pull.body??'').matchAll(NAMED)].map(([,a,b,n])=>`https://github.com/${a??b}/issues/${n}`)];
 
 const FINISHED=new Set(['Done','Canceled']);
 const finished=t=>FINISHED.has(t.state?.name);
@@ -118,16 +123,20 @@ export async function closeTargets({repos=cleanupRepos(),github=ghGraphql,linear
  for(const pull of pulls.filter(p=>marked.has(p.url)))add(pull,{reason:"제목에 '닫을 예정'이 적힌 테스트 PR",evidence:[pull.url]});
  let byUrl;
  try{
-  byUrl=await ticketsByUrl([...new Set([...issues.map(i=>i.url),...pulls.flatMap(p=>[p.url,...p.closingIssuesReferences.nodes.map(n=>n.url)])])],linear);
+  byUrl=await ticketsByUrl([...new Set([...issues.map(i=>i.url),...pulls.flatMap(linkedUrls)])],linear);
  }catch(e){return {targets,failures:[...failures,{what:'Linear',error:e.message}]};}
  for(const issue of issues){
   try{const found=await judgeIssue(issue,unique(byUrl.get(issue.url)),{github,linear});if(found)add(issue,found);}
   catch(e){failures.push({what:issue.url,error:e.message});}
  }
  for(const pull of pulls.filter(p=>!marked.has(p.url))){
-  const owners=unique([pull.url,...pull.closingIssuesReferences.nodes.map(n=>n.url)].flatMap(u=>byUrl.get(u)??[]));
+  const owners=unique(linkedUrls(pull).flatMap(u=>byUrl.get(u)??[]));
   if(!owners.some(canceled)||!owners.every(finished))continue;
   try{
+   // "남은 일:" on any ticket that is not canceled keeps it: nothing arrived here to date the comments from.
+   let left=false;
+   for(const ticket of owners)left||=await hasWorkLeft(ticket,1,linear);
+   if(left)continue;
    if(!await reusedBy(pull.url,owners,linear))add(pull,{reason:`취소한 티켓 ${label(owners.filter(canceled))}의 열린 PR`,evidence:owners.map(t=>t.url)});
   }catch(e){failures.push({what:pull.url,error:e.message});}
  }

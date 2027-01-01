@@ -50,6 +50,15 @@ test('tells the open issue of a Done or Canceled ticket, and the open pull reque
  assert.deepEqual(await urls({pulls:[openPr(5)],tickets:{[pullUrl(5)]:[ticket('IYEN-1','Done')]}}),[]);
 });
 
+test('a Canceled ticket reaches the open pull request that only names its issue, open or already closed',async()=>{
+ const tickets={[issueUrl(1)]:[ticket('IYEN-1','Canceled')]};
+ for(const body of ['이슈 '+issueUrl(1),'o/r#1 의 첫 PR']){
+  assert.deepEqual(await urls({issues:[openIssue(1)],pulls:[openPr(2,{body})],tickets}),[issueUrl(1),pullUrl(2)]);
+  assert.deepEqual(await urls({pulls:[openPr(2,{body})],tickets}),[pullUrl(2)]);
+ }
+ assert.deepEqual(await urls({pulls:[openPr(2,{body:issueUrl(10)})],tickets}),[]);
+});
+
 test("tells an open test pull request marked '닫을 예정'",async()=>{
  assert.deepEqual(await urls({pulls:[openPr(5,{title:'시험 (닫을 예정)'})]}),[pullUrl(5)]);
 });
@@ -71,6 +80,14 @@ test('exception: 남은 일 on a ticket that is not Canceled',async()=>{
  const world=state=>({issues:[openIssue(1)],linked:{1:[pr(2)]},tickets:{[issueUrl(1)]:[ticket('IYEN-1',state)]},comments});
  assert.deepEqual(await urls(world('In Progress')),[]);
  assert.deepEqual(await urls(world('Canceled')),[issueUrl(1)]);
+});
+
+test('exception: 남은 일 on a Done ticket keeps the pull request it shares with a Canceled one',async()=>{
+ const pulls=[openPr(5)];
+ const world=(extra,comments)=>({pulls,comments,tickets:{[pullUrl(5)]:[ticket('IYEN-1','Canceled'),ticket('IYEN-2','Done',extra)]}});
+ assert.deepEqual(await urls(world({description:'남은 일: 기준 3'})),[]);
+ assert.deepEqual(await urls(world({completedAt:FRESH},{'IYEN-2':[{body:'남은 일: 기준 3',createdAt:OLD}]})),[]);
+ assert.deepEqual(await urls(world({description:'남은 일: 없음'})),[pullUrl(5)]);
 });
 
 test('a failed read is a failure, not an empty result',async()=>{
