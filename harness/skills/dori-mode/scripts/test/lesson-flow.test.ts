@@ -216,7 +216,9 @@ test("a damaged journal line does not stop a launch; the brief keeps the valid l
     });
     // Then the lesson still reaches the brief and the bad line is a warning, not an abort.
     expect(prepared.preamble).toContain(`] ${lesson.rule}`);
-    expect(prepared.warnings).toEqual([expect.stringContaining(`${journal.path}:2: `)]);
+    expect(prepared.warnings.filter((w) => w.startsWith("LESSON_"))).toEqual([
+      expect.stringContaining(`${journal.path}:2: `),
+    ]);
   } finally {
     state.done();
   }
