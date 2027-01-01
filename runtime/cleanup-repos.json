@@ -1,5 +1,6 @@
 {
-  "_doc": "Repositories whose open issues and pull requests are checked (close-check.mjs, cleanup-weekly.mjs): the role bots' three and those the lead's lanes made. Same list the 07:00 board job used, plus changeroa/spdy.ai.",
+  "_doc": "Repositories whose open issues and pull requests are checked (close-check.mjs, cleanup-weekly.mjs): the role bots' three and those the lead's lanes made. Same list the 07:00 board job used, plus changeroa/spdy.ai. readAs: repositories read as another logged-in gh account.",
+  "readAs": {"changeroa/philopont": "changeroa", "changeroa/youtube-automation": "changeroa"},
   "repos": [
     "IYENTeam/skillar",
     "IYENTeam/healine",

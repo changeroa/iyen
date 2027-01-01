@@ -3,7 +3,7 @@
 // "nothing to close".
 import {readFileSync} from 'node:fs';
 import {readGql} from './linear-decisions.mjs';
-import {all,COMMENTS,ghGraphql,HISTORY,landed,linkedWork,sentBack,workLeft} from './merged-check.mjs';
+import {all,COMMENTS,ghGraphql,landed,linkedWork,workLeft} from './merged-check.mjs';
 
 export const cleanupRepos=()=>JSON.parse(readFileSync(new URL('./cleanup-repos.json',import.meta.url),'utf8')).repos;
 
@@ -95,9 +95,9 @@ async function hasWorkLeft(ticket,since,linear){
 
 // What one open issue is, or null when it stays open.
 async function judgeIssue(issue,owners,{github,linear}){
- const open=owners.filter(t=>!finished(t)),done=owners.filter(finished);
- // Another unfinished ticket uses it.
- if(done.length&&open.length||open.length>1)return null;
+ // An issue with a ticket waits until every ticket on it is Done or Canceled, however far its pull requests are.
+ // A ticket may carry only the pull request, so without one on the issue those on its pull requests count.
+ if(!owners.every(finished))return null;
  const pulls=await linkedWork({attachments:{nodes:[{url:issue.url}]}},github);
  const merged=pulls.filter(p=>p.state==='MERGED');
  let last=0,arrived=merged.length>0&&!pulls.some(p=>p.state==='OPEN');
@@ -105,15 +105,17 @@ async function judgeIssue(issue,owners,{github,linear}){
   const at=await landed(pull,github);
   if(at===null)arrived=false;else last=Math.max(last,at);
  }
- if(!done.length&&!arrived)return null;
+ if(!owners.length){
+  if(!arrived)return null;
+  owners=unique([...(await ticketsByUrl(pulls.map(p=>p.url),linear)).values()].flat());
+  if(!owners.every(finished))return null;
+ }
  if(await reusedBy(issue.url,owners,linear))return null;
  for(const ticket of owners)if(await hasWorkLeft(ticket,last,linear))return null;
- // Sent back to fix a missing requirement: the fix has not arrived yet. Canceled tickets are never in this state.
- for(const ticket of open)if(last<=sentBack(await all(linear,HISTORY,'history',ticket.identifier)))return null;
  const dropped=pulls.filter(p=>p.state==='CLOSED');
- const reason=done.length?`끝난 티켓 ${label(done)}의 열린 이슈`
+ const reason=owners.length?`끝난 티켓 ${label(owners)}의 열린 이슈`
   :'연결 PR이 모두 병합된 열린 이슈'+(dropped.length?' (병합 없이 닫힌 PR 있음, 대체·폐기 기록 확인)':'');
- return {reason,evidence:[...done.map(t=>t.url),...[...merged,...dropped].map(p=>p.url)]};
+ return {reason,evidence:[...owners.map(t=>t.url),...[...merged,...dropped].map(p=>p.url)]};
 }
 
 export async function closeTargets({repos=cleanupRepos(),github=ghGraphql,linear=readGql,items}={}){
