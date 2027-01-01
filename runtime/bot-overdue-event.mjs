@@ -8,3 +8,13 @@ export function enqueueFindings(findings, {config, dir} = {}) {
  enqueue({source: 'overdue', id, owner: true, config, text: '[OVERDUE] 봇 확인 필요\n' + findings.map(({line}) => line).join('\n')}, dir);
  return id;
 }
+
+// IYEN-459: oracle-1's policy sync writes a line to alerts.jsonl after an hour without installing, and again every three
+// hours. Each line has its own id, so each one is delivered once.
+export function policySyncFindings(jsonl, now = Date.now()) {
+ return jsonl.split('\n').flatMap(line => {
+  let a;
+  try { a = JSON.parse(line); } catch { return []; }
+  return a?.to === 'iyen' && a.kind === 'policy_sync' && now - a.ts < 6 * 3600e3 ? [{key: `P${a.id}`, line: `POLICY_SYNC ${a.reason}`}] : [];
+ });
+}

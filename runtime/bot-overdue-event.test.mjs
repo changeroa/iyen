@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {enqueueFindings} from './bot-overdue-event.mjs';
+import {enqueueFindings, policySyncFindings} from './bot-overdue-event.mjs';
 import {activeContext, list, readEvent, save} from './inbox.mjs';
 import {instructions} from './inbox-prompts.mjs';
 import {enqueueWake} from './pi-lead/wake-store.ts';
@@ -58,4 +58,11 @@ test('the lead may read and answer in Slack on an overdue notice and on its own 
   assert.equal(activeContext('slack', config, id).owner, true, id);
   assert.match(instructions(readEvent(dir, id), '/item'), new RegExp('For Slack use .*--event ' + id), id);
  }
+});
+
+test('each policy sync line of the last six hours is its own finding', () => {
+ const now = 1e12;
+ const line = (id, ts, kind = 'policy_sync') => JSON.stringify({ts, to: 'iyen', kind, id, reason: `밀림 ${id}`});
+ const text = [line('a', now - 7 * 3600e3), line('b', now - 3 * 3600e3), 'broken', line('c', now), line('d', now, 'capped')].join('\n');
+ assert.deepEqual(policySyncFindings(text, now), [{key: 'Pb', line: 'POLICY_SYNC 밀림 b'}, {key: 'Pc', line: 'POLICY_SYNC 밀림 c'}]);
 });
