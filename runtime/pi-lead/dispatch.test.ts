@@ -17,7 +17,7 @@ const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const MIN = 60_000;
 const iso = (minute: number) => new Date(T0 + minute * MIN).toISOString();
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, extra: object = {}) {
   const dir = await mkdtemp(join(tmpdir(), "pi-dispatch-"));
   const log: string[] = [];
   const alerts: string[] = [];
@@ -32,12 +32,15 @@ async function setup(t: TestContext) {
     await rm(dir, { recursive: true, force: true });
   });
   const clock = { now: T0 };
-  const tick = createDispatcher({
-    dir,
-    cfg: { leadPane: "lead", leadTransport: "pi", alertsEnabled: true },
-    clock: () => clock.now,
-    alert: async (info: { id: string; reason: string }) => void alerts.push(`${info.reason} ${info.id}`),
-  });
+  const dispatcher = (link?: object) =>
+    createDispatcher({
+      dir,
+      cfg: { leadPane: "lead", leadTransport: "pi", alertsEnabled: true, ...extra },
+      clock: () => clock.now,
+      alert: async (info: { id: string; reason: string }) => void alerts.push(`${info.reason} ${info.id}`),
+      ...(link ? { link } : {}),
+    });
+  let tick = dispatcher();
   return {
     dir,
     log,
@@ -69,6 +72,21 @@ async function setup(t: TestContext) {
         busy = false;
         log.push(...queue.splice(0));
       },
+    },
+    /** A new dispatcher process, which remembers only what is on disk. */
+    restart: () => {
+      tick = dispatcher();
+    },
+    /** The process ends while the item is on its way: nothing after the request is written down. */
+    async cutShort(minutes: number) {
+      clock.now = T0 + minutes * MIN;
+      const cut = dispatcher({
+        state: async () => "idle",
+        deliver: async () => {
+          throw new Error("killed");
+        },
+      });
+      await assert.rejects(cut(), /killed/);
     },
     add: (id: string, owner = true) =>
       enqueue({ source: "slack", id, owner, text: `text ${id}`, at: new Date(T0).toISOString() }, dir),
@@ -289,6 +307,41 @@ test("a message logged just before a crash is raised with the next lead, also wh
   await h.at(2);
   await h.at(3);
   assert.deepEqual([h.count("1"), h.reminders("1")], [1, 1]);
+});
+
+for (const batch of [false, true])
+  test(`an alert that went out is not sent again after a restart during ${batch ? "a batch" : "a"} delivery`, async (t) => {
+    const h = await setup(t, { batch });
+    const ids = batch ? ["1", "2"] : ["1"];
+    for (const id of ids) h.add(id, !batch);
+    await h.at(0);
+    await h.at(11);
+    assert.deepEqual(h.alerts, ["lead_missing slack-1"]);
+    await h.lead.start();
+    await h.cutShort(12);
+    assert.equal(h.status("1"), "dispatching");
+    assert.ok(readEvent(h.dir, "slack-1").alertedAt);
+    await h.lead.crash();
+    h.restart();
+    await h.at(13);
+    await h.at(30);
+    assert.deepEqual(h.alerts, ["lead_missing slack-1"]);
+    await h.lead.start();
+    await h.at(31);
+    await h.at(32);
+    for (const id of ids) assert.equal(h.status(id), "submitted");
+    assert.equal(readEvent(h.dir, "slack-1").alertedAt, undefined);
+  });
+
+test("a restart does not repeat the alert that Claude calls fail", async (t) => {
+  const h = await setup(t);
+  await h.lead.start();
+  await writeFile(haltPath(h.dir), JSON.stringify({ at: iso(0), since: iso(0), reason: "limit", failures: 1 }));
+  await h.at(5);
+  h.restart();
+  await h.at(6);
+  await h.at(15);
+  assert.deepEqual(h.alerts, ["lead_halted lead-halt"]);
 });
 
 test("while Claude calls fail items are held, the owner hears why once, and work goes on when a call works", async (t) => {

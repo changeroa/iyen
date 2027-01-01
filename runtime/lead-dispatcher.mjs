@@ -153,13 +153,13 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   await writeFile(prompt,text,{mode:0o600});
   // The session holds the item once; every later delivery is a reminder with a number of its own.
   const attempt=(e.redispatchCount??0)+(e.owed?.count??0)*(MAX_REDISPATCH+1);
-  const sending={...e,status:'dispatching',steered:e.steered||others.length>0,batchId:undefined,epoch:holder?.epoch,alertedAt:undefined,blockedAlertedAt:undefined};
+  const sending={...e,status:'dispatching',steered:e.steered||others.length>0,batchId:undefined,epoch:holder?.epoch,blockedAlertedAt:undefined};
   save(dir,sending);
   const answer=holder?await link.deliver({eventId:e.eventId,epoch:holder.epoch,text,
    ...(e.restarted||attempt?{reminder:{attempt,text:reminder(e,prompt)}}:{})}):'missing';
   // Without an answer, an item the lead may already have stays with it: the next lead then gets it marked as restarted.
   // An item that still has no lead keeps the mark of its alert, or the next process would send it again.
-  const next=answer==='persisted'?{...sending,status:'submitted',submittedAt:new Date(now).toISOString()}:
+  const next=answer==='persisted'?{...sending,status:'submitted',submittedAt:new Date(now).toISOString(),alertedAt:undefined}:
    answer==='queued'?sending:{...(e.status==='dispatching'?e:{...e,status:'pending'}),alertedAt:e.alertedAt};
   save(dir,next);
   void noteHanded([next],dir);
@@ -233,7 +233,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   const again=items[0].status==='dispatching',batchId=again?items[0].batchId:'batch-'+now+'-'+randomUUID().slice(0,8);
   const holder=link?await readLease(dir):null,text=batchText(batchId,items,dir),at=new Date(now).toISOString();
   for(const e of items)await writeFile(itemPath(dir,e.eventId)+'.prompt.txt',instructions(e,itemPath(dir,e.eventId),past(e)),{mode:0o600});
-  const sending=items.map(e=>({...e,status:'dispatching',steered:false,batchId,epoch:holder?.epoch,alertedAt:undefined,blockedAlertedAt:undefined}));
+  const sending=items.map(e=>({...e,status:'dispatching',steered:false,batchId,epoch:holder?.epoch,blockedAlertedAt:undefined,...(link?{}:{alertedAt:undefined})}));
   for(const e of sending)save(dir,e);
   await publish([...held,...others,...sending]);
   let answer='missing';
@@ -245,7 +245,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
    else answer=await deliver(paneId,'Read '+prompt+' and follow its event instructions.',{queueWhileBusy:false,submitLeftover:false}).catch(()=>'failed');
   }
   const given=link?answer==='persisted':['queued','delivered'].includes(answer);
-  const next=sending.map((e,i)=>given?{...e,status:'submitted',submittedAt:at}:link&&(answer==='queued'||again)?{...e,alertedAt:items[i].alertedAt}:
+  const next=sending.map((e,i)=>given?{...e,status:'submitted',submittedAt:at,alertedAt:undefined}:link&&(answer==='queued'||again)?{...e,alertedAt:items[i].alertedAt}:
    link||answer==='busy'?{...items[i],status:'pending'}:{...e,status:'blocked',reason:'ambiguous_submission'});
   for(const e of next)save(dir,e);
   void noteHanded(next,dir);
