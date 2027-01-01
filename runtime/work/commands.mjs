@@ -92,6 +92,11 @@ export function createCommands({cfg, dir, db, spool, write}) {
       return {repos, open: open.map(row => ({...row, head_at: row.head_at.toISOString()}))};
     },
     free: async ({place, token}) => ({ok: (await ask('SELECT work.lease_release($1, $2) AS ok', [place, token]))[0].ok}),
+    async sessions() {
+      const rows = await ask('SELECT clock_timestamp() AS judged_at', []);
+      const [{judged_at}] = rows;
+      return {judged_at: judged_at.toISOString(), rows: await ask('SELECT * FROM work.sessions($1)', [judged_at])};
+    },
     async gate({change, sha}) {
       const [{blockers}] = await ask('SELECT work.merge_blockers($1, $2) AS blockers', [change, sha]);
       return {ok: blockers.length === 0, blockers};

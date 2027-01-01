@@ -110,7 +110,7 @@ def admin(sql, db='work'):
 show = {k: admin(f'SHOW {k}', 'postgres') for k in ('data_checksums', 'synchronous_commit', 'wal_level', 'max_connections', 'ssl', 'server_version')}
 ok('설정: 체크섬, 동기 커밋, replica, 60개', (show['data_checksums'], show['synchronous_commit'], show['wal_level'], show['max_connections'], show['ssl']) == ('on', 'on', 'replica', '60', 'on'), show)
 r = run(SRV / 'bin/install-schema.sh', check=True)
-ok('표 23개가 올라간다', '표 23개' in r.stdout, r.stdout)
+ok('표 25개가 올라간다', '표 25개' in r.stdout, r.stdout)
 r = run(SRV / 'bin/install-schema.sh')
 ok('두 번 올리면 아무것도 바꾸지 않고 멈춘다', r.returncode and '이미' in r.stderr, r.stderr)
 
@@ -262,7 +262,7 @@ with Receiver():
     ok('날마다 받는 전체 백업이 하나 더 쌓인다', r.returncode == 0 and len(bases()) == 2, r.stderr)
     more(500)
     r, d = drill()
-    ok('되살리기 연습: 전날 백업과 변경 기록으로 되살린 표 23개의 건수가 원본과 같다', d['ok'] and d['base'] == yesterday.name and len(d['counts']) == 23 and d['counts']['obligation'] == 1000, {k: d[k] for k in ('ok', 'base', 'restore_ms', 'total_ms', 'detail')} | {'event': d['counts']['event'], 'obligation': d['counts']['obligation']})
+    ok('되살리기 연습: 전날 백업과 변경 기록으로 되살린 표 25개의 건수가 원본과 같다', d['ok'] and d['base'] == yesterday.name and len(d['counts']) == 25 and d['counts']['obligation'] == 1000, {k: d[k] for k in ('ok', 'base', 'restore_ms', 'total_ms', 'detail')} | {'event': d['counts']['event'], 'obligation': d['counts']['obligation']})
     ok('연습 결과가 schedule에 적히고 임시 DB는 지워진다', not recorded('restore-drill').startswith('-') and not (HOME / 'drill').exists(), recorded('restore-drill'))
 
     # 쓰는 중에도 정확한가, 다르면 정말 실패하나

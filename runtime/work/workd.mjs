@@ -13,7 +13,10 @@ import {who} from './events.mjs';
 import {createLanes} from './lanes.mjs';
 import {scanInbox} from './scan.mjs';
 import {Spool} from './spool.mjs';
+import {scanWindows} from './windows.mjs';
 
+/** The machines whose terminals are watched (IYEN-410). config.json `windows` overrides it. */
+const WATCHED = ['oracle-1', 'mac-mini', 'jomarchy'];
 const BATCH = 200, MINUTE = 60_000, OFFLINE_ALERT_MS = 5 * MINUTE, MAX_REQUEST = 1024 * 1024, LOOK_BACK_MS = 21 * 24 * 60 * MINUTE;
 /** The files of other programs that are read again: the inboxes and the lane records. */
 export function sources(cfg) {
@@ -24,7 +27,7 @@ export function sources(cfg) {
     turns: home(cfg.turns ?? '~/roles/metrics/turns.jsonl'),
   };
 }
-export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')), connect = connectDb, laneState, backoff = 1000, catchUpMs = 5 * MINUTE, intakeMs = 10_000, minuteMs = MINUTE} = {}) {
+export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')), connect = connectDb, laneState, backoff = 1000, catchUpMs = 5 * MINUTE, intakeMs = 10_000, minuteMs = MINUTE, windowsMs = MINUTE / 2, scan = scanWindows} = {}) {
   const {node, actor} = who(cfg);
   if (!/^[a-z0-9-]{2,40}$/.test(node)) throw new Error('config_node_required');
   mkdirSync(dir, {recursive: true, mode: 0o700});
@@ -155,6 +158,13 @@ export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSyn
     const schedules = await db.query("SELECT schedule_id, title, next_due_at + grace AS late_at FROM work.schedule WHERE node_id = $1 AND disabled_at IS NULL AND next_due_at < now() + interval '24 hours'", [node]);
     spool.set('open_copy', {at: new Date().toISOString(), rows, schedules});
   }
+  // What the terminals are doing is a picture of now, not a fact of the ledger: what cannot be sent is dropped.
+  async function windows() {
+    if (!db.connected()) return;
+    const started = Date.now(), seen = await scan({hc: cfg.hc});
+    if (!db.connected()) return;
+    await db.query('SELECT work.observe($1, $2::jsonb)', [node, JSON.stringify({...seen, age_ms: Date.now() - started})]);
+  }
   const every = (name, fn, ms) => {
     const run = async () => {
       try { if (!disabled(dir)) await fn(); } catch (error) { console.error(name + '_failed ' + error.message); }
@@ -204,7 +214,7 @@ export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSyn
   });
 
   return {
-    spool, handle, flush, intake, catchUp, minute, write,
+    spool, handle, flush, intake, catchUp, minute, windows, write,
     get connected() { return db.connected(); },
     get halted() { return halted; },
     async start() {
@@ -216,6 +226,7 @@ export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSyn
       void every('intake', intake, intakeMs);
       void every('catch_up', catchUp, catchUpMs);
       void every('minute', minute, minuteMs);
+      if (cfg.windows ?? WATCHED.includes(node)) void every('windows', windows, windowsMs);
       void every('prune', () => spool.prune(), 24 * 60 * MINUTE);
       console.log(`WORKD ${node} last=${spool.last()} pending=${spool.pending()}`);
     },
