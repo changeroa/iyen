@@ -193,12 +193,21 @@ confirmed_post() {
   [ -n "$SENT" ] || fail "JOB_FAILED: policy Slack message ts missing"
   log "ok: confirmed Slack publication ts=$SENT"
 }
+# Urgent lines of the policy review reach the lead inbox on their own: before the gate and any Slack post, and again after
+# a failed write on every later run. A line still queued at the end fails the run.
+URGENT=$STATE/$JOB.urgent.json URGENT_FAILED=
+urgent_flush() {
+  URGENT_FAILED=
+  "$NODE_BIN" "$LIB/policy-review-urgent.mjs" "$URGENT" 2>>"$RUN.log" || URGENT_FAILED=1
+}
+urgent_check() { [ -z "$URGENT_FAILED" ] || fail "JOB_FAILED: urgent_inbox_write_failed"; }
 prune_logs() {
   ls -1t "$LOGD" | grep -v '^run.log$' | tail -n +181 | while read -r f; do rm -f "$LOGD/$f"; done
 }
+if [ -z "$DRY" ] && [ -e "$URGENT" ]; then urgent_flush; fi
 if [ "$CONFIRM_SLACK" = 1 ] && [ -z "$DRY" ]; then
   [ -n "$TARGET" ] && [ -z "$THREAD" ] || fail "JOB_FAILED: policy Slack target configuration invalid"
-  if [ -e "$OUTBOX" ]; then confirmed_post; prune_logs; exit 0; fi
+  if [ -e "$OUTBOX" ]; then confirmed_post; urgent_check; prune_logs; exit 0; fi
   [ "$FORCE" != --force ] && [ -x "$JD/gate" ] || fail "JOB_FAILED: policy publication requires its gate"
 fi
 if [ -x "$JD/gate" ] && [ "$FORCE" != "--force" ]; then
@@ -208,6 +217,7 @@ if [ -x "$JD/gate" ] && [ "$FORCE" != "--force" ]; then
   if [ $rc -eq 10 ] && [ -n "$DRY" ]; then CONTEXT= rc=0; fi
   if [ $rc -eq 10 ]; then
     if [ -f "$GATE_PENDING" ]; then mv "$GATE_PENDING" "$GATE_STATE" || fail "gate state commit failed"; fi
+    urgent_check
     log "gate: skip"; [ -z "$REPLAY" ] || missed status "$REPLAY" done; record skip "gate said nothing to do"; rm -f "$RUN.log"; exit 0
   fi
   [ $rc -eq 0 ] || fail "gate exit $rc"
@@ -332,7 +342,9 @@ if [ -n "$DRY" ]; then
 fi
 if [ "$JOB" = policy-review-daily ]; then
   "$NODE_BIN" "$LIB/policy-review-report.mjs" "$POLICY_REVIEW_INPUT" "$POLICY_REVIEW_DRAFT" \
-    "$POLICY_REPORT" "$OUT" "$GATE_STATE" "$GATE_PENDING" "$POLICY_REVIEW_PO" 2>>"$RUN.log" || fail "JOB_FAILED: policy report finalization failed"
+    "$POLICY_REPORT" "$OUT" "$GATE_STATE" "$GATE_PENDING" "$POLICY_REVIEW_PO" "$URGENT" 2>>"$RUN.log"; rc=$?
+  [ ! -e "$URGENT" ] || urgent_flush
+  [ $rc -eq 0 ] || fail "JOB_FAILED: policy report finalization failed"
 fi
 # JOB_PARTIAL: deliver the rest of the output as usual, then alert like a failure.
 PARTIAL=
@@ -349,6 +361,7 @@ if [ -n "$TARGET" ] && [ -n "$BODY" ] && [ "$BODY" != NO_REPLY ]; then
   if [ "$CONFIRM_SLACK" = 1 ]; then
     [ -z "$PARTIAL" ] || fail "JOB_FAILED: partial policy report not published"
     confirmed_post "$OUT" "$GATE_PENDING"
+    urgent_check
     prune_logs
     [ -z "$BLOCKED" ] || fail "$BLOCKED"
     exit 0
@@ -379,6 +392,7 @@ elif [ "$REPLAY_MISSED" = 1 ] && [ -z "$REPLAY_QUEUE" ]; then
   # A successful manual run covers today's missed round. With a queue (slots), one success does not cover another slot.
   missed close-today "$TS" || fail "missed round status commit failed"
 fi
+urgent_check
 record ok "${TARGET:+to $TARGET}" "$SENT" || fail "job status commit failed"
 log "ok"
 # keep the newest ~60 runs per job (up to 3 files each)
