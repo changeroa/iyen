@@ -46,8 +46,10 @@ export function createLanes({cfg, dirs, spool, write, note, db, state = lane => 
   }
   /** Waits for the database: only it knows whether the work is still this lane's, or was given to someone else meanwhile. */
   async function close(lane, run) {
-    if (!db.connected() || spool.pending()) return;
-    const ob = obOf(run), [now] = await db.query(`SELECT r.outcome, o.state, o.holder, o.claimed_run, o.epoch::float8 AS epoch
+    // Only this lane's own unsent records hold it back: another lane's must not, or one lane closes per pass.
+    const ob = obOf(run), unsent = subject => spool.history(subject).some(e => !e.sent);
+    if (!db.connected() || unsent(ob) || unsent(run)) return;
+    const [now] = await db.query(`SELECT r.outcome, o.state, o.holder, o.claimed_run, o.epoch::float8 AS epoch
       FROM work.run r LEFT JOIN work.obligation o ON o.ob_id = r.ob_id WHERE r.run_id = $1`, [run]);
     if (!now) return;
     const mine = now.state === 'open' && now.holder === actor && [null, run].includes(now.claimed_run);
