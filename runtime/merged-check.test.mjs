@@ -40,8 +40,18 @@ test('IYEN-330: merged pull request and closed issue should be in 검수, with a
  assert.equal(await ready({},ticket([`${GH}/pull/363`])),true);
 });
 
-test('an open issue, an open pull request (also in another repository) or no merge keeps it out',async()=>{
- assert.equal(await ready({state:'OPEN'}),false);
+test('IYEN-273, 317, 420: an open issue does not keep merged work out, a 남은 일 line or an open pull request does',async()=>{
+ const open={state:'OPEN'};
+ assert.equal(await ready(open),true);
+ assert.equal(await ready(open,ticket([`${GH}/issues/362`])),true);
+ assert.equal(await ready(open,ticket(undefined,{description:'남은 일: 배포 확인'})),false);
+ assert.equal(await ready({...open,comments:[note('남은 일: 화면 PR','2026-12-30T11:00:00Z')]}),false);
+ assert.equal(await ready({...open,mentions:[mention({state:'OPEN',mergedAt:null})]}),false);
+ // A pull request that closes no issue counts too.
+ assert.equal(await ready({closes:[]},ticket([`${GH}/pull/363`])),true);
+});
+
+test('an open pull request (also in another repository) or no merge keeps it out',async()=>{
  assert.equal(await ready({mentions:[mention({state:'OPEN',mergedAt:null})]}),false);
  assert.equal(await ready({mentions:[mention({state:'OPEN',mergedAt:null},'Refs IYENTeam/skillar#362')]}),false);
  assert.equal(await ready({closing:[pr(363,{state:'CLOSED',mergedAt:null})],pulls:{363:pr(363,{state:'CLOSED',mergedAt:null})}}),false);

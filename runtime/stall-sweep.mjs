@@ -6,7 +6,7 @@ import {enqueue} from './inbox.mjs';
 // A `검수` ticket waits on observation, so quiet time says nothing there (IYEN-236): it is reported only when a role bot
 // mentioned in one of its attached threads has not posted for QUIET_MIN, stall-hold-until or not.
 // A ticket carrying the Linear `결정 대기` label waits on the owner and is skipped (contract v1, linear-decisions.mjs).
-// An In Progress ticket whose linked pull requests are merged and issues closed is reported once a day, whatever its
+// An In Progress ticket whose linked pull requests are all merged is reported once a day, open issue or not, whatever its
 // thread says, until it moves or a "남은 일:" line is written (IYEN-308, merged-check.mjs).
 // node stall-sweep.mjs [--dry-run]
 import {selectedConfigPath,config,secret,api,atomic,json} from './slack-common.mjs';
