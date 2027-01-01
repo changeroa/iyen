@@ -22,7 +22,7 @@ export const outboxPaths = (dir: string, key: string): Pick<Outbox, "tool" | "pa
 });
 
 /** One line per event: `report <time> <kind> <text>` or `claim-done <time> - <evidence>`, the last word in base64. */
-export const outboxScript = (key: string, path: string): string => `#!/bin/sh
+export const outboxScript = (key: string, path: string, closeAfterMin: number): string => `#!/bin/sh
 # Written by iyen launch for lane ${key}. What it records here is fetched by the lead's dori watch.
 set -eu
 key=${shellQuote(key)}
@@ -51,14 +51,18 @@ esac
 line="$cmd $(date -u +%Y-%m-%dT%H:%M:%SZ) $kind $(printf %s "$text" | base64 | tr -d '\\n')"
 printf '%s\\n' "$line" >> "$out"
 echo "RECORDED $key $cmd; the lead fetches it within a minute"
+if [ "$cmd" = claim-done ]; then
+  t=$(( ($(date -u +%s) + ${Math.round(closeAfterMin * 60)}) % 86400 ))
+  printf 'closes after %02d:%02dZ unless the lead objects; wait until then, an objection arrives here as [LEAD] not done.\\n' $((t / 3600)) $((t % 3600 / 60))
+fi
 `;
 
 /** Puts the script and an empty outbox on the lane's machine. */
-export const installOutbox = async (outbox: Outbox, key: string): Promise<void> => {
+export const installOutbox = async (outbox: Outbox, key: string, closeAfterMin: number): Promise<void> => {
   const on = outbox.on ? ["--on", outbox.on] : [];
   const write = 'umask 077; mkdir -p "$(dirname "$1")" && cat > "$1" && : > "$2"';
   const child = Bun.spawn([outbox.hc, "exec", "-i", ...on, "--", "sh", "-c", write, "sh", outbox.tool, outbox.path], {
-    stdin: new TextEncoder().encode(outboxScript(key, outbox.path)),
+    stdin: new TextEncoder().encode(outboxScript(key, outbox.path, closeAfterMin)),
     stdout: "ignore",
     stderr: "pipe",
   });

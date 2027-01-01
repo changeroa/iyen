@@ -8,42 +8,21 @@ import { MACHINES, MIN, remoteWorld, T0 } from "./remote-world.ts";
 const claims = (lane: { history?: readonly { status: string }[] }) =>
   lane.history?.filter(({ status }) => status === "done-claimed").length;
 
-test("a hub that hangs while a claim is answered: the pass ends, and a restarted watch repeats nothing", async () => {
+test("a claim is fetched without a word to the lane, and a restarted watch repeats nothing", async () => {
   const s = await remoteWorld();
   try {
     const far = await s.remote("far-lane");
     await far.say("report", "--kind milestone --text built");
     await far.say("claim-done", "--evidence done");
     await far.say("report", "--kind done --text after");
-    s.hub.hang("send");
     expect(await s.tick(1)).toContain("LANE_DONE_CLAIMED far-lane jomarchy/t54 done");
     s.restart();
     expect(await s.tick(2)).toEqual([]);
     expect(claims(await s.lane("far-lane"))).toBe(1);
-    expect(s.hub.calls("send")).toHaveLength(1);
+    expect(s.hub.calls("send")).toEqual([]);
     const journal = readFileSync(s.reports.path("far-lane"), "utf8");
     expect(journal.match(/"text":"[^"]+"/g)).toEqual(['"text":"built"', '"text":"after"']);
-    s.hub.up();
     expect((await s.tick(7)).at(-1)).toStartWith("LANE_CLOSED far-lane");
-  } finally {
-    s.state.done();
-  }
-});
-
-test("a watch that ends while the hub hangs on a claim's answer: the next one records and sends no second time", async () => {
-  const s = await remoteWorld();
-  try {
-    const far = await s.remote("far-lane");
-    await far.say("claim-done", "--evidence done");
-    s.hub.hang("send");
-    const cutOff = s.tick(1);
-    await s.hub.asked("send");
-    s.restart();
-    await s.tick(2);
-    expect((await s.lane("far-lane")).claim?.at).toBe(new Date(T0 + MIN).toISOString());
-    expect(claims(await s.lane("far-lane"))).toBe(1);
-    expect(s.hub.calls("send")).toHaveLength(1);
-    await cutOff;
   } finally {
     s.state.done();
   }

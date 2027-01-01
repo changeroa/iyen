@@ -152,7 +152,7 @@ async function runLaunch(rest: string[]) {
     // The final brief is written by launchLane just before start.
     const startAgent = runtime.start.bind(runtime);
     runtime.start = async (ref, command) => {
-      if (outbox) await installOutbox(outbox, key);
+      if (outbox) await installOutbox(outbox, key, config.closeAfterMin);
       const copy = Bun.spawn([hc, "file", "write", ...on, agentBrief], {
         stdin: Bun.file(brief),
         stdout: "ignore",

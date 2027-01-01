@@ -71,7 +71,7 @@ export const remoteWorld = async (config: Partial<DoriConfig> = {}) => {
       mkdirSync(home, { recursive: true });
       const outbox = { hc: hub.hc, on: "jomarchy", ...outboxPaths(`${home}/.dori/briefs`, key) };
       const lane = open(key, MACHINES.jom, { outbox, cwd: home });
-      await installOutbox(outbox, key);
+      await installOutbox(outbox, key, deps.config.closeAfterMin);
       await deps.registry.write(lane);
       const text = footer(lane, "hc:lead");
       return {

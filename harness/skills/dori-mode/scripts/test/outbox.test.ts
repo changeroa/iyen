@@ -90,9 +90,8 @@ test("a remote done claim is recorded once, answered in its own terminal, and cl
     expect((await far.say("claim-done", "--evidence 'PR 1 merged'")).code).toBe(0);
     expect(await s.tick(1)).toEqual(["LANE_DONE_CLAIMED far-lane jomarchy/t54 PR 1 merged"]);
     expect((await s.lane("far-lane")).claim?.evidence).toBe("PR 1 merged");
-    expect(s.hub.calls("send").map((c) => [c[1], c.at(-1)?.includes("done claim recorded")])).toEqual([
-      ["jomarchy/t54", true],
-    ]);
+    // Nothing is typed into the lane: that would cost it a turn.
+    expect(s.hub.calls("send")).toEqual([]);
     // Its machine is away when the claim is due: the claim waits, nothing is sent back to work.
     s.hub.down();
     expect((await s.tick(7))[0]).toStartWith("LANE_UNREACHABLE");
@@ -106,6 +105,25 @@ test("a remote done claim is recorded once, answered in its own terminal, and cl
     s.state.done();
   }
 });
+
+test.each([5, 12])(
+  "the report script says a claim closes after %i minutes, and a report says nothing of it",
+  async (min) => {
+    const s = await remoteWorld({ closeAfterMin: min });
+    try {
+      const far = await s.remote("far-lane");
+      const hhmm = (at: number) => new Date(at + min * MIN).toISOString().slice(11, 16);
+      const before = hhmm(Date.now());
+      const claim = await far.say("claim-done", "--evidence done");
+      const after = hhmm(Date.now());
+      expect([before, after]).toContain(claim.out.match(/closes after (\d\d:\d\d)Z/)?.[1] ?? "");
+      expect(claim.out).toContain("an objection arrives here as [LEAD] not done");
+      expect((await far.say("report", "--kind milestone --text x")).out).not.toContain("closes after");
+    } finally {
+      s.state.done();
+    }
+  },
+);
 
 test("unpushed work on the lane's machine sends the claim back", async () => {
   const s = await remoteWorld();

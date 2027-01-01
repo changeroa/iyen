@@ -44,17 +44,9 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, se
       claim: { at, evidence, emitted: false, ...(sentAt === undefined ? {} : { sentAt }) },
     }),
   );
-  const ref = sessionOf(lane);
-  if (ref) {
-    const closesAt = new Date(deps.clock.now() + windowMs(deps)).toISOString().slice(11, 16);
-    await sendVerified(
-      runtimesOf(deps),
-      deps.clock,
-      ref,
-      `[LEAD] done claim recorded for ${lane.key}: this lane closes automatically at ${closesAt}Z (${deps.config.closeAfterMin} minutes) unless the lead objects with reasons. Stay idle until then; an objection arrives here as [LEAD] not done.`,
-    );
-  }
-  return `LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${evidence}`;
+  // Nothing is sent to the lane: a line in its pane costs it a whole turn. It reads the closing time here.
+  const closesAt = new Date(deps.clock.now() + windowMs(deps)).toISOString().slice(11, 16);
+  return `LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${evidence}\ncloses after ${closesAt}Z unless the lead objects; wait until then, an objection arrives here as [LEAD] not done.`;
 };
 
 /** Reasons quote program output, and `sendVerified` refuses text with a backtick or `$(`. */
