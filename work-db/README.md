@@ -215,6 +215,17 @@ db -q -f - < sql/upgrade/004-gate-sync.sql
 db -q -1 -f - < /root/work-db-before-004.sql && db -c 'ALTER TABLE work.change DROP COLUMN author; ALTER TABLE work.effect DROP COLUMN settled_no; DROP SEQUENCE work.effect_settled; REVOKE SELECT ON work.repo_policy FROM work_node, work_watch, work_read'
 ```
 
+006은 hc 창 상태를 모으는 것이에요(IYEN-410). 표 둘과 뷰 셋, 함수 둘을 더하기만 해요. 코드보다 먼저 넣어요(안 넣고 새 `workd`를 띄우면 30초마다 `windows_failed`가 남고 나머지는 그대로예요).
+
+```sh
+db -q -f - < sql/upgrade/006-window.sql
+db -c 'SELECT count(*) FROM work.sessions()'
+# 되돌리기: workd와 work 코드를 먼저 되돌린 뒤
+db -c 'DROP FUNCTION work.observe(text,jsonb,timestamptz), work.sessions(timestamptz); DROP VIEW work.v_window_link, work.v_window_candidate, work.v_current_run; DROP TABLE work.window, work.window_scan'
+```
+
+창은 `oracle-1`, `mac-mini`, `jomarchy`의 `workd`가 30초마다 자기 hc를 읽어 적어요(`config.json`의 `windows`로 바꿀 수 있어요). 볼 때는 `work sessions`(`--all`은 접은 답글과 닫힌 창까지, `--json`은 같은 줄을 JSON으로).
+
 ### 코드를 받은 뒤 `workd` 다시 띄우기
 
 떠 있는 `workd`는 옛 코드를 그대로 돌려요. 문지기나 `runtime/work/`를 고친 코드를 받으면 **쓰는 기기마다** 다시 띄워요. 옛 `workd`는 `--effect`를 버려서, 문지기를 켠 상태라면 배포가 자기 기록 때문에 거절돼요.

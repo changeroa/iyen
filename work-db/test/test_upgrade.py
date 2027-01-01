@@ -57,7 +57,7 @@ r = psql("SELECT work.claim('ob:held', 'run:t')", 'old', check=False)
 ok('막음이 있는 일은 잡히지 않는다', 'held: 승인 전 금지' in r[2], r[2])
 upgrade()
 ok('다시 돌려도 같다', psql(SHAPE, 'old') == psql(SHAPE, 'fresh') and psql(ROWS, 'old') == rows)
-psql('BEGIN; DROP FUNCTION work.final_check(text,bigint,text,text,timestamptz,text); ALTER TABLE work.verdict DROP COLUMN received; ALTER TABLE work.change DROP COLUMN author; ALTER TABLE work.effect DROP COLUMN settled_no; DROP SEQUENCE work.effect_settled; REVOKE SELECT ON work.repo_policy FROM work_node, work_watch, work_read;' + saved + '''; REVOKE ALL ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) FROM PUBLIC;
+psql('BEGIN; DROP FUNCTION work.final_check(text,bigint,text,text,timestamptz,text); ALTER TABLE work.verdict DROP COLUMN received; ALTER TABLE work.change DROP COLUMN author; ALTER TABLE work.effect DROP COLUMN settled_no; DROP SEQUENCE work.effect_settled; REVOKE SELECT ON work.repo_policy FROM work_node, work_watch, work_read; DROP FUNCTION work.observe(text,jsonb,timestamptz), work.sessions(timestamptz); DROP VIEW work.v_window_link, work.v_window_candidate, work.v_current_run; DROP TABLE work.window, work.window_scan;' + saved + '''; REVOKE ALL ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) FROM PUBLIC;
   GRANT EXECUTE ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) TO work_node; COMMIT;''', 'old')
 ok('남겨 둔 정의로 되돌리면 처음과 똑같다', psql(SHAPE, 'old') == shape)
 print(sum(R), '/', len(R))

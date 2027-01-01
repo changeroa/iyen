@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {call, disabled, isMain, post, recording, workConfig, workDir} from './client.mjs';
 import {Refused} from './refused.mjs';
+import {shape as shapeSessions, table as sessionTable} from './sessions.mjs';
 import {cut, hash, runEnded, who} from './events.mjs';
 import {duration, when} from './when.mjs';
 
@@ -94,6 +95,11 @@ const S = {type: 'string'}, B = {type: 'boolean'}, M = {type: 'string', multiple
 export const COMMANDS = {
   'wake-snapshot': [{}, [], () => command('wake-snapshot', {}, 1000)],
   mine: [{who: S, due: S}, [], v => command('mine', {who: v.who ?? me(), due: v.due ? duration(v.due) ?? undefined : undefined})],
+  // The one answer that is a table to read; --json gives the same rows.
+  sessions: [{all: B, json: B}, [], async v => {
+    const view = shapeSessions(await command('sessions'), v.all);
+    return v.json ? view : {text: sessionTable(view, v.all)};
+  }],
   show: [{}, ['키'], (_, key) => command('show', {key})],
   open: [{kind: S, title: S, to: S, by: S, ticket: S, source: S, 'accept-by': S, after: S, 'on-decision': S, then: S, key: S}, [], v => {
     need(v, 'kind', 'title', 'to');
@@ -246,7 +252,7 @@ export async function main([name, ...rest]) {
   try { parsed = parseArgs({args: rest, options, allowPositionals: true}); } catch (error) { throw new Refused('REFUSED', error.message); }
   if (parsed.positionals.length !== names.length) throw new Refused('REFUSED', `work ${name} ${names.map(n => `<${n}>`).join(' ')} ${Object.keys(options).map(o => `[--${o}]`).join(' ')}`.trim());
   const answer = await run(parsed.values, ...parsed.positionals);
-  console.log(JSON.stringify(answer));
+  console.log(typeof answer.text === 'string' ? answer.text : JSON.stringify(answer));
   if (answer.error) process.exitCode = 1;
 }
 if (isMain(import.meta.url)) {
