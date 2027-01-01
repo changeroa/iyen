@@ -40,6 +40,7 @@ psql(f"""SELECT * FROM work.sync('node-a', {q([ev(1, 'decision.asked', 'dec:x', 
 psql("SELECT work.watch('2026-01-03T01:00:00Z')", 'old')
 shape, rows, before = psql(SHAPE, 'old'), psql(ROWS, 'old'), psql(RULES, 'old').strip()
 saved = psql(SAVE, 'old')
+psql("INSERT INTO work.repo_policy (repo, required, ci_required) VALUES ('IYENTeam/memoryown', '{review}', false)", 'old')
 ok('옛 스키마에서는 셋 다 울리지 않고 blocks가 취소된 일까지 센다', before == '' and psql('SELECT blocks FROM work.v_decisions', 'old').strip() == '4', before)
 
 
@@ -51,13 +52,16 @@ def upgrade():
 upgrade()
 ok('적용하면 함수, 뷰, 칸, 권한이 새로 설치한 것과 똑같다', files and psql(SHAPE, 'old') == psql(SHAPE, 'fresh') != shape, [os.path.basename(f) for f in files])
 ok('있던 기록은 그대로다', psql(ROWS, 'old') == rows)
+POLICY = "SELECT string_agg(concat_ws(' ', repo, required, ci_required, renamed_to), ', ' ORDER BY repo) FROM work.repo_policy WHERE repo ~ 'memoryown|spdy'"
+policy = psql(POLICY, 'old').strip()
+ok('옛 이름은 남기고 새 이름을 CI 필수로 더한다', policy == 'IYENTeam/memoryown {review} f changeroa/spdy.ai, changeroa/spdy.ai {review} t', policy)
 after = psql(RULES, 'old').strip()
 ok('있던 기록에서 새 규칙이 바로 울리고 blocks는 열린 일만 센다', after == 'run_handed_open run:h, wait_overdue dec:x' and psql('SELECT blocks FROM work.v_decisions', 'old').strip() == '3', after)
 r = psql("SELECT work.claim('ob:held', 'run:t')", 'old', check=False)
 ok('막음이 있는 일은 잡히지 않는다', 'held: 승인 전 금지' in r[2], r[2])
 upgrade()
-ok('다시 돌려도 같다', psql(SHAPE, 'old') == psql(SHAPE, 'fresh') and psql(ROWS, 'old') == rows)
-psql('BEGIN; DROP FUNCTION work.final_check(text,bigint,text,text,timestamptz,text); ALTER TABLE work.verdict DROP COLUMN received; ALTER TABLE work.change DROP COLUMN author; ALTER TABLE work.effect DROP COLUMN settled_no; DROP SEQUENCE work.effect_settled; REVOKE SELECT ON work.repo_policy FROM work_node, work_watch, work_read; DROP FUNCTION work.observe(text,jsonb,timestamptz), work.sessions(timestamptz); DROP VIEW work.v_window_link, work.v_window_candidate, work.v_current_run; DROP TABLE work.window, work.window_scan;' + saved + '''; REVOKE ALL ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) FROM PUBLIC;
+ok('다시 돌려도 같다', psql(SHAPE, 'old') == psql(SHAPE, 'fresh') and psql(ROWS, 'old') == rows and psql(POLICY, 'old').strip() == policy)
+psql('BEGIN; DROP FUNCTION work.final_check(text,bigint,text,text,timestamptz,text); ALTER TABLE work.verdict DROP COLUMN received; ALTER TABLE work.change DROP COLUMN author; ALTER TABLE work.effect DROP COLUMN settled_no; DROP SEQUENCE work.effect_settled; REVOKE SELECT ON work.repo_policy FROM work_node, work_watch, work_read; DROP FUNCTION work.observe(text,jsonb,timestamptz), work.sessions(timestamptz); DROP VIEW work.v_window_link, work.v_window_candidate, work.v_current_run; DROP TABLE work.window, work.window_scan; ALTER TABLE work.repo_policy DROP COLUMN renamed_to;' + saved + '''; REVOKE ALL ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) FROM PUBLIC;
   GRANT EXECUTE ON FUNCTION work.final_check(text,bigint,text,text,timestamptz) TO work_node; COMMIT;''', 'old')
 ok('남겨 둔 정의로 되돌리면 처음과 똑같다', psql(SHAPE, 'old') == shape)
 print(sum(R), '/', len(R))

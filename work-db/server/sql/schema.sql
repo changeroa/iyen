@@ -220,7 +220,8 @@ CREATE INDEX hold_active ON hold (resource_id) WHERE released_at IS NULL;
 -- ───────────── PR 줄 (PR·CI의 원본은 GitHub. "어느 커밋을 누가 통과시켰나"는 여기가 원본)
 -- 저장소마다 무엇을 통과해야 하나. 이벤트로는 못 바꾸고 관리자만 바꾼다. 없는 저장소는 병합할 수 없다.
 CREATE TABLE repo_policy (
-  repo text PRIMARY KEY, required text[] NOT NULL CHECK (cardinality(required) > 0 AND array_position(required, NULL) IS NULL AND NOT '' = ANY(required)), ci_required boolean NOT NULL DEFAULT true
+  repo text PRIMARY KEY, required text[] NOT NULL CHECK (cardinality(required) > 0 AND array_position(required, NULL) IS NULL AND NOT '' = ANY(required)), ci_required boolean NOT NULL DEFAULT true,
+  renamed_to text REFERENCES repo_policy   -- 이름이 바뀐 옛 저장소만 적는다. 새 PR은 읽어 오지 않는다
 );
 CREATE TABLE deploy_target (resource_id text PRIMARY KEY CHECK (resource_id LIKE 'deploy:%'), repo text NOT NULL REFERENCES repo_policy);   -- 어느 배포가 어느 저장소의 것인가
 CREATE TABLE change (

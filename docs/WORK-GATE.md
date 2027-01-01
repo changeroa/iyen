@@ -31,7 +31,7 @@
 
 문지기가 읽는 두 가지는 이렇게 적어요.
 
-- **PR 사본**: `node runtime/work-gate/github-sync.mjs`를 program이나 lead 이름으로 적는 기기 **한 곳**에서 5분마다 돌려요(예: `bin/work job github-sync -- node runtime/work-gate/github-sync.mjs`를 launchd에 걸기). `repo_policy`의 저장소마다 열린 PR의 head 커밋과 CI, 다른 곳에서 병합·닫힌 것을 적어요. 그 기기에는 `gh` 로그인이 있어야 해요.
+- **PR 사본**: `node runtime/work-gate/github-sync.mjs`를 program이나 lead 이름으로 적는 기기 **한 곳**에서 5분마다 돌려요(예: `bin/work job github-sync -- node runtime/work-gate/github-sync.mjs`를 launchd에 걸기). `repo_policy`의 저장소마다 열린 PR의 head 커밋과 CI, 다른 곳에서 병합·닫힌 것을 적어요. 그 기기에는 `gh` 로그인이 있어야 해요. `renamed_to`가 적힌 옛 저장소는 새 PR을 읽지 않고, 이미 열린 것으로 적힌 PR의 병합·닫힘만 따라가요. 이름이 바뀔 때 고치는 곳은 `work-db/README.md` 8절에 있어요.
 - **검사 판정**: `bin/work verdict pass|fail <저장소#PR> <커밋 40자> --ref <근거 링크>`. 역할 봇은 agent-team의 `slack-post --verdict`가 같은 것을 적어요.
 
 CI 값은 커밋의 검사 가운데 같은 이름의 마지막 것만 봐요. 검사가 하나도 없으면 "아직 시작 안 함"(`pending`)이고, PR이 병합 가능 상태이고 커밋에 `[skip ci]` 같은 표시가 없고 Actions run이 0개인 채 처음 본 때부터 10분이 지나면 "해당하는 검사 없음"(`none`)이 돼 CI로는 막지 않아요.
