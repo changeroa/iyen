@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.iyen.dori.cleanup-weekly</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__HOME__/.dori/bin/work-job</string>
+    <string>cleanup-weekly</string>
+    <string>--</string>
+    <string>/opt/homebrew/opt/node@24/bin/node</string>
+    <string>__HOME__/.dori/runtime/cleanup-weekly.mjs</string>
+  </array>
+  <key>WorkingDirectory</key><string>__HOME__/.dori/runtime</string>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string></dict>
+  <key>StartCalendarInterval</key><dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>30</integer></dict>
+  <key>StandardOutPath</key><string>__HOME__/.dori/state/cleanup-weekly.out.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/.dori/state/cleanup-weekly.out.log</string>
+</dict>
+</plist>

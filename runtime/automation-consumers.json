@@ -50,6 +50,14 @@
         "type": "launchd",
         "name": "com.iyen.dori.lead-dispatcher"
       }
+    },
+    {
+      "producer": "com.iyen.dori.cleanup-weekly",
+      "output": "~/.dori/state/unified-inbox [정리 후보] events",
+      "consumer": {
+        "type": "launchd",
+        "name": "com.iyen.dori.lead-dispatcher"
+      }
     }
   ]
 }

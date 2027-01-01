@@ -8,6 +8,8 @@ import {enqueue} from './inbox.mjs';
 // A ticket carrying the Linear `결정 대기` label waits on the owner and is skipped (contract v1, linear-decisions.mjs).
 // An In Progress ticket whose linked pull requests are all merged is reported once a day, open issue or not, whatever its
 // thread says, until it moves or a "남은 일:" line is written (IYEN-308, merged-check.mjs).
+// Open issues and pull requests that should be closed are reported once a day each until they are (IYEN-443,
+// close-check.mjs).
 // node stall-sweep.mjs [--dry-run]
 import {selectedConfigPath,config,secret,api,atomic,json} from './slack-common.mjs';
 import {everyPage,isWaiting,readGql,WAIT_LABEL_ID} from './linear-decisions.mjs';
@@ -17,6 +19,7 @@ import {threadStatus,turnStateCommand} from './bridge-turn-state.mjs';
 import {readOracle} from './oracle-read.mjs';
 import {recordOld} from './work-watch/old-watch.mjs';
 import {ghGraphql,hasGithubLink,readyForReview} from './merged-check.mjs';
+import {cleanupRepos,closeTargets} from './close-check.mjs';
 
 export const QUIET_MIN=30,DEDUPE_MIN=60;
 const MERGED_DEDUPE_MS=24*60*60000;
@@ -140,7 +143,16 @@ async function mergedFlags(issues,seen,now,readers){
  return flags;
 }
 
-export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues,loadSignals=botSignals,roleBots=roleBotIds(),readGithub=ghGraphql,readLinear=readGql}={}){
+// Once a day per target, and per read that failed. The sweep only tells; the lead closes.
+async function closeFlags(repos,seen,now,readers){
+ if(!repos.length)return [];
+ const {targets,failures}=await closeTargets({repos,...readers});
+ return [...targets.map(t=>({stop:'close '+t.url,url:t.url,reason:`닫을 대상: ${t.reason}. 근거 ${t.evidence.join(' ')}`})),
+  ...failures.map(f=>({stop:'close-unread '+f.what,url:f.what,reason:`닫을 대상 확인 못 함 (${f.error})`}))]
+  .map(f=>({...f,id:'CLOSE',at:now,merged:true,deduped:now-(seen[f.stop]??0)<MERGED_DEDUPE_MS}));
+}
+
+export async function sweep({closeRepos=[],dryRun=false,now=Date.now(),loadIssues=linearIssues,loadSignals=botSignals,roleBots=roleBotIds(),readGithub=ghGraphql,readLinear=readGql}={}){
  const cfg=await config();const token=await secret(cfg,cfg.userSecret);
  const botIds=new Set(cfg.trustedBotUserIds??[]);const owners=new Set([...botIds,cfg.selfUserId,...(cfg.ownerUserIds??[])]);
  const statePath=cfg.stateDir+'/stall-sweep.json';const seen=await lastAlerts(statePath,now);
@@ -203,6 +215,7 @@ export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues
   flags.push({stop,id:issue.identifier,url:thread.url,reason,at:Math.max(now,posted),deduped:sameStop||(!newlyDue&&now-alerted<DEDUPE_MIN*60000)});
  }
  flags.push(...await mergedFlags(issues,seen,now,{github:readGithub,linear:readLinear}));
+ flags.push(...await closeFlags(closeRepos,seen,now,{github:readGithub,linear:readLinear}));
  const fresh=flags.filter(f=>!f.deduped);
  if(dryRun||!fresh.length)return {flags,delivered:null};
  // The DB watch has no merged check, so those lines ring even while it takes over the stalls.
@@ -215,7 +228,7 @@ export async function sweep({dryRun=false,now=Date.now(),loadIssues=linearIssues
 }
 
 if(import.meta.main??process.argv[1]?.endsWith('stall-sweep.mjs')){
- const r=await sweep({dryRun:process.argv.includes('--dry-run')});
+ const r=await sweep({dryRun:process.argv.includes('--dry-run'),closeRepos:cleanupRepos()});
  for(const f of r.flags)console.log(`FLAG ${f.id} ${f.url} ${f.reason}${f.deduped?' (deduped)':''}`);
  console.log(r.delivered?'DELIVERED '+r.delivered.id:'NO_DELIVERY');
 }
