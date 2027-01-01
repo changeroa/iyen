@@ -24,6 +24,7 @@
     "db": {"host": "<주소>", "port": 5432, "user": "<work_watch나 work_read 계정>", "ca": "<ca.crt 경로>", "passfile": "<pgpass 경로>"}}
    ```
 
+   - `<현황판 주소>`에는 화면에 접속하는 주소가 아니라 **수집용 service token이 허용된 호스트**를 씁니다. 다른 호스트를 쓰면 로그인 화면으로 302가 돌아올 수 있습니다.
    - `serviceToken` 파일은 기존 수집기가 쓰는 `{"clientId", "clientSecret"}` 그대로이고, 역시 0600이어야 합니다. 바꾸면 프로그램을 다시 띄웁니다.
    - `db`는 `~/.work/watch.json`의 `db`와 같은 모양입니다.
    - `slack`이 없으면 `slack:<채널>/<ts>` 참조는 링크로 보내지 않습니다.
