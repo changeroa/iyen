@@ -87,6 +87,22 @@ test.each([
   expect(await h.sent()).toEqual([]);
 }));
 
+test('a delivered item lets the lead send and read Slack with --event', () => harness(async h => {
+  await h.run({value: {urgent: [first]}});
+  const [entry] = await h.items();
+  const config = join(h.root, 'config.json');
+  await writeFile(config, JSON.stringify({...await h.readJson(config), enabled: true, dispatch: 'external', stateDir: h.state, allowedChannels: ['C0TEST']}));
+  await writeFile(join(h.inbox, `${entry.eventId}.json`), JSON.stringify({...entry, status: 'processing'}));
+  await writeFile(join(h.inbox, 'active-event.json'), JSON.stringify({eventId: entry.eventId}));
+  const command = fileURLToPath(new URL('../../runtime/slack-command.mjs', import.meta.url));
+  for (const args of [['send', '--text', 'hi'], ['read']]) {
+    const done = spawnSync(process.execPath, ['--preload', join(h.root, 'slack.mjs'), command, ...args, '--to', 'C0TEST', '--event', entry.eventId],
+      {env: {...process.env, DORI_SLACK_CONFIG: config, DORI_INBOX_DIR: h.inbox, IYEN_PRIVATE_DIR: join(h.root, 'absent')}, encoding: 'utf8'});
+    expect(done.status, done.stderr).toBe(0);
+  }
+  expect(await h.sent()).toHaveLength(1);
+}));
+
 test('a failed Slack post does not hold urgent lines back', () => harness(async h => {
   const failed = await h.run({value: {items: [item], urgent: [first, second]}, slack: 'lost'});
   expect(failed).toMatchObject({code: 1, last: {status: 'fail', reason: 'delivery_unknown'}});
