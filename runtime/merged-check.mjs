@@ -1,5 +1,6 @@
-// Finds an In Progress ticket whose linked work is all merged and closed, so it should have moved to 검수
-// (IYEN-308, the "감시" 15 min rule in agent-team policies/iyen-operations.md). It only reads; it moves nothing.
+// Finds an In Progress ticket whose linked pull requests are all merged, so it should have moved to 검수, even
+// while its GitHub issue is still open: whoever forgets the move may forget to close the issue too (IYEN-430)
+// (first IYEN-308, the "감시" 15 min rule in agent-team policies/iyen-operations.md). It only reads; it moves nothing.
 // A failed read throws, so no caller takes it for "nothing to move".
 import {existsSync} from 'node:fs';
 import {run} from './slack-common.mjs';
@@ -14,7 +15,7 @@ export async function ghGraphql(query,variables){
 }
 
 const PR='url state mergedAt baseRefName headRefName body repository{nameWithOwner defaultBranchRef{name}}';
-const ISSUE=`query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){state
+const ISSUE=`query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){
  closedByPullRequestsReferences(first:100,includeClosedPrs:true){pageInfo{hasNextPage} nodes{${PR}}}
  timelineItems(first:100,after:$after,itemTypes:[CROSS_REFERENCED_EVENT]){pageInfo{hasNextPage endCursor} nodes{... on CrossReferencedEvent{source{... on PullRequest{${PR}}}}}}}}}`;
 const PULL=`query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){${PR}
@@ -49,19 +50,18 @@ async function linkedWork(ticket,github){
    const [,o,n,,num]=GITHUB.exec(url);addIssue({owner:o,name:n,number:Number(num)});
   }
  }
- const states=[];
  for(const link of issues.values()){
   let after=null;
   do{
    const issue=(await github(ISSUE,{owner:link.owner,name:link.name,number:link.number,after})).repository?.issue;
    if(!issue)throw new Error(`github_lookup_failed: no issue ${key(link)}`);
    if(issue.closedByPullRequestsReferences.pageInfo.hasNextPage)throw new Error('github_lookup_incomplete: '+key(link));
-   if(!after){states.push(issue.state);issue.closedByPullRequestsReferences.nodes.forEach(addPull);}
+   if(!after)issue.closedByPullRequestsReferences.nodes.forEach(addPull);
    for(const {source} of issue.timelineItems.nodes)if(source?.url&&names(source.body,link))addPull(source);
    after=issue.timelineItems.pageInfo.hasNextPage?issue.timelineItems.pageInfo.endCursor:null;
   }while(after);
  }
- return {states,pulls:[...pulls.values()]};
+ return [...pulls.values()];
 }
 
 // When a merged pull request reached the default branch: its own merge, or the later merge of the branch it went into.
@@ -103,8 +103,8 @@ export function workLeft(text){
 
 // True when the ticket should have moved to 검수.
 export async function readyForReview(ticket,{github=ghGraphql,linear=readGql}={}){
- const {states,pulls}=await linkedWork(ticket,github);
- if(!states.length||states.some(s=>s!=='CLOSED')||pulls.some(p=>p.state==='OPEN'))return false;
+ const pulls=await linkedWork(ticket,github);
+ if(pulls.some(p=>p.state==='OPEN'))return false;
  const arrivals=[];
  for(const pull of pulls.filter(p=>p.state==='MERGED')){
   const at=await landed(pull,github);
