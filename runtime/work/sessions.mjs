@@ -38,18 +38,24 @@ function line(row) {
   ].join(' | ');
 }
 
-/** Replies without a window are folded per holder unless `all`; so are closed windows that belong to nothing, which are left out. */
+/** Open replies are counted per holder and, unless `all`, those without a live run are folded into that count; so are closed windows that belong to nothing, which are left out. */
 export function shape({judged_at, rows}, all = false) {
-  const now = Date.parse(judged_at), folded = new Map(), shown = [];
+  const now = Date.parse(judged_at), folded = new Map(), counted = new Set(), shown = [];
   for (const row of rows) {
     if (!all && !row.ob_id && !row.run_id && row.window_state === 'gone') continue;
-    if (!all && row.kind === 'reply' && !row.run_id) {
+    if (!all && row.kind === 'reply') {
       const sum = folded.get(row.holder) ?? {holder: row.holder, open: 0, overdue: 0, earliest_due: null};
-      sum.open++;
-      if (Date.parse(row.due_at) < now) sum.overdue++;
-      if (row.due_at && (!sum.earliest_due || Date.parse(row.due_at) < Date.parse(sum.earliest_due))) sum.earliest_due = row.due_at;
       folded.set(row.holder, sum);
-    } else shown.push(row);
+      // One reply with two live runs is two rows and one reply.
+      if (!counted.has(row.ob_id)) {
+        counted.add(row.ob_id);
+        sum.open++;
+        if (Date.parse(row.due_at) < now) sum.overdue++;
+        if (row.due_at && (!sum.earliest_due || Date.parse(row.due_at) < Date.parse(sum.earliest_due))) sum.earliest_due = row.due_at;
+      }
+      if (!row.run_live) continue;
+    }
+    shown.push(row);
   }
   return {judged_at, rows: shown, replies: [...folded.values()], unwatched: UNWATCHED};
 }

@@ -30,7 +30,7 @@ test('the collector reads running windows of this machine and keeps one bad answ
   assert.deepEqual(seen.windows, [
     {address: 't1', born_ms: 1000, status: 'working', run_ids: ['run:a', 'run:b']},
     {address: 't2', born_ms: 1000, status: 'done', run_ids: []},
-    {address: 't3', bad: true}, {address: 't5', bad: true}]);
+    {address: 't3', bad: true, error: 'bad_response'}, {address: 't5', bad: true, error: 'timeout'}]);
   assert.ok(!fake.calls.some(c => c.includes('mac-mini') || c.includes('t6')));
 });
 
@@ -74,15 +74,21 @@ test('windows are joined to runs and work, judged by time, and reading changes n
   ob('twice'); run('twice', 'oracle-1/dev', 'twice'); run('twice2', 'oracle-1/dev', 'twice');
   ob('two-windows'); run('tw', 'oracle-1/plan', 'two-windows');
   ob('plain');
+  // The picture's first case: the drawing window rests until the image limit lifts, and the deadline has passed.
+  ob('image-limit', {due: iso(-1860)}); run('img', 'jomarchy/t2', 'image-limit');
+  db.sql(`UPDATE work.run SET quiet_until = '${iso(3600)}' WHERE run_id = 'run:img'`);
   ob('air'); run('air', 'jos-macbook-air/t3', 'air');
   for (let i = 0; i < 111; i++) ob(`reply-${i}`, {kind: 'reply', due: iso(i < 11 ? -60 : 3600)});
   ob('urgent', {due: iso(-30)});
+  // Replies that a bot turn already worked on stay in the count, and are folded once that run has ended.
+  for (let i = 0; i < 40; i++) run(`turn-${i}`, 'oracle-1/dev-x', `reply-${i}`, {ended: -100});
+  run('now', 'oracle-1/dev-x', 'reply-50');
   const before = db.sql('SELECT md5(string_agg(o::text, \'|\' ORDER BY ob_id)) || (SELECT md5(string_agg(r::text, \'|\' ORDER BY run_id)) FROM work.run r) FROM work.obligation o');
 
   const bot = win('t5', 'done', {run_ids: ['run:twice', 'run:twice2']});
   observe('oracle-1', 0, [win('t1'), win('t2', 'working', {born_ms: T - 1000}), bot, win('t6', 'working', {run_ids: ['run:tw']}), win('t9', 'working', {run_ids: ['run:tw']}),
     win('t4', null), win('t10', 'working')]);
-  observe('jomarchy', 0, [win('t1', 'done')]);
+  observe('jomarchy', 0, [win('t1', 'done'), win('t2', 'done')]);
   let rows = sessions();
   assert.deepEqual([one(rows, 'a').window_state, one(rows, 'a').node_id], ['working', 'oracle-1']);
   assert.deepEqual([one(rows, 'b').window_state, one(rows, 'b').node_id, one(rows, 'b').priority], ['stopped', 'jomarchy', 3]);
@@ -92,14 +98,24 @@ test('windows are joined to runs and work, judged by time, and reading changes n
   assert.deepEqual([one(rows, 'two-windows').window_link, one(rows, 'two-windows').window_state], ['ambiguous', null]);
   assert.deepEqual([one(rows, 'plain').window_link, one(rows, 'plain').window_state], [null, null]);
   assert.equal(one(rows, 'air').watched, false);
+  const image = () => one(sessions(), 'image-limit');
+  assert.deepEqual([image().window_state, image().waits, image().priority], ['stopped', ['quiet'], 1]);
+  assert.match(view().split('\n').find(l => l.includes('image-limit')), /기한이 지났어요 .*멈춤.*예정된 대기/);
+  // With the deadline moved past the limit it is a plain wait; without the wait it would be a stopped window to act on.
+  db.sql(`UPDATE work.obligation SET due_at = '${iso(7200)}' WHERE ob_id = 'ob:image-limit'`);
+  assert.equal(image().priority, 4);
+  db.sql(`UPDATE work.run SET quiet_until = NULL WHERE run_id = 'run:img'`);
+  assert.equal(image().priority, 3);
+  db.sql(`UPDATE work.run SET quiet_until = '${iso(3600)}' WHERE run_id = 'run:img'; UPDATE work.obligation SET due_at = '${iso(-1860)}' WHERE ob_id = 'ob:image-limit'`);
   assert.equal(rows.filter(r => !r.ob_id && !r.run_id && r.address === 't10').length, 1);
   assert.ok(!rows.some(r => r.address === 't4'), 'a shell that reports nothing and belongs to nothing is not kept');
-  assert.equal(rows[0].ob_id.startsWith('ob:reply') || rows[0].ob_id === 'ob:urgent', true);
+  assert.equal(rows[0].ob_id.startsWith('ob:reply') || ['ob:urgent', 'ob:image-limit'].includes(rows[0].ob_id), true);
 
   const shown = view();
   for (const text of ['jos-macbook-air · 안 봄', '창을 쓰지 않음', '어떤 창인지 확인해 주세요', '창이 닫혔는데 일이 안 끝났어요', '업무 없음', 'urgent',
     '열린 답글 iyen: 111건 · 기한 지남 11건']) assert.ok(shown.includes(text), text);
   assert.ok(!shown.includes('reply-5 '));
+  assert.deepEqual(shown.split('\n').filter(l => /\| reply-\d/.test(l)).map(l => l.match(/reply-\d+/)[0]), ['reply-50']);
   assert.equal(view(0, true).split('\n').filter(l => l.includes('| reply-')).length, 111);
 
   // 180 seconds is still fresh, the next one is not; the old word is shown up to 300 seconds.
@@ -131,6 +147,23 @@ test('windows are joined to runs and work, judged by time, and reading changes n
   observe('oracle-1', 2 * day, []);
   observe('jomarchy', 2 * day, []);
   assert.equal(db.sql('SELECT count(*) FROM work.window'), '0');
+});
+
+test('a lane whose window was never read says why, from the first look on', {skip: !PG && 'WORK_DB_PG not set'}, async t => {
+  const db = database();
+  t.after(() => db.stop());
+  db.sql(`INSERT INTO work.node (node_id) VALUES ('oracle-1');
+    INSERT INTO work.run (run_id, kind, actor_id, node_id, address, started_at, last_seen_at) VALUES ('run:first', 'lane', 'iyen', 'mac-test', 'oracle-1/t1', '${iso(-3000)}', '${iso(-3000)}');`);
+  const observe = (s, windows, error = null) => db.sql(`SELECT work.observe('oracle-1', ${q({age_ms: 0, error, windows})}, '${iso(s)}')`);
+  const seen = s => db.rows(`SELECT window_state, reason FROM work.sessions('${iso(s)}') WHERE run_id = 'run:first'`)[0];
+  observe(0, [], 'hc_unavailable');
+  assert.deepEqual(seen(0), {window_state: 'unknown', reason: 'hc_unavailable'});
+  observe(30, [{address: 't1', bad: true, error: 'timeout'}]);
+  assert.deepEqual(seen(30), {window_state: 'unknown', reason: 'timeout'});
+  observe(60, [win('t1')]);
+  assert.deepEqual(seen(60), {window_state: 'working', reason: null});
+  observe(90, [{address: 't1', bad: true, error: 'timeout'}]);
+  assert.deepEqual(seen(90), {window_state: 'unknown', reason: 'timeout'});
 });
 
 test('a machine records only its own windows, and only a node account can', {skip: !PG && 'WORK_DB_PG not set'}, async t => {

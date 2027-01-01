@@ -39,7 +39,7 @@ cp .env.example .env; cp accounts.conf.example accounts.conf; cp actors.conf.exa
 bin/prepare.sh                       # 인증서, pg_hba.conf, 폴더
 docker compose config -q && docker compose up -d
 docker compose ps                    # healthy가 될 때까지
-bin/install-schema.sh                # "표 23개, 함수 40개"
+bin/install-schema.sh                # "표 25개, 함수 42개"
 bin/make-accounts.sh                 # secrets/<계정>.pgpass 다섯 개. 비밀번호는 화면에 안 나와요
 ```
 

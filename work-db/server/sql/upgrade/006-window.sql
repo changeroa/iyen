@@ -7,7 +7,8 @@ SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS work.window_scan (   -- 기기마다 한 줄: 마지막으로 물어본 때와 성공한 때
   node_id text PRIMARY KEY REFERENCES work.node,
   tried_at timestamptz NOT NULL, ok_at timestamptz,
-  error text CHECK (error IN ('hc_unavailable','timeout','bad_response'))
+  error text CHECK (error IN ('hc_unavailable','timeout','bad_response')),
+  failed jsonb                                  -- 마지막 성공 때 읽지 못한 창: {주소: 이유}
 );
 CREATE TABLE IF NOT EXISTS work.window (        -- 창의 한 회차. born_ms = 0은 닫힌 뒤에야 알게 된 창(본 적 없음)
   window_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -56,17 +57,20 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('window:' || p_node, 0));
   IF EXISTS (SELECT FROM window_scan WHERE node_id = p_node AND tried_at > v_at) THEN RETURN; END IF;   -- 늦게 온 옛 관측
   INSERT INTO window_scan AS s (node_id, tried_at, ok_at, error) VALUES (p_node, v_at, CASE WHEN err IS NULL THEN v_at END, err)
-  ON CONFLICT (node_id) DO UPDATE SET tried_at = excluded.tried_at, ok_at = coalesce(excluded.ok_at, s.ok_at), error = excluded.error;
+  ON CONFLICT (node_id) DO UPDATE SET tried_at = excluded.tried_at, ok_at = coalesce(excluded.ok_at, s.ok_at), error = excluded.error, failed = NULL;
   IF err IS NOT NULL THEN
     UPDATE work.window SET reason = err, tried_at = v_at WHERE node_id = p_node;
     RETURN;
   END IF;
   IF jsonb_typeof(p_scan->'windows') IS DISTINCT FROM 'array' THEN PERFORM bad('windows_required'); END IF;
+  -- 처음부터 못 읽은 창은 window 행이 없으므로 이유를 여기에 남긴다.
+  UPDATE window_scan SET failed = (SELECT jsonb_object_agg(y->>'address', coalesce(y->>'error', 'bad_response'))
+    FROM jsonb_array_elements(p_scan->'windows') y WHERE (y->>'bad')::boolean AND y->>'address' IS NOT NULL) WHERE node_id = p_node;
   FOR x IN SELECT * FROM jsonb_array_elements(p_scan->'windows') LOOP
     addr := x->>'address';
     CONTINUE WHEN addr IS NULL OR addr !~ '^t[0-9a-z]+$';
     IF (x->>'bad')::boolean IS TRUE OR coalesce(x->>'born_ms', '') !~ '^[0-9]{1,15}$' THEN
-      UPDATE work.window SET reason = 'bad_response', tried_at = v_at WHERE node_id = p_node AND address = addr AND state <> 'gone';
+      UPDATE work.window SET reason = coalesce(x->>'error', 'bad_response'), tried_at = v_at WHERE node_id = p_node AND address = addr AND state <> 'gone';
       CONTINUE;
     END IF;
     born := (x->>'born_ms')::bigint;
@@ -111,7 +115,7 @@ LANGUAGE sql STABLE SET search_path = work, pg_temp AS $$
     SELECT NULL, c.run_id FROM v_current_run c JOIN v_window_link l USING (run_id)
     WHERE l.window_link <> 'none' AND NOT EXISTS (SELECT FROM obligation o WHERE o.ob_id = c.ob_id AND o.state IN ('open','claimed_done'))
   ), linked AS (
-    SELECT p.ob_id, p.run_id, l.window_link, l.window_id, r.ended_at IS NULL AS run_live, r.quiet_until,
+    SELECT p.ob_id, p.run_id, l.window_link, l.window_id, r.run_id IS NOT NULL AND r.ended_at IS NULL AS run_live, r.quiet_until,
       CASE WHEN r.address ~ '^[a-z0-9-]+/t[0-9a-z]+$' THEN r.address END AS at_address
     FROM pair p LEFT JOIN run r ON r.run_id = p.run_id LEFT JOIN v_window_link l ON l.run_id = p.run_id
     UNION ALL
@@ -123,7 +127,9 @@ LANGUAGE sql STABLE SET search_path = work, pg_temp AS $$
         CASE WHEN x.quiet_until > p_now THEN 'quiet' END,
         CASE WHEN EXISTS (SELECT FROM change h WHERE h.ticket = o.ticket AND h.ci = 'pending' AND h.merged_at IS NULL AND h.closed_at IS NULL) THEN 'ci' END], NULL) AS waits,
       coalesce(w.node_id, split_part(x.at_address, '/', 1)) AS node_id, coalesce(w.address, split_part(x.at_address, '/', 2)) AS address,
-      w.state AS last_state, w.reason, w.observed_at, coalesce(w.reason IS NULL AND w.observed_at >= p_now - interval '180 seconds', false) AS fresh
+      w.state AS last_state, w.observed_at,
+      -- 이어야 할 창을 못 찾았는데 그 기기나 그 창의 조회가 실패했다면 그것이 이유다.
+      CASE WHEN x.window_link = 'unresolved' THEN (SELECT coalesce(s.error, s.failed->>split_part(x.at_address, '/', 2)) FROM window_scan s WHERE s.node_id = split_part(x.at_address, '/', 1)) ELSE w.reason END AS reason, coalesce(w.reason IS NULL AND w.observed_at >= p_now - interval '180 seconds', false) AS fresh
     FROM linked x LEFT JOIN obligation o ON o.ob_id = x.ob_id LEFT JOIN work.window w ON w.window_id = x.window_id
   ), judged AS (
     SELECT s.*, CASE WHEN s.window_id IS NOT NULL THEN CASE WHEN s.fresh THEN s.last_state ELSE 'unknown' END WHEN s.window_link = 'unresolved' THEN 'unknown' END AS window_state,

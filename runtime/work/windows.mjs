@@ -33,11 +33,11 @@ function ask(exec, hc, args, timeout) {
   }));
 }
 
-/** One window: what `hc get` says, `bad` when it cannot be read, nothing when it is no longer running. */
+/** One window: what `hc get` says, `bad` and why when it cannot be read, nothing when it is no longer running. */
 async function window(exec, hc, address, timeout) {
-  const {found, kind} = await ask(exec, hc, ['get', address, '--json'], timeout);
+  const {found, kind, failed} = await ask(exec, hc, ['get', address, '--json'], timeout);
   if (kind === 'not_found' || found?.state === 'finished') return null;
-  if (!found?.state || !Number.isSafeInteger(found.created_ms)) return {address, bad: true};
+  if (!found?.state || !Number.isSafeInteger(found.created_ms)) return {address, bad: true, error: failed ?? 'bad_response'};
   const runs = String(found.labels?.['work.run'] ?? '').split(',').map(v => v.trim()).filter(v => v.startsWith('run:'));
   return {address, born_ms: found.created_ms, status: found.status?.state ?? null, run_ids: runs};
 }
