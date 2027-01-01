@@ -87,6 +87,8 @@ work record effect.settled  eff:slack_post:C1:abc --body '{"result":"confirmed",
 | `quiet --until --why [--run]` | 기록 답 |
 | `resolve <기록 키> --why` | `{ok}`. `config.json`에 `leadDb`가 있어야 해요 |
 
+`done`은 적기 전에 DB 상태를 보고, DB가 받지 않을 것이면 아무것도 남기지 않고 거절해요. `NOT_OPEN`은 이미 닫힌 일, `STALE_EPOCH`는 번호가 없거나 틀린 것(답의 `epoch`를 `--epoch`로 붙여요), `NEXT_REQUIRED`는 `--next`나 `--terminal`이 빠진 것이에요. DB가 끊겨 있으면 그대로 적어요. `open`의 `--kind`는 `reply`, `deliver`, `handoff`, `relay`, `review`, `accept`, `merge`, `deploy`, `followup`, `check`, `investigate` 가운데 하나만 받아요.
+
 ## 예약 작업
 
 ```sh

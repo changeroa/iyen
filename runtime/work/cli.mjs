@@ -70,6 +70,25 @@ function intent(subject) {
   return kind ? fact('effect.intended', subject, {kind, target: gate && kind === 'deploy' ? `deploy:${target}` : target}, {nth: 1}) : null;
 }
 
+// The kinds work.obligation takes (schema.sql). Anything else is refused there after it was written.
+const KINDS = ['reply', 'deliver', 'handoff', 'relay', 'review', 'accept', 'merge', 'deploy', 'followup', 'check', 'investigate'];
+/**
+ * What the database would turn down in `done`, asked before it is written: a refusal afterwards stays as a conflict alert.
+ * The epoch is told, not filled in: it is what stops a run that lost its claim. Without the database the record goes as it is.
+ */
+async function closable(event) {
+  const row = await command('show', {key: event.subject}, DB_MS).catch(() => null);
+  if (!row?.state || row.stale || row.history?.some(e => e.key === event.key)) return;
+  const {epoch, next: nexts, terminal} = event.body;
+  if (row.state !== 'open') throw new Refused('NOT_OPEN', `이미 ${row.state} 상태예요. 다시 닫지 않아도 돼요`);
+  if (epoch === undefined ? row.claimed_run : epoch !== row.epoch) {
+    throw new Refused('STALE_EPOCH', row.claimed_run ? `${row.claimed_run}이(가) 잡고 있어요. --epoch ${row.epoch}을(를) 붙여 주세요` : `지금 번호는 ${row.epoch}이에요. --epoch를 빼거나 이 번호를 적어 주세요`, {epoch: row.epoch});
+  }
+  if (row.kind !== 'reply' && !row.then_next?.length && !nexts?.length && !terminal?.trim()) {
+    throw new Refused('NEXT_REQUIRED', "--next '담당: 일 @기한'이나 --terminal '<끝인 까닭>'을 붙여 주세요");
+  }
+}
+
 const S = {type: 'string'}, B = {type: 'boolean'}, M = {type: 'string', multiple: true};
 // name: [options, positional names, run]
 export const COMMANDS = {
@@ -78,6 +97,7 @@ export const COMMANDS = {
   show: [{}, ['키'], (_, key) => command('show', {key})],
   open: [{kind: S, title: S, to: S, by: S, ticket: S, source: S, 'accept-by': S, after: S, 'on-decision': S, then: S, key: S}, [], v => {
     need(v, 'kind', 'title', 'to');
+    if (!KINDS.includes(v.kind)) throw new Refused('REFUSED', `--kind는 ${KINDS.join(', ')} 가운데 하나예요: ${v.kind}`);
     const due = deadline(v.by), ob = pre('ob:', v.key ?? `${v.kind}:${hash([v.ticket, v.source, v.title, v.to], 12)}`);
     return record([fact('ob.open', ob, {kind: v.kind, title: title(v.title), holder: v.to, due_at: due, ticket: v.ticket, source_ref: v.source, accept_by: v['accept-by'],
       wait_ob: v.after && pre('ob:', v.after), wait_decision: v['on-decision'] && pre('dec:', v['on-decision']), then_next: v.then && json(v.then, 'then')})], {name: 'ob', key: ob}, row => ({ob_id: ob, due_at: row.due_at ?? due}));
@@ -90,9 +110,11 @@ export const COMMANDS = {
       wait_decision: v['on-decision'] && pre('dec:', v['on-decision']), wait_ob: v.after && pre('ob:', v.after)})], {name: 'ob', key: ob}, row => ({rev: row.rev}));
   }],
   claim: [{ttl: S, run: S}, ['ob'], (v, ob) => command('claim', {ob, ...(v.ttl ? {ttl: interval(v.ttl)} : {}), ...caller(v)})],
-  done: [{evidence: S, next: M, terminal: S, epoch: S}, ['ob'], (v, ob) => {
+  done: [{evidence: S, next: M, terminal: S, epoch: S}, ['ob'], async (v, ob) => {
     if (!v.evidence?.trim()) throw new Refused('EVIDENCE_REQUIRED');
-    return record([fact('ob.done', ob, {evidence: v.evidence, terminal: v.terminal, next: v.next?.map(next), epoch: v.epoch && whole(v.epoch, 'epoch')})], {name: 'done', key: ob}, look => look);
+    const event = fact('ob.done', ob, {evidence: v.evidence, terminal: v.terminal, next: v.next?.map(next), epoch: v.epoch && whole(v.epoch, 'epoch')});
+    if (!disabled() && recording()) await closable(event);
+    return record([event], {name: 'done', key: ob}, look => look);
   }],
   accept: [{submission: S, evidence: S}, ['ob'], (v, ob) => record([fact('ob.accepted', ob, {submission: whole(v.submission, 'submission'), evidence: v.evidence})], {name: 'done', key: ob}, look => look)],
   reject: [{submission: S, why: S, by: S}, ['ob'], (v, ob) => {
