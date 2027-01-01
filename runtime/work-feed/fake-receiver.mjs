@@ -5,9 +5,9 @@ import {createServer} from 'node:http';
 const ID=['ob_id','root_id','holder','ticket','wait_ob','wait_decision','run_id','actor_id','node_id','decision_id','decider','change_id','window_id'];
 const FIELDS={
  obligation:'ob_id root_id kind holder state ticket title opened_at started_at progress_at closed_at due_at wait_ob wait_decision links',
- run:'run_id kind actor_id ob_id node_id started_at last_seen_at progress_at ended_at quiet_until max_silence outcome window_id window_link',
+ run:'run_id kind actor_id ob_id node_id started_at last_seen_at progress_at ended_at quiet_until max_silence outcome window_id window_link window_reason',
  window:'window_id node_id state reason observed_at tried_at',
- node:'node_id last_sync_at max_silence',
+ node:'node_id last_sync_at max_silence hc_ok_at hc_error',
  decision:'decision_id decider title asked_at answered_at withdrawn_at applied_at links',
  change:'change_id ticket ci head_at merged_at closed_at',
 };

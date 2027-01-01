@@ -49,9 +49,11 @@
 
 창 상태는 IYEN-410의 표와 뷰를 읽으므로 DB에 `server/sql/upgrade/006-window.sql`이 먼저 적용돼 있어야 합니다. 받는 쪽도 먼저 배포합니다. 옛 받는 쪽은 새 칸과 `window` 행을 422로 거절합니다.
 
-`run`에는 `window_id`, `window_link`를, `window` 행에는 `window_id`, `node_id`, `state`, `reason`, `observed_at`, `tried_at`만 보냅니다. `work sessions`가 보는 실행(끝나지 않은 것, 열린 업무의 마지막 것)에 이어진 창만 보냅니다. 창 주소, 생성 시각, 라벨의 실행 목록은 보내지 않습니다. 창을 찾지 못한 실행(`unresolved`)의 조회 실패 이유는 보내지 않습니다.
+`run`에는 `window_id`, `window_link`, `window_reason`을, `node` 행에는 `hc_ok_at`, `hc_error`를, `window` 행에는 `window_id`, `node_id`, `state`, `reason`, `observed_at`, `tried_at`만 보냅니다. `work sessions`가 보는 실행(끝나지 않은 것, 열린 업무의 마지막 것)에 이어진 창만 보냅니다. 창 주소, 생성 시각, 라벨의 실행 목록은 보내지 않습니다. `window_reason`은 창을 찾지 못한 실행(`unresolved`)에만 있고 `hc_unavailable`, `timeout`, `bad_response` 같은 정해진 코드만 담습니다. `hc_ok_at`은 그 기기의 hc 조회가 마지막으로 성공한 DB 시각이며 보낸 시각이 아닙니다.
 
-창 관측 시각은 30초마다 바뀌므로 보내는 창 하나가 받는 쪽에 하루 약 2,900번 씁니다. D1 무료 쓰기 한도(하루 100,000행)를 넘지 않는지, 켜기 전에 `work sessions --json --all`에서 창 수를 세어 확인합니다.
+창 행은 상태·이유가 바뀔 때만(사라짐 포함) 보냅니다. `observed_at`, `tried_at`은 그때의 값이고 이 두 시각만 바뀌면 보내지 않으며 대조에도 넣지 않습니다. 살아 있음은 `node` 행 하나가 말하고, 시각만 바뀌면 기기마다 1분에 한 번 보냅니다. 받는 쪽은 `hc_ok_at`이 3분을 넘으면 그 기기의 창을 모두 모름으로 봅니다. 성공한 관측이 지나가는데 혼자 3분 넘게 갱신되지 않은 창은 `unknown`으로 보냅니다.
+
+D1 쓰기는 기기 행이 세 기기에서 하루 4,320번까지, 여기에 20초마다의 수신 시각과 바뀐 행이 더해집니다(계산값).
 
 ## 끄기
 

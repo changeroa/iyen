@@ -58,54 +58,63 @@ test('times without an ISO form become null',()=>{
  assert.deepEqual([data.quiet_until,data.progress_at,data.started_at,data.max_silence],[null,null,'1970-01-01T00:00:00.000Z',600]);
 });
 
-// A made-up DB: state is a map of node id -> last_sync_at, asOf moves with every look.
+// A made-up DB: state is a map of run id -> progress_at, asOf moves with every look.
 async function world(t,options){
  const receiver=await fakeReceiver(options);t.after(()=>receiver.close());
- const base=Date.now()-3600000,h=/** @type {any} */({receiver,minute:0,state:{'node-a':1},logs:[],looks:0});
+ const base=Date.now()-3600000,h=/** @type {any} */({receiver,minute:0,state:{'run-a':1},logs:[],looks:0});
  h.post=poster({url:receiver.url,token:{clientId:'id',clientSecret:'cs'}},300);
- h.read=async()=>({asOf:new Date(base+h.looks++*1000).toISOString(),rows:Object.entries(h.state).map(([id,at])=>toRow('node',{node_id:id,last_sync_at:new Date(at*1000),max_silence:180}))});
+ h.read=async()=>({asOf:new Date(base+h.looks++*1000).toISOString(),rows:Object.entries(h.state).map(([id,at])=>toRow('run',{run_id:id,progress_at:new Date(at*1000),max_silence:180}))});
  h.start=()=>createFeed({read:()=>h.read(),post:h.post,log:x=>h.logs.push(x),now:()=>h.minute*60000});
  h.feed=h.start();
  h.bodies=()=>receiver.requests.map(r=>JSON.parse(r.body));
- h.same=()=>assert.deepEqual(receiver.rows('node').map(n=>[n.node_id,Date.parse(n.last_sync_at)/1000]).sort(),Object.entries(h.state).sort());
+ h.same=()=>assert.deepEqual(receiver.rows('run').map(n=>[n.run_id,Date.parse(n.progress_at)/1000]).sort(),Object.entries(h.state).sort());
  return h;
 }
 test('first everything and the list, then only what changed, an empty batch when nothing did, the list after ten minutes',async t=>{
- const h=await world(t);h.state={'node-a':1,'node-b':1};
- await h.feed.round();await h.feed.round();h.state['node-b']=2;await h.feed.round();
- h.minute=MANIFEST_MS/60000;delete h.state['node-a'];await h.feed.round();
- assert.deepEqual(h.bodies().map(b=>[b.rows.map(r=>r.id).join(),b.manifest?.length]),[['node-a,node-b',undefined],['',2],['',undefined],['node-b',undefined],['',1]]);
+ const h=await world(t);h.state={'run-a':1,'run-b':1};
+ await h.feed.round();await h.feed.round();h.state['run-b']=2;await h.feed.round();
+ h.minute=MANIFEST_MS/60000;delete h.state['run-a'];await h.feed.round();
+ assert.deepEqual(h.bodies().map(b=>[b.rows.map(r=>r.id).join(),b.manifest?.length]),[['run-a,run-b',undefined],['',2],['',undefined],['run-b',undefined],['',1]]);
  h.same();
  assert.match(h.logs.at(-1),/^manifest rows=1 mismatch=0 missing=0 removed=1$/);
  const {headers}=h.receiver.requests[0];assert.equal(headers['cf-access-client-id'],'id');assert.equal(headers['cf-access-client-secret'],'cs');
 });
 test('no more than 200 rows and 1 MB in a request, and the list only after the last of them',async t=>{
- const h=await world(t);h.state=Object.fromEntries(Array.from({length:450},(_,i)=>['node-'+i,1]));
+ const h=await world(t);h.state=Object.fromEntries(Array.from({length:450},(_,i)=>['run-'+i,1]));
  await h.feed.round();
  assert.deepEqual(h.bodies().map(b=>[b.rows.length,b.manifest?.length]),[[200,undefined],[200,undefined],[50,undefined],[0,450]]);h.same();
 });
 test('an answer that was lost leaves nothing taken for sent: A, B (stored, unanswered), A again',async t=>{
  const h=await world(t);await h.feed.round();
- h.state['node-a']=2;h.receiver.mode='lose';await assert.rejects(h.feed.round());
- assert.equal(h.receiver.rows('node')[0].last_sync_at,'1970-01-01T00:00:02.000Z');
- h.state['node-a']=1;h.receiver.mode='ok';await h.feed.round();h.same();
+ h.state['run-a']=2;h.receiver.mode='lose';await assert.rejects(h.feed.round());
+ assert.equal(h.receiver.rows('run')[0].progress_at,'1970-01-01T00:00:02.000Z');
+ h.state['run-a']=1;h.receiver.mode='ok';await h.feed.round();h.same();
 });
 test('what the receiver lost is named by the list, logged, and sent again in the next round',async t=>{
- const h=await world(t);h.state={'node-a':1,'node-b':1};await h.feed.round();
+ const h=await world(t);h.state={'run-a':1,'run-b':1};await h.feed.round();
  h.receiver.store.clear();h.minute=10;await h.feed.round();
  assert.match(h.logs.at(-1),/mismatch=2 missing=2/);
  await h.feed.round();h.same();
 });
 test('a row the receiver does not take is left out and named; the others arrive',async t=>{
- const h=await world(t,{refuse:r=>r.id==='node-7'});h.state=Object.fromEntries(Array.from({length:30},(_,i)=>['node-'+i,1]));
- await h.feed.round();assert.equal(h.receiver.rows('node').length,29);
- assert.deepEqual(h.logs.filter(l=>l.startsWith('row_refused')),['row_refused table=node code=http_422']);
+ const h=await world(t,{refuse:r=>r.id==='run-7'});h.state=Object.fromEntries(Array.from({length:30},(_,i)=>['run-'+i,1]));
+ await h.feed.round();assert.equal(h.receiver.rows('run').length,29);
+ assert.deepEqual(h.logs.filter(l=>l.startsWith('row_refused')),['row_refused table=run code=http_422']);
  assert.match(h.logs.at(-1),/mismatch=1 missing=1/);
 });
 test('when the envelope itself is refused no row is blamed',async t=>{
- const h=await world(t,{now:()=>0});h.state={'node-a':1,'node-b':1};
+ const h=await world(t,{now:()=>0});h.state={'run-a':1,'run-b':1};
  await assert.rejects(h.feed.round(),/http_422/);
  assert.equal(h.receiver.requests.length,2);assert.deepEqual(h.logs,[]);
+});
+test('a machine row of which only the times moved goes once a minute, and anything else in it at once',async t=>{
+ const h=await world(t);let seen=1,error=null;
+ h.read=async()=>({asOf:new Date(Date.now()-600000+h.looks++*1000).toISOString(),rows:[toRow('node',{node_id:'node-a',last_sync_at:new Date(0),max_silence:180,hc_ok_at:new Date(seen*1000),hc_error:error})]});
+ const sent=()=>h.bodies().flatMap(b=>b.rows).length,round=async()=>{seen++;await h.feed.round();h.minute+=1/3;};
+ for(let i=0;i<30;i++)await round();
+ assert.equal(sent(),10);assert.match(h.logs.at(-1),/mismatch=0/);
+ error='timeout';await round();
+ assert.equal(sent(),11);assert.equal(h.receiver.rows('node')[0].hc_error,'timeout');
 });
 test('a failed look sends nothing, an empty one never sends an empty list, a DB clock that went back sends nothing',async t=>{
  const h=await world(t),read=h.read;

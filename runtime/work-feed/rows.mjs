@@ -13,14 +13,21 @@ const TABLES={
   fields:{ob_id:'id',root_id:'id',kind:'word',holder:'id',state:'word',ticket:'id',title:'title',opened_at:'time',started_at:'time',progress_at:'time',closed_at:'time',due_at:'time',wait_ob:'id',wait_decision:'id'},
   refs:['source_ref','report_to']},
  // The window link of IYEN-410, only for the runs work.sessions looks at. Another run has null: not observed.
- run:{from:`(SELECT r.*,l.window_id,l.window_link FROM work.run r LEFT JOIN work.v_current_run c USING (run_id) LEFT JOIN work.v_window_link l ON l.run_id=c.run_id) t WHERE ended_at IS NULL OR ended_at>now()-interval '24 hours' OR run_id IN (
+ // A run that should have a window and has none says why, as a code only: what work.sessions shows as its reason.
+ run:{from:`(SELECT r.*,l.window_id,l.window_link,CASE WHEN l.window_link='unresolved' THEN (SELECT CASE WHEN e IN ('hc_unavailable','timeout','bad_response') THEN e WHEN e IS NOT NULL THEN 'bad_response' END
+    FROM (SELECT coalesce(s.error,s.failed->>split_part(r.address,'/',2)) AS e FROM work.window_scan s WHERE s.node_id=split_part(r.address,'/',1)) x) END AS window_reason
+   FROM work.run r LEFT JOIN work.v_current_run c USING (run_id) LEFT JOIN work.v_window_link l ON l.run_id=c.run_id) t WHERE ended_at IS NULL OR ended_at>now()-interval '24 hours' OR run_id IN (
    SELECT DISTINCT ON (r.ob_id) r.run_id FROM work.run r JOIN work.obligation o USING (ob_id) WHERE o.state IN ('open','claimed_done') ORDER BY r.ob_id,r.started_at DESC,r.run_id DESC)`,
-  fields:{run_id:'id',kind:'word',actor_id:'id',ob_id:'id',node_id:'id',started_at:'time',last_seen_at:'time',progress_at:'time',ended_at:'time',quiet_until:'time',max_silence:'seconds',outcome:'word',window_id:'id',window_link:'word'}},
- // Only windows a sent run is linked to: every scan moves the times of a row, and each row sent is a write there.
- // address, born_ms and run_ids stay here.
- window:{from:`work.window t WHERE window_id IN (SELECT l.window_id FROM work.v_current_run c JOIN work.v_window_link l USING (run_id))`,
-  fields:{window_id:'id',node_id:'id',state:'word',reason:'word',observed_at:'time',tried_at:'time'}},
- node:{from:'work.node t',fields:{node_id:'id',last_sync_at:'time',max_silence:'seconds'}},
+  fields:{run_id:'id',kind:'word',actor_id:'id',ob_id:'id',node_id:'id',started_at:'time',last_seen_at:'time',progress_at:'time',ended_at:'time',quiet_until:'time',max_silence:'seconds',outcome:'word',window_id:'id',window_link:'word',window_reason:'word'}},
+ // Only windows a sent run is linked to. address, born_ms and run_ids stay here. Every scan moves the two times, and each
+ // row sent is a write there, so they are not part of the hash. A window the looks of its machine have passed by for
+ // over three minutes is unknown.
+ window:{from:`(SELECT w.window_id,w.node_id,CASE WHEN w.reason IS NULL AND s.error IS NULL AND w.observed_at<s.ok_at-interval '180 seconds' THEN 'unknown' ELSE w.state END AS state,
+    w.reason,w.observed_at,w.tried_at FROM work.window w LEFT JOIN work.window_scan s USING (node_id)) t WHERE window_id IN (SELECT l.window_id FROM work.v_current_run c JOIN work.v_window_link l USING (run_id))`,
+  fields:{window_id:'id',node_id:'id',state:'word',reason:'word',observed_at:'time',tried_at:'time'},unhashed:['observed_at','tried_at']},
+ // hc_ok_at is when hc there last answered, by the DB, never when this was read or sent.
+ node:{from:'(SELECT n.node_id,n.last_sync_at,n.max_silence,s.ok_at AS hc_ok_at,s.error AS hc_error FROM work.node n LEFT JOIN work.window_scan s USING (node_id)) t',
+  fields:{node_id:'id',last_sync_at:'time',max_silence:'seconds',hc_ok_at:'time',hc_error:'word'}},
  decision:{from:`work.decision t WHERE (answered_at IS NULL AND withdrawn_at IS NULL) OR answered_at>now()-interval '24 hours' OR withdrawn_at>now()-interval '24 hours'`,
   fields:{decision_id:'id',decider:'id',title:'title',asked_at:'time',answered_at:'time',withdrawn_at:'time',applied_at:'time'},
   refs:['origin_ref','answer_ref','applied_ref']},
@@ -45,7 +52,7 @@ export function linkOf(ref,{slack,mask}){
 }
 
 export function toRow(table,raw,{slack,mask=masker()}=/** @type {Options} */({})){
- const {fields,refs}=TABLES[table],data={};
+ const {fields,refs,unhashed=[]}=TABLES[table],data={};
  const as={
   id:mask.id,title:mask.title,word:v=>v,seconds:v=>v,
   // infinity and years past 9999 have no ISO form the receiver takes.
@@ -53,7 +60,7 @@ export function toRow(table,raw,{slack,mask=masker()}=/** @type {Options} */({})
  };
  for(const [name,type] of Object.entries(fields))data[name]=as[type](raw[name]??null);
  if(refs)data.links=[...new Set(refs.map(r=>linkOf(raw[r],{slack,mask})).filter(Boolean))];
- return {table,id:data[Object.keys(fields)[0]],hash:sha256(JSON.stringify(data)),data};
+ return {table,id:data[Object.keys(fields)[0]],hash:sha256(JSON.stringify(data,(key,value)=>unhashed.includes(key)?undefined:value)),data};
 }
 
 /** One look at the DB as of one moment: {asOf, rows}. open() -> {query,end}. Never longer than `timeout`, whatever the DB does. */

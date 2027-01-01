@@ -10,7 +10,7 @@ import {connect} from '../work-watch/db.mjs';
 import {masker} from './mask.mjs';
 import {fail,snapshot} from './rows.mjs';
 
-export const EVERY_MS=20000,MANIFEST_MS=10*60000,REQUEST_MS=10000;
+export const EVERY_MS=20000,MANIFEST_MS=10*60000,REQUEST_MS=10000,ALIVE_MS=60000;
 export const MAX_ROWS=200,MAX_BYTES=900000;
 /** Requests the receiver may turn down in one round while a row it does not take is looked for. */
 const MAX_REFUSED=40;
@@ -46,17 +46,26 @@ export const poster=({url,token},timeout=REQUEST_MS)=>async body=>{
 };
 
 const keyOf=r=>r.table+'\n'+r.id;
+// A machine's row is its sign of life and its two times keep moving. This is the rest of it.
+const still=({data:{last_sync_at,hc_ok_at,...rest}})=>JSON.stringify([rest,!!last_sync_at,!!hc_ok_at]);
 /** read() -> {asOf,rows}; post(text) -> the receiver's answer, or throws. round() is one look and what it takes to send it. */
 export function createFeed({read,post,log=console.log,now=()=>performance.now()}){
  const confirmed=new Map(),refused=new Map();   // key -> hash
+ const alive=new Map();                         // key of a machine -> {row,at} last confirmed
  let lastAsOf='',manifestAt=-Infinity;
 
  async function round(){
-  const {asOf,rows}=await read();
+  const seen=await read(),{asOf}=seen;
   // The receiver ignores rows older than what it has, and would still say ok.
   if(asOf<=lastAsOf)throw fail('db_clock_went_back');
+  // A machine's row of which only the times moved goes once a minute. Until then the one already there stands for it,
+  // in the manifest too.
+  const rows=seen.rows.map(r=>{
+   const last=r.table==='node'&&alive.get(keyOf(r));
+   return last&&confirmed.get(keyOf(r))===last.row.hash&&still(r)===still(last.row)&&now()-last.at<ALIVE_MS-1000?last.row:r;
+  });
   const present=new Set(rows.map(keyOf));
-  for(const known of [confirmed,refused])for(const key of known.keys())if(!present.has(key))known.delete(key);
+  for(const known of [confirmed,refused,alive])for(const key of known.keys())if(!present.has(key))known.delete(key);
 
   let turnedDown=0,envelopeOk=false;
   const deliver=async(batch,manifest)=>{
@@ -64,7 +73,10 @@ export function createFeed({read,post,log=console.log,now=()=>performance.now()}
    for(const r of batch)confirmed.delete(keyOf(r));
    const answer=await post(JSON.stringify({v:1,asOf,rows:batch,...(manifest&&{manifest})}));
    lastAsOf=asOf;
-   for(const r of batch){confirmed.set(keyOf(r),r.hash);refused.delete(keyOf(r));}
+   for(const r of batch){
+    confirmed.set(keyOf(r),r.hash);refused.delete(keyOf(r));
+    if(r.table==='node'&&alive.get(keyOf(r))?.row!==r)alive.set(keyOf(r),{row:r,at:now()});
+   }
    return answer;
   };
   // One row the receiver does not take must not hold back the others: halve until it is alone, and leave it out.
