@@ -90,7 +90,7 @@ test('what is in scope: open and lately closed work, its last run, its changes, 
  assert.match(h.logs.at(-1),/mismatch=0/);
 });
 
-test('the program itself, at its real pace: a state change and a bare beat arrive within a minute, and again after a restart',{skip,timeout:150000},async t=>{
+test('the program itself, at its real pace: a state change and a bare beat arrive within a minute, and again after a restart',{skip,timeout:240000},async t=>{
  const h=await world(t,{login:'watcher'}),home=mkdtempSync(join(tmpdir(),'work-feed-'));t.after(()=>rmSync(home,{recursive:true,force:true}));
  writeFileSync(join(home,'token.json'),JSON.stringify({clientId:'the-client-id',clientSecret:'the-client-secret'}),{mode:0o600});
  writeFileSync(join(home,'feed.json'),JSON.stringify({url:h.receiver.url,serviceToken:join(home,'token.json'),db:h.dbConfig}),{mode:0o600});
@@ -106,6 +106,9 @@ test('the program itself, at its real pace: a state change and a bare beat arriv
  const beat=await until(()=>h.receiver.rows('run')[0].progress_at===progress,60000);
  await h.put('node-b',['ob.done','ob:x','dev',{evidence:'링크',terminal:'끝'}]);
  const change=await until(()=>h.receiver.rows('obligation')[0].state==='done',60000);
+ // The machine's row goes once a minute.
+ const [{last_sync_at}]=await h.admin.query("SELECT last_sync_at FROM work.node WHERE node_id='node-b'");
+ await until(()=>h.receiver.rows('node').find(n=>n.node_id==='node-b').last_sync_at===last_sync_at.toISOString(),90000);
  await h.same();
  t.diagnostic(`beat ${Math.round(beat)} ms, state ${Math.round(change)} ms`);
  child.kill();await new Promise(done=>child.once('exit',done));
@@ -144,7 +147,7 @@ test('after ten minutes without the receiver, and after a restart of the feed, b
   if(i===20)await h.put('node-a',['decision.answered','dec:x','owner',{answer:'가',ref:'r',revision:1}],['change.merged','pr:r#1','iyen',{sha:'s'}]);
   await assert.rejects(h.feed.round());
  }
- h.receiver.mode='ok';await h.feed.round();
+ h.receiver.mode='ok';h.minute+=1;await h.feed.round();
  await h.same();assert.match(h.logs.at(-1),/^manifest rows=9 mismatch=0 missing=0 removed=0$/);
  await h.put('node-b',['ob.cancelled','ob:z','dev',{why:'그만'}],['run.ended','run:1','dev',{outcome:'ok'}]);
  h.feed=h.start();await h.feed.round();
@@ -234,4 +237,74 @@ test('a DB that is gone sends nothing, and the loop goes on by itself when it is
  h.admin=await connect({host:sock,user:'postgres',database:h.name});
  assert.equal(h.receiver.rows('obligation').length,1);assert.ok(h.logs.filter(l=>l.startsWith('feed_failed')).length<=3);
  await h.admin.end();
+});
+
+test('hc windows: only those of runs looked at, the same values as work.sessions, and a failure removes nothing',{skip},async t=>{
+ const h=await world(t),started=new Date(Date.now()-600000).toISOString();
+ await h.put('node-b',['ob.open','ob:x','dev',ob()],['run.started','run:1','dev',{...lane,address:'node-b/t1',ob_id:'ob:x'},started],
+  ['run.started','run:2','dev',{...lane,address:'node-b/t2',ob_id:'ob:x'},started],['run.ended','run:2','dev',{outcome:'ok'},started]);
+ const born=Date.now()-700000,win=(address,status)=>({address,born_ms:born,status,run_ids:[]});
+ const observe=scan=>h.admin.query('SELECT work.observe($1,$2::jsonb)',['node-b',JSON.stringify({age_ms:0,...scan})]);
+ const sent=()=>({windows:h.receiver.rows('window'),runs:Object.fromEntries(h.receiver.rows('run').map(r=>[r.run_id,r]))});
+ await observe({windows:[win('t1','working'),win('t2','working'),win('t9','working')]});
+ await h.feed.round();
+ let {windows,runs}=sent();
+ assert.equal(windows.length,1);assert.deepEqual(Object.keys(windows[0]).sort(),['node_id','observed_at','reason','state','tried_at','window_id']);
+ assert.deepEqual([runs['run:1'].window_id,runs['run:1'].window_link],[windows[0].window_id,'linked']);
+ assert.deepEqual([runs['run:2'].window_id,runs['run:2'].window_link],[null,null]);
+ const [seen]=await h.admin.query("SELECT window_id,window_state,observed_at FROM work.sessions() WHERE run_id='run:1'");
+ assert.deepEqual([seen.window_id,seen.window_state,seen.observed_at.toISOString()],[windows[0].window_id,windows[0].state,windows[0].observed_at]);
+ // The same cases as the receiver judges, asked of the DB.
+ for(const c of JSON.parse(readFileSync(new URL('window-judgment.json',import.meta.url),'utf8'))){
+  await h.admin.query("UPDATE work.window SET state=$1,reason=$2,observed_at='2027-01-01T00:00:00Z'",[c.state,c.reason]);
+  const [row]=await h.admin.query("SELECT window_state FROM work.sessions($1) WHERE run_id='run:1'",[new Date(Date.parse('2027-01-01T00:00:00Z')+c.age*1000).toISOString()]);
+  assert.equal(row.window_state,c.current,c.name);
+ }
+ await observe({windows:[win('t1','working')]});
+ await observe({error:'timeout'});
+ await h.feed.round();
+ ({windows,runs}=sent());
+ assert.deepEqual([windows[0].state,windows[0].reason,runs['run:1'].window_link],['working','timeout','linked']);
+ await observe({windows:[]});
+ h.feed=h.start();await h.feed.round();
+ assert.deepEqual([sent().windows[0].state,sent().windows[0].reason],['gone',null]);
+});
+
+test('an unchanged window is written once in ten minutes, a machine at most once a minute, and failures say only a code',{skip},async t=>{
+ const h=await world(t),started=new Date(Date.now()-600000).toISOString(),born=Date.now()-700000;
+ await h.put('node-b',['ob.open','ob:x','dev',ob()],['run.started','run:1','dev',{...lane,address:'node-b/t1',ob_id:'ob:x'},started],
+  ['run.started','run:5','dev',{...lane,address:'node-b/t5',ob_id:'ob:x'},started]);
+ const observe=scan=>h.admin.query('SELECT work.observe($1,$2::jsonb)',['node-b',JSON.stringify({age_ms:0,...scan})]);
+ const there=[{address:'t1',born_ms:born,status:'working',run_ids:[]},{address:'t5',bad:true,error:'timeout'}];
+ const writes=(table,id)=>h.receiver.store.get(table+'\n'+id).writes;
+ const round=async()=>{await h.feed.round();h.minute+=1/3;};
+ const node=()=>h.receiver.rows('node').find(n=>n.node_id==='node-b'),run=id=>h.receiver.rows('run').find(r=>r.run_id===id);
+ const scanned=async()=>(await h.admin.query("SELECT ok_at FROM work.window_scan WHERE node_id='node-b'"))[0].ok_at.toISOString();
+ await observe({windows:there});await round();
+ const [window]=h.receiver.rows('window');
+ assert.deepEqual([node().hc_ok_at,node().hc_error],[await scanned(),null]);
+ assert.deepEqual([run('run:1').window_reason,run('run:5').window_link,run('run:5').window_reason],[null,'unresolved','timeout']);
+ for(let i=0;i<30;i++){await observe({windows:there});await round();}
+ assert.equal(writes('window',window.window_id),1);
+ assert.equal(writes('node','node-b'),11);                     // the first, then one a minute
+ assert.ok(Date.parse(await scanned())-Date.parse(node().hc_ok_at)<60000);
+ assert.match(h.logs.at(-1),/mismatch=0/);
+ // A failing look is told at once, and the time of the last good one stays.
+ const good=await scanned();
+ await observe({error:'hc_unavailable'});await round();
+ assert.deepEqual([node().hc_ok_at,node().hc_error,run('run:5').window_reason],[good,'hc_unavailable','hc_unavailable']);
+ assert.equal(writes('window',window.window_id),2);
+ // No scan at all: the time does not move however often the feed sends.
+ const before=writes('node','node-b');
+ for(let i=0;i<9;i++)await round();
+ assert.deepEqual([node().hc_ok_at,writes('node','node-b')],[good,before]);
+ // One window the good looks have passed by.
+ await observe({windows:there});await round();
+ await h.admin.query("UPDATE work.window SET observed_at=now()-interval '200 seconds'");
+ const old=writes('window',window.window_id);
+ await round();await round();
+ assert.deepEqual([h.receiver.rows('window')[0].state,writes('window',window.window_id)],['unknown',old+1]);
+ // Gone is one write.
+ await observe({windows:[]});await round();await observe({windows:[]});await round();
+ assert.deepEqual([h.receiver.rows('window')[0].state,writes('window',window.window_id)],['gone',old+2]);
 });
