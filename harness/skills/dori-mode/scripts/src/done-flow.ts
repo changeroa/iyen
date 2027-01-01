@@ -8,7 +8,7 @@ import { sendVerified } from "./sessions.ts";
 import { type Check, checkDone, type SignalIo, Unreached } from "./signals.ts";
 import { remoteHost } from "./remote-signals.ts";
 import { hostAnswers, hostRunner, discoverWorktrees, unpushedWork } from "./lane-host.ts";
-import { laneProcesses, notItsTerminal, stopLeftovers } from "./lane-processes.ts";
+import { foreignRefusal, laneProcesses, notItsTerminal, stopLeftovers } from "./lane-processes.ts";
 import { HOOK_TIMEOUT_MS } from "./silence.ts";
 import { Supervision } from "./supervision.ts";
 import { Lessons, type LessonInput } from "./lessons.ts";
@@ -79,14 +79,8 @@ type Closed = { readonly closed: boolean; readonly lines: string[] };
 type CloseLesson = Pick<LessonInput, "rule" | "evidence">;
 
 export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, lesson?: CloseLesson): Promise<Closed> => {
-  const foreign = await notItsTerminal(deps.run, lane, sessionOf(lane));
-  if (foreign)
-    return {
-      closed: false,
-      lines: [
-        `REFUSED ${lane.key}: ${foreign}. If the lane runs on another machine, set "sessionRef" in ${deps.registry.path(lane.key)} to {"runtime":"hc","id":"<machine>/<terminal>","hub":{"hc":"<the hub's hc command>","id":"<its address on the hub>"}} and close it again`,
-      ],
-    };
+  const refusal = await foreignRefusal(deps.run, lane, deps.registry.path(lane.key), "close");
+  if (refusal) return { closed: false, lines: [refusal] };
   const checks = await checkDone(lane.done, deps.run, signalIo(deps, lane));
   if (checks.some((c) => !c.ok)) {
     const why = checks.some((c) => !c.ok && !c.unreached)
@@ -99,6 +93,18 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, lesson
 
 const signalLine = (c: Check): string =>
   `SIGNAL ${c.ok ? "OK " : c.unreached ? "???" : "NOT"} ${c.signal} -> ${c.detail}`;
+
+/** Cost is recorded on a best-effort basis: a failing hook is printed and never keeps a lane open. */
+export const recordCost = async (deps: FlowDeps, lane: Lane): Promise<string[]> => {
+  try {
+    const cost = await new Supervision({ ...deps, stateDir: deps.config.stateDir }, deps.config.supervision).close(
+      lane,
+    );
+    return cost ? [`COST ${lane.key} tokens=${cost.tokens ?? "unknown"} costUsd=${cost.costUsd ?? "unknown"}`] : [];
+  } catch (error) {
+    return [`COST ${lane.key} not recorded: ${error instanceof Error ? error.message : String(error)}`];
+  }
+};
 
 /**
  * Closes a lane whose terminal and Done signals the caller has just checked: neither check is repeated. hc is still asked
@@ -113,15 +119,7 @@ const closeChecked = async (
 ): Promise<Closed> => {
   const exists = lane.outbox ? () => true : (deps.exists ?? existsSync);
   const lines = checks.map(signalLine);
-  // Cost is recorded on a best-effort basis: a failing hook is printed and never keeps a verified lane open.
-  try {
-    const cost = await new Supervision({ ...deps, stateDir: deps.config.stateDir }, deps.config.supervision).close(
-      lane,
-    );
-    if (cost) lines.push(`COST ${lane.key} tokens=${cost.tokens ?? "unknown"} costUsd=${cost.costUsd ?? "unknown"}`);
-  } catch (error) {
-    lines.push(`COST ${lane.key} not recorded: ${error instanceof Error ? error.message : String(error)}`);
-  }
+  lines.push(...(await recordCost(deps, lane)));
   const cleanup: string[] = [];
   const hook = deps.config.hooks.threadDone;
   if (hook && lane.thread !== "none") {
@@ -163,7 +161,7 @@ const closeChecked = async (
 };
 
 /** Closes the lane's tab when it has one, else its session; a failed close is named in the receipt, never thrown. */
-const closeSession = async (deps: FlowDeps, ref: SessionRef): Promise<string> => {
+export const closeSession = async (deps: FlowDeps, ref: SessionRef): Promise<string> => {
   const what = ref.container ? `tab ${ref.container}` : `pane ${ref.id}`;
   try {
     await runtimesOf(deps)

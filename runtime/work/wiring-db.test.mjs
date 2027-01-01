@@ -273,6 +273,21 @@ test('a lane is opened, claimed and closed; a second lane for the same work is o
   assert.ok(!JSON.stringify(events()).includes('brief'));
 });
 
+test('a cancelled lane cancels its work instead of finishing it, unless the successor carries it on', options, async t => {
+  const h = await setup(t);
+  h.terminals = {a: {live: true}, b: {live: true}, c: {live: true}};
+  await h.start(); await sent(h);
+  const cancel = (key, successor) => { const file = join(h.state, 'lanes', key + '.json'), at = new Date().toISOString();
+    writeFileSync(file, JSON.stringify({...JSON.parse(readFileSync(file)), closedAt: at, cancelled: {at, reason: '막힘', successor}})); };
+  const state = task => pg.rows(`SELECT state FROM work.obligation WHERE ob_id = 'ob:IYEN-9/${task}'`)[0].state;
+  lane(h, 'a'); lane(h, 'c', {task: 'review'}); await minutes(h);
+  lane(h, 'b'); await minutes(h);
+  cancel('a', 'b'); cancel('c'); await minutes(h);
+  assert.deepEqual([state('coding'), state('review')], ['open', 'cancelled']);
+  assert.equal(pg.sql("SELECT terminal_reason FROM work.obligation WHERE ob_id = 'ob:IYEN-9/review'"), '막힘');
+  assert.deepEqual(wrong(), []);
+});
+
 test('handing over: the lead calls a role bot, and its run ends as handed before its work closes', options, async t => {
   const h = await setup(t), item = owner(h, 1);
   await h.start();

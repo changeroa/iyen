@@ -1,5 +1,5 @@
 import type { SessionRef, TerminalKind } from "../../../../src/runtime/types.ts";
-import type { Lane } from "./registry.ts";
+import { type Lane, sessionOf } from "./registry.ts";
 import type { ChosenRuntimes, Runner } from "./run.ts";
 import { descendants, PS_ARGV, type Proc, parseProcs } from "./session-id.ts";
 
@@ -90,4 +90,17 @@ export const stopLeftovers = async (run: Runner, before: Snapshot): Promise<stri
   return r.code === 0
     ? `${what}, stopped: ${alive.join(" ")}`
     : `${what}, stop incomplete (${r.err.slice(0, 120)}): ${alive.join(" ")}`;
+};
+
+/** The REFUSED line of a command that would close another program's terminal. */
+export const foreignRefusal = async (
+  run: Runner,
+  lane: Lane,
+  record: string,
+  verb: string,
+): Promise<string | undefined> => {
+  const foreign = await notItsTerminal(run, lane, sessionOf(lane));
+  return foreign
+    ? `REFUSED ${lane.key}: ${foreign}. If the lane runs on another machine, set "sessionRef" in ${record} to {"runtime":"hc","id":"<machine>/<terminal>","hub":{"hc":"<the hub's hc command>","id":"<its address on the hub>"}} and ${verb} it again`
+    : undefined;
 };

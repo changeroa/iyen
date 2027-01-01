@@ -152,6 +152,7 @@ for (const [id, r] of requests) {
 
 for (const file of (await readdir(LANES)).filter(f => f.endsWith('.json'))) {
   const lane = JSON.parse(await readFile(`${LANES}/${file}`, 'utf8'));
+  if (lane.cancelled) continue;   // `dori cancel`: closed, but not done
   const closedAt = lane.closedAt ?? lane.history?.findLast?.(h => h.status === 'closed')?.at ?? null;
   const closed = !!closedAt || lane.status === 'closed';
   const alive = closed ? null : await liveness(lane);

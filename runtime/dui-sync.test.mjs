@@ -106,6 +106,15 @@ for (const [key, lane] of Object.entries(REMOTE))
     assert.deepEqual([shown[key].state, unchecked(shown[key])], ['progress', false]);
   });
 
+test('a cancelled lane is not shown as done', async t => {
+  const now = new Date().toISOString();
+  const closed = {pane: 'hub/t6', closedAt: now};
+  const {body} = await sync(t, 'dui-now-sync.mjs', quiet, {hub: inventory(),
+    remote: {finished: closed, dropped: {...closed, cancelled: {at: now, reason: '중복'}}}});
+  assert.equal(lanesOf(body).finished.state, 'done');
+  assert.equal(lanesOf(body).dropped, undefined);
+});
+
 test('a hub is asked once for all its lanes, and a lane it no longer lists is left out', async t => {
   const {body, hubCalls} = await sync(t, 'dui-now-sync.mjs', quiet, {hub: inventory(),
     // The last two carry the number of a terminal that is live elsewhere.

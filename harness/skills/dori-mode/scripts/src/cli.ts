@@ -44,6 +44,9 @@ const USAGE = `dori <command> [options]
   worklog list [--open]                items as JSON; <stateDir>/worklog.md holds the same for reading
   close  <key> [--note TEXT] [--lesson TEXT] [--evidence PATH]
                                        close now (Done signals must read back live); an optional lesson never blocks it
+  cancel <key> --reason TEXT [--successor KEY]
+                                       close a blocked, duplicate or dropped lane as cancelled, not done: no Done check,
+                                       worktrees kept
   pause  <key> [--note TEXT]           the owner said wait: goal paused (read back), running turn stopped, no nudges; exit 3 if unconfirmed
   resume <key> [--note TEXT]           undo pause: goal resumed (read back), lane back to its earlier status
   watch                                long-running: emits LANE_* lines every 30 s; tells a lane's thread once when it has not reported for 2 h
@@ -98,6 +101,7 @@ const flags = parseArgs({
     rule: { type: "string" },
     outcome: { type: "string" },
     lesson: { type: "string" },
+    successor: { type: "string" },
     "dry-run": { type: "boolean" },
     print: { type: "boolean" },
     global: { type: "boolean" },
