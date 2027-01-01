@@ -18,6 +18,7 @@ import {receiptsOf} from './outbound.mjs';
 import {createTriage} from './triage.mjs';
 import {noteHanded} from './work/hooks.mjs';
 import {createWorkWake} from './work-wake.mjs';
+import {createTickWatch,noWatch,TICK_LIMIT_MS} from './tick-watch.mjs';
 
 // The digest manifest is published first. Replay membership before selecting pending work,
 // and settle children before the parent so a crash cannot orphan a notice.
@@ -118,7 +119,11 @@ export const ownerAlert=(cfg,slack)=>info=>notify(cfg,info,slack?.userSecret&&in
 export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date.now,
  link=cfg.leadTransport==='pi'?leadLink(dir):null,
  deliver=link?(_pane,text)=>push(dir,link,text):pane.deliver,leadState=link?()=>link.state():pane.leadState,
- alert=ownerAlert(cfg,slack),ask,workWakeQuery,workWakeConfig}){
+ alert=ownerAlert(cfg,slack),ask,workWakeQuery,workWakeConfig,watch=noWatch}){
+ const staged=(stage,fn)=>(...args)=>watch.run(stage,()=>fn(...args));
+ const socket=link;
+ if(socket)link={deliver:staged('deliver',delivery=>socket.deliver(delivery)),state:staged('lead_state',()=>socket.state())};
+ deliver=staged('deliver',deliver);leadState=staged('lead_state',leadState);alert=staged('alert',alert);
  const workWake=createWorkWake({dir,cfg,clock,query:workWakeQuery,readConfig:workWakeConfig});
  let batching=cfg.batch===true;
  const triage=createTriage({dir,cfg,clock,ask});
@@ -148,13 +153,14 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   await writeFile(prompt,text,{mode:0o600});
   // The session holds the item once; every later delivery is a reminder with a number of its own.
   const attempt=(e.redispatchCount??0)+(e.owed?.count??0)*(MAX_REDISPATCH+1);
-  const sending={...e,status:'dispatching',steered:e.steered||others.length>0,batchId:undefined,epoch:holder?.epoch,alertedAt:undefined,blockedAlertedAt:undefined};
+  const sending={...e,status:'dispatching',steered:e.steered||others.length>0,batchId:undefined,epoch:holder?.epoch,blockedAlertedAt:undefined};
   save(dir,sending);
   const answer=holder?await link.deliver({eventId:e.eventId,epoch:holder.epoch,text,
    ...(e.restarted||attempt?{reminder:{attempt,text:reminder(e,prompt)}}:{})}):'missing';
   // Without an answer, an item the lead may already have stays with it: the next lead then gets it marked as restarted.
-  const next=answer==='persisted'?{...sending,status:'submitted',submittedAt:new Date(now).toISOString()}:
-   answer==='queued'?sending:e.status==='dispatching'?e:{...e,status:'pending'};
+  // An item that still has no lead keeps the mark of its alert, or the next process would send it again.
+  const next=answer==='persisted'?{...sending,status:'submitted',submittedAt:new Date(now).toISOString(),alertedAt:undefined}:
+   answer==='queued'?sending:{...(e.status==='dispatching'?e:{...e,status:'pending'}),alertedAt:e.alertedAt};
   save(dir,next);
   void noteHanded([next],dir);
   await publish([...held,...others,next]);
@@ -165,12 +171,16 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  // While Claude calls fail nothing is handed over and no attempt is used up. One message at a time, later after each
  // failure, asks the lead to go on; the first call that works removes the record.
  let asked=0;
+ const haltAlerted=join(dir,'lead-halt-alerted');
  async function halted(now,waiting){
   const halt=readJson(haltPath(dir));
-  if(!halt){trackers.delete('lead-halt');return false;}
+  if(!halt){trackers.delete('lead-halt');rmSync(haltAlerted,{force:true});return false;}
   const since=Date.parse(halt.since),{tracker,alert:due}=track(trackers.get('lead-halt')??{id:'lead-halt',since,alerted:false},'lead-halt','lead_halted',now,HALT_ALERT_MS);
   trackers.set('lead-halt',tracker);
-  if(due&&cfg.alertsEnabled!==false)await alert({id:'lead-halt',reason:'lead_halted',minutes:Math.round((now-since)/60000),detail:halt.reason});
+  if(due&&cfg.alertsEnabled!==false&&readJson(haltAlerted)!==halt.since){
+   await atomic(haltAlerted,halt.since);
+   await alert({id:'lead-halt',reason:'lead_halted',minutes:Math.round((now-since)/60000),detail:halt.reason});
+  }
   const last=Math.max(Date.parse(halt.at),asked);
   if(waiting&&now-last>=Math.min(HALT_RETRY_MAX_MS,60000*2**(halt.failures-1))){
    asked=now;
@@ -187,7 +197,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   for(const e of list(dir).filter(e=>active(e)||(!link&&e.status==='pending'&&e.epoch))){
    if(e.epoch===holder.epoch||readJson(receipt(dir,e.eventId,'finish')))continue;
    await rm(receipt(dir,e.eventId,'accept'),{force:true});
-   settle(dir,e,{status:'pending',restarted:true,redispatchCount:0,nudgeCount:0,nudgedAt:undefined,epoch:undefined});
+   settle(dir,e,{status:'pending',restarted:true,redispatchCount:0,nudgeCount:0,nudgedAt:undefined,alertedAt:undefined,epoch:undefined});
   }
   return holder.epoch;
  }
@@ -223,7 +233,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   const again=items[0].status==='dispatching',batchId=again?items[0].batchId:'batch-'+now+'-'+randomUUID().slice(0,8);
   const holder=link?await readLease(dir):null,text=batchText(batchId,items,dir),at=new Date(now).toISOString();
   for(const e of items)await writeFile(itemPath(dir,e.eventId)+'.prompt.txt',instructions(e,itemPath(dir,e.eventId),past(e)),{mode:0o600});
-  const sending=items.map(e=>({...e,status:'dispatching',steered:false,batchId,epoch:holder?.epoch,alertedAt:undefined,blockedAlertedAt:undefined}));
+  const sending=items.map(e=>({...e,status:'dispatching',steered:false,batchId,epoch:holder?.epoch,blockedAlertedAt:undefined,...(link?{}:{alertedAt:undefined})}));
   for(const e of sending)save(dir,e);
   await publish([...held,...others,...sending]);
   let answer='missing';
@@ -235,7 +245,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
    else answer=await deliver(paneId,'Read '+prompt+' and follow its event instructions.',{queueWhileBusy:false,submitLeftover:false}).catch(()=>'failed');
   }
   const given=link?answer==='persisted':['queued','delivered'].includes(answer);
-  const next=sending.map((e,i)=>given?{...e,status:'submitted',submittedAt:at}:link&&(answer==='queued'||again)?e:
+  const next=sending.map((e,i)=>given?{...e,status:'submitted',submittedAt:at,alertedAt:undefined}:link&&(answer==='queued'||again)?{...e,alertedAt:items[i].alertedAt}:
    link||answer==='busy'?{...items[i],status:'pending'}:{...e,status:'blocked',reason:'ambiguous_submission'});
   for(const e of next)save(dir,e);
   void noteHanded(next,dir);
@@ -265,7 +275,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
   batching=cfg.batch===true||workWake.enabled;
   // Owner messages do not wait for even a local DB-notification lock.
   if(!everything.some(e=>e.class==='owner'&&e.status==='pending')){
-   await workWake.collect(now);everything=list(dir);
+   await watch.run('db',()=>workWake.collect(now));everything=list(dir);
   }
   workWake.record(everything,now);
   const logged=triage.enabled&&triage.record(everything),closed=batching&&closeRepeats(dir,everything,now);
@@ -329,7 +339,7 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
    return;
   }
   if(workWake.enabled){
-   await workWake.current(now);
+   await watch.run('db',()=>workWake.current(now));
    pending=workWake.gate(pending,!flowing.length&&await resting(),now,list(dir));
    if(!pending.length)return;
    // Calls, blockers and DB turns may steer a working lead without being marked as owner authority.
@@ -366,13 +376,14 @@ export function createDispatcher({dir=inboxDir(),cfg,slack,configFile,clock=Date
  return async function tick(){
   if(running)return;
   running=true;
+  watch.begin();
   try{
    const now=clock();
-   await atomic(join(dir,'dispatcher-health.json'),{pid:process.pid,heartbeatAt:new Date(now).toISOString(),leadPane:paneId});
-   if(slack?.dispatch==='external')await ingestWatch(slack,{readFile,json,atomic,configFile,dir,now});
-   if(link)await tickWakes(dir,clock).catch(e=>console.error('wakes_failed',e.message));
+   await watch.run('state_write',()=>atomic(join(dir,'dispatcher-health.json'),{pid:process.pid,heartbeatAt:new Date(now).toISOString(),leadPane:paneId}));
+   if(slack?.dispatch==='external')await watch.run('watch_log',()=>ingestWatch(slack,{readFile,json,atomic,configFile,dir,now}));
+   if(link)await watch.run('wakes',()=>tickWakes(dir,clock).catch(e=>console.error('wakes_failed',e.message)));
    await cycle(now);
-  }finally{running=false;}
+  }finally{running=false;watch.end();}
  };
 }
 
@@ -381,14 +392,19 @@ if(import.meta.main){
  const dir=inboxDir(),configFile=process.env.DORI_SLACK_CONFIG??join(root,'slack-runtime.json');
  const slack=readJson(configFile,{}),cfg={...slack,...settings()};
  if(!cfg.leadPane||[cfg.digestSize,cfg.batchSize].some(n=>n!==undefined&&(!Number.isSafeInteger(n)||n<1)))throw new Error('invalid_dispatcher_config');
- const release=await acquire(dir),tick=createDispatcher({dir,cfg,slack,configFile});
+ const limitMs=cfg.tickLimitMs??TICK_LIMIT_MS;
+ // Longer than the pause between ticks, which counts too.
+ if(!Number.isSafeInteger(limitMs)||limitMs<10000)throw new Error('invalid_dispatcher_config');
+ const watch=createTickWatch({limitMs});
+ const release=await acquire(dir).catch(async e=>{await watch.close();throw e;}),tick=createDispatcher({dir,cfg,slack,configFile,watch});
  let stopped=false,timer;
- const stop=()=>{stopped=true;if(timer){clearTimeout(timer);void release();}};
+ const end=async()=>{await release();await watch.close();};
+ const stop=()=>{stopped=true;if(timer){clearTimeout(timer);void end();}};
  process.once('SIGINT',stop);process.once('SIGTERM',stop);
  async function loop(){
   timer=null;
   try{await tick();}catch(e){console.error('dispatcher_failed',e.message);}
-  if(stopped)await release();else timer=setTimeout(loop,5000);
+  if(stopped)await end();else timer=setTimeout(loop,5000);
  }
  await loop();
 }

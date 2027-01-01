@@ -30,6 +30,11 @@ Start the configured adapters and freshness worker. Check `dispatcher-health.jso
 for a fresh heartbeat (five-second ticks), `~/.dori/state/lead-dispatcher.log` for errors, and
 `~/.dori/bin/inbox list` for outstanding work. Adapters keep writing when dispatch is stopped.
 
+A tick that has not ended after 60 seconds (`tickLimitMs` in `~/.dori/config.json`, at least 10000)
+costs the process: a thread of its own writes `tick_stalled` with the stage, the time and the
+elapsed milliseconds to the log and kills it, and launchd starts it again. It also covers a
+synchronous call that blocks the event loop.
+
 ## Operations
 
 Use the prompt's source-qualified event ID, not the platform payload ID. `inbox accept --event ID`
