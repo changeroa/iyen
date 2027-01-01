@@ -350,3 +350,22 @@ test('IYEN-347: open tickets past the first page are all read, and an unreadable
  await assert.rejects(linearIssues(async q=>{if(q.includes('after:'))throw new Error('linear_lookup_failed:500');return page(1,100,true);}),/linear_lookup_failed/);
  await assert.rejects(linearIssues(async()=>page(1,100,true)),/linear_lookup_incomplete:stall/);
 });
+
+test('a close target is told once in 24 hours, and the sweep changes nothing (IYEN-443)',async t=>{
+ const h=setup(t,{});
+ const url='https://github.com/o/r/pull/5',queries=[];
+ const page=nodes=>({pageInfo:{hasNextPage:false},nodes});
+ const readGithub=async q=>{queries.push(q);return {repository:q.includes('issues(states:OPEN')?{issues:page([])}
+  :{defaultBranchRef:{name:'main'},pullRequests:page([{url,title:'시험 (닫을 예정)',closingIssuesReferences:{nodes:[]}}])}};};
+ const readLinear=async q=>{queries.push(q);return {a0:page([])};};
+ const told=async minute=>{
+  Date.now=()=>min(minute);
+  const r=await sweep({now:min(minute),roleBots:ROLE_BOTS,closeRepos:['o/r'],readGithub,readLinear,loadIssues:async()=>[],loadSignals:async()=>''});
+  return r.delivered?.text??null;
+ };
+ assert.match(await told(0),/닫을 대상/);
+ assert.equal(await told(15),null);
+ assert.equal(await told(24*60-1),null);
+ assert.match(await told(24*60),/닫을 대상/);
+ assert.equal(queries.some(q=>q.trimStart().startsWith('mutation')),false);
+});

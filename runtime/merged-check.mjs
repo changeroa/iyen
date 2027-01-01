@@ -35,7 +35,7 @@ function names(body,{owner,name,number}){
  return new RegExp(`(https://github\\.com/${repo}/issues/|(?<![\\w./-])${repo}#)${number}(?!\\d)`,'i').test(body??'');
 }
 
-async function linkedWork(ticket,github){
+export async function linkedWork(ticket,github){
  const links=githubLinks(ticket),issues=new Map(),pulls=new Map();
  const key=({owner,name,number})=>`${owner}/${name}#${number}`.toLowerCase();
  const addIssue=i=>issues.set(key(i),i);
@@ -66,7 +66,7 @@ async function linkedWork(ticket,github){
 
 // When a merged pull request reached the default branch: its own merge, or the later merge of the branch it went into.
 // null: it is still only on a working branch.
-async function landed(pull,github,seen=new Set()){
+export async function landed(pull,github,seen=new Set()){
  const main=pull.repository.defaultBranchRef.name;
  if(pull.baseRefName===main)return Date.parse(pull.mergedAt);
  if(seen.has(pull.baseRefName))return null;
@@ -81,16 +81,16 @@ async function landed(pull,github,seen=new Set()){
  return null;
 }
 
-const HISTORY=`query($id:String!,$after:String){issue(id:$id){history(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{createdAt fromState{name} toState{name}}}}}`;
-const COMMENTS=`query($id:String!,$after:String){issue(id:$id){comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{body createdAt}}}}`;
-async function all(linear,query,field,id){
+export const HISTORY=`query($id:String!,$after:String){issue(id:$id){history(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{createdAt fromState{name} toState{name}}}}}`;
+export const COMMENTS=`query($id:String!,$after:String){issue(id:$id){comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{body createdAt}}}}`;
+export async function all(linear,query,field,id){
  const list=async after=>(await linear(query,{id,after})).issue[field];
  return everyPage(await list(),list,`${field} ${id}`);
 }
 
 const FINISHED=new Set(['검수','Done']);
 // The last time the ticket was sent back from 검수 or Done, or 0.
-const sentBack=history=>Math.max(0,...history
+export const sentBack=history=>Math.max(0,...history
  .filter(h=>FINISHED.has(h.fromState?.name)&&h.toState&&!FINISHED.has(h.toState.name)&&h.toState.name!=='Canceled')
  .map(h=>Date.parse(h.createdAt)));
 

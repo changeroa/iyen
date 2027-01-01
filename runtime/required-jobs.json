@@ -1,0 +1,37 @@
+{
+  "_doc": "Scheduled jobs (launchd labels on the lead's Mac) that agent-team policy relies on. automation-health.mjs reports one that is missing, not loaded or .disabled within its 15 minute run. To turn one off on purpose add off: {\"why\": \"...\", \"link\": \"<evidence url>\"}; without a link it is still reported. It cannot report itself being off.",
+  "jobs": [
+    {
+      "label": "com.iyen.dori.stall-sweep",
+      "does": "멈춘 티켓, 병합 뒤 검수 미전환, 닫을 이슈·PR 알림 (tree/improve/watch.md, tree/done/merge/cleanup.md)"
+    },
+    {
+      "label": "com.iyen.dori.cleanup-weekly",
+      "does": "주 1회 정리 후보 (tree/done/merge/cleanup.md)"
+    },
+    {
+      "label": "com.iyen.dori.bot-overdue",
+      "does": "봇 예상 시간 넘김 알림 (tree/improve/watch.md)"
+    },
+    {
+      "label": "com.iyen.dori.cron.dui-decisions-daily",
+      "does": "결정 대기를 DUI 결정함에 반영 (tree/decisions/record/linear.md)"
+    },
+    {
+      "label": "com.iyen.dori.cron.dui-now",
+      "does": "DUI 현황판 갱신 (tree/decisions/record/linear.md)"
+    },
+    {
+      "label": "com.iyen.dori.herdr-core",
+      "does": "부팅 때 hc 띄우기 (tree/lanes/launch.md)"
+    },
+    {
+      "label": "com.iyen.dori.telegram",
+      "does": "텔레그램 수신 (tree/people/channels/telegram.md)"
+    },
+    {
+      "label": "com.iyen.dori.lead-dispatcher",
+      "does": "감시 알림을 이연이에게 전달 (위 알림 모두)"
+    }
+  ]
+}

@@ -17,6 +17,7 @@ const CRON = iyenHome()+'/cron';
 const STATE_DIR = iyenHome()+'/state';
 const STATE_FILE = STATE_DIR + '/automation-health/state.json';
 const CONSUMERS = code + '/runtime/automation-consumers.json';
+const REQUIRED = code + '/runtime/required-jobs.json';
 const SLACK_CONFIG = iyenHome()+'/slack-runtime.json';
 export const OWN_LABEL = /^(com\.iyen|com\.iyendev|com\.iyenteam|dev\.iyen|io\.iyen)\./;
 const GRACE = 300;
@@ -114,6 +115,26 @@ export function orphans(links, active) {
     .map(l => ({job: l.producer, kind: 'orphan', signature: 'orphan ' + l.consumer.name, detail: `출력(${l.output})을 읽던 ${l.consumer.name}이 꺼져 있거나 없음`, lastError: null, log: null}));
 }
 
+// Jobs the team's policy relies on (required-jobs.json). files: names in ~/Library/LaunchAgents; loaded: labels in
+// launchctl list. One turned off on purpose carries off: {why, link} and is not reported; without a link it still is.
+export function requiredProblems(required, files, loaded) {
+  const out = [];
+  for (const {label, does, off} of required) {
+    if (off?.link) continue;
+    const state = files.includes(`${label}.plist.disabled`) ? '.disabled로 꺼져 있음'
+      : !files.includes(`${label}.plist`) ? '없음'
+      : !loaded.has(label) ? '꺼져 있음(launchd에 올라가 있지 않음)' : null;
+    if (state) out.push({job: label, kind: 'required', signature: 'required ' + state, detail: `정책이 기대는 예약 작업이 ${state} — 맡은 일: ${does}`, lastError: null, log: null});
+  }
+  return out;
+}
+
+// A required job is told once, by requiredProblems; one turned off on purpose is not told as not-loaded either.
+export function mergeRequired(problems, required, files, loaded) {
+  const listed = new Set(required.map(r => r.label));
+  return [...problems.filter(p => !(p.kind === 'not-loaded' && listed.has(p.job))), ...requiredProblems(required, files, loaded)];
+}
+
 export const problemKey = p => `${p.job}|${p.signature}`;
 
 // Compare with what was already reported; returns the inbox text (or null) and the next state.
@@ -187,7 +208,7 @@ async function inventory(now, prevRuns) {
     if (job.keepAlive && job.loaded && !job.pid) job.errorLine = lastLine(await readText(plist.StandardErrorPath ?? ''));
     jobs.push(job);
   }
-  return {jobs, disabled, runCounts};
+  return {jobs, disabled, runCounts, files, loaded};
 }
 
 function isActive(jobs) {
@@ -206,9 +227,13 @@ async function main() {
   const now = Date.now() / 1000;
   const state = await json(STATE_FILE, {open: {}, runs: {}});
   const spans = sleepSpans(await sh('pmset', ['-g', 'log']));
-  const {jobs, disabled, runCounts} = await inventory(now, state.runs ?? {});
+  const {jobs, disabled, runCounts, files, loaded} = await inventory(now, state.runs ?? {});
   const consumers = await json(CONSUMERS, {links: []});
-  const problems = [...jobs.flatMap(j => detect(j, now, spans)), ...orphans(consumers.links, isActive(jobs))];
+  // A list that cannot be read is a problem of its own, never "nothing required".
+  const required = (await json(REQUIRED, null))?.jobs;
+  const found = [...jobs.flatMap(j => detect(j, now, spans)), ...orphans(consumers.links, isActive(jobs))];
+  const problems = required ? mergeRequired(found, required, files, loaded)
+    : [...found, {job: 'required-jobs.json', kind: 'required', signature: 'required unreadable', detail: '필수 예약 작업 목록을 읽지 못함', lastError: null, log: null}];
   const {open, fresh, recovered} = diff(state.open ?? {}, problems, now);
   const text = eventText(fresh, recovered);
   let eventId = null;

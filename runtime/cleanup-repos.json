@@ -1,0 +1,17 @@
+{
+  "_doc": "Repositories whose open issues and pull requests are checked (close-check.mjs, cleanup-weekly.mjs): the role bots' three and those the lead's lanes made. Same list the 07:00 board job used, plus changeroa/spdy.ai.",
+  "repos": [
+    "IYENTeam/skillar",
+    "IYENTeam/healine",
+    "changeroa/agent-dashboard",
+    "IYENTeam/agent-team",
+    "changeroa/iyen",
+    "changeroa/spdy.ai",
+    "changeroa/iyen-skills",
+    "changeroa/StyleGallery",
+    "changeroa/style-gallery-site",
+    "changeroa/site-compiler",
+    "changeroa/philopont",
+    "changeroa/youtube-automation"
+  ]
+}
