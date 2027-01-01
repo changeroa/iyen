@@ -1,6 +1,11 @@
 // The table of `work sessions`: work.sessions() in the order the database gives, with what to look at next in plain words.
-const SEOUL = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'});
-const at = value => value ? SEOUL.format(new Date(value)) : undefined;
+const SEOUL = new Intl.DateTimeFormat('en-US', {timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'});
+// Put together here: without a year, a locale may write the day before the month.
+const at = value => {
+  if (!value) return undefined;
+  const p = Object.fromEntries(SEOUL.formatToParts(new Date(value)).map(({type, value}) => [type, value]));
+  return `${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
+};
 /** Machines that are not asked. Their line is always shown, so that "no window" and "not looked" never look alike. */
 export const UNWATCHED = ['jos-macbook-air'];
 
