@@ -290,10 +290,10 @@ test('a cancelled lane cancels its work instead of finishing it, unless the succ
 
 test('lanes cancelled together all end in one look, with their work cancelled', options, async t => {
   const h = await setup(t), keys = ['a', 'b', 'c'];
-  for (const key of keys) { lane(h, key, {task: key}); h.terminals[key] = {live: true}; }
-  await h.start();
-  await h.workd.minute();
-  await sent(h);
+  h.terminals = {a: {live: true}, b: {live: true}, c: {live: true}};
+  await h.start(); await sent(h);
+  for (const key of keys) lane(h, key, {task: key});
+  await minutes(h);
   for (const key of keys) {
     const file = join(h.state, 'lanes', key + '.json'), at = new Date().toISOString();
     writeFileSync(file, JSON.stringify({...JSON.parse(readFileSync(file)), closedAt: at, cancelled: {at, reason: '창이 꺼짐'}}));
