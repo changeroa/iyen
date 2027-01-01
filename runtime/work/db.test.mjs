@@ -79,7 +79,7 @@ test('work commands answer with the fields and codes of the interface', options,
   assert.deepEqual([done.state, done.opened], ['done', ['ob:table>1']]);
   // Said again after it closed, without an epoch on claimed work, without a next step, or of an unknown kind: refused
   // before anything is written, so no conflict or invalid alert is left behind.
-  assert.equal((await work(h, ['done', 'ob:table', '--evidence', 'https://y', '--terminal', '끝'])).error, 'NOT_OPEN');
+  assert.equal((await work(h, ['done', 'ob:table', '--evidence', 'https://y', '--terminal', '끝'])).error, 'CLOSED');
   await work(h, ['open', '--kind', 'deliver', '--title', '잡힌 일', '--to', 'iyen', '--by', '2h', '--key', 'held']);
   const taken = await work(h, ['claim', 'ob:held', '--run', 'run:z']);
   const bare = await work(h, ['done', 'ob:held', '--evidence', 'https://x', '--terminal', '끝']);

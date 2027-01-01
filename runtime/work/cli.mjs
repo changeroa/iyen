@@ -80,7 +80,7 @@ async function closable(event) {
   const row = await command('show', {key: event.subject}, DB_MS).catch(() => null);
   if (!row?.state || row.stale || row.history?.some(e => e.key === event.key)) return;
   const {epoch, next: nexts, terminal} = event.body;
-  if (row.state !== 'open') throw new Refused('NOT_OPEN', `이미 ${row.state} 상태예요. 다시 닫지 않아도 돼요`);
+  if (row.state !== 'open') throw new Refused('CLOSED', `이미 ${row.state} 상태예요. 다시 닫지 않아도 돼요`);
   if (epoch === undefined ? row.claimed_run : epoch !== row.epoch) {
     throw new Refused('STALE_EPOCH', row.claimed_run ? `${row.claimed_run}이(가) 잡고 있어요. --epoch ${row.epoch}을(를) 붙여 주세요` : `지금 번호는 ${row.epoch}이에요. --epoch를 빼거나 이 번호를 적어 주세요`, {epoch: row.epoch});
   }
