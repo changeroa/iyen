@@ -2,6 +2,7 @@
 import type { Runtimes } from "../../../../src/runtime/registry.ts";
 import {
   AGENT_SESSION_KINDS,
+  type DeliverOutcome,
   type DeliverWhen,
   formatRef,
   type SessionInfo,
@@ -121,32 +122,66 @@ export const sendVerified = async (
   ref: SessionRef,
   text: string,
   when?: DeliverWhen,
-): Promise<Delivery> => {
+): Promise<Delivery> => (await sendReported(rts, clock, ref, text, when)).delivery;
+
+export type Sent = {
+  readonly delivery: Delivery;
+  /** The agent was working before the send, so no state change can confirm it. */
+  readonly wasWorking?: boolean;
+  /** The runtime's answer; absent when nothing was handed to it. */
+  readonly outcome?: DeliverOutcome["kind"];
+  /** Why a `failed` send did not reach the agent. */
+  readonly reason?: string;
+};
+
+/** sendVerified, with what a caller needs to say why a message did not arrive. */
+export const sendReported = async (
+  rts: Runtimes,
+  clock: Clock,
+  ref: SessionRef,
+  text: string,
+  when?: DeliverWhen,
+): Promise<Sent> => {
   if (/`|\$\(/.test(text)) throw new UnsafeTextError("refusing to send text containing a backtick or $(");
   const before = await statusLookup(rts, ref);
   if (before.error) console.error(`sendVerified ${ref.id}: status lookup failed before send: ${before.error}`);
   // No running agent means a bare shell, where typed text runs as a command (#66). A failed lookup is doubt: refuse.
-  if (before.status === undefined || !ALIVE_STATUSES.has(before.status)) return "failed";
+  if (before.status === undefined || !ALIVE_STATUSES.has(before.status)) {
+    const reason = before.error
+      ? `상태 조회 실패: ${before.error}`
+      : before.status === undefined
+        ? "에이전트 없음 (세션이 사라졌거나 셸만 남음)"
+        : `에이전트 상태를 알 수 없음 (${before.status})`;
+    return { delivery: "failed", reason };
+  }
+  const wasWorking = before.status === "working";
   const outcome = await rts
     .for(ref)
     .deliver(ref, text, { when: when ?? (before.status === "working" ? "working" : "idle") });
-  if (outcome.kind === "no-agent" || outcome.kind === "not-ready") return "failed";
+  const sent = (delivery: Delivery, reason?: string): Sent => ({
+    delivery,
+    wasWorking,
+    outcome: outcome.kind,
+    ...(reason === undefined ? {} : { reason }),
+  });
+  if (outcome.kind === "no-agent") return sent("failed", "에이전트 없음 (세션이 사라졌거나 셸만 남음)");
+  if (outcome.kind === "not-ready") return sent("failed", `런타임이 전달을 거부함 (상태 ${outcome.status})`);
   if (outcome.kind === "ambiguous") {
     // The text may already be there: report it and let the caller decide, never send it again.
     console.error(`sendVerified ${ref.id}: delivery ambiguous: ${outcome.detail}`);
-    return "unconfirmed";
+    return sent("unconfirmed");
   }
   if (outcome.kind === "typed") console.error(`sendVerified ${ref.id}: text typed but Enter failed`);
-  if (before.status === "working") return "unconfirmed";
+  if (wasWorking) return sent("unconfirmed");
   for (let attempt = 0; attempt < 6; attempt++) {
     await clock.sleep(700);
     const after = await statusLookup(rts, ref);
     if (after.error) console.error(`sendVerified ${ref.id}: status lookup failed: ${after.error}`);
     // A hub that stopped answering would take its time limit on every attempt.
-    if (after.error && isRemote(ref)) return "unconfirmed";
-    if (after.status === "working") return "delivered";
+    if (after.error && isRemote(ref)) return sent("unconfirmed");
+    if (after.status === "working") return sent("delivered");
   }
-  return "unconfirmed";
+  return sent("unconfirmed");
 };
 
 /**
