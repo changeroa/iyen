@@ -78,6 +78,23 @@ test('an owner message is recorded from arrival to answer, without its text', op
   assert.deepEqual(alarms('1 hour'), []);
 });
 
+test('the owner answer is late from when the words arrived, and an answer that went out closes it before the finish', options, async t => {
+  const h = await setup(t);
+  await h.start();
+  const late = later => pg.rows(`SELECT subject FROM work.problems(clock_timestamp() + interval '${later}') WHERE rule = 'overdue'`).length;
+  // Said long before it arrived: the two minutes start at the arrival.
+  const item = owner(h, 1), id = take(h, item);
+  await sent(h);
+  assert.deepEqual([late('1 minute'), late('150 seconds')], [0, 1]);
+  await post(h, item, '1798600501.000001');
+  await sent(h);
+  assert.equal(late('150 seconds'), 0);
+  assert.equal(await command('finish', id, h.inbox), 'HANDLED ' + id);
+  await sent(h);
+  assert.deepEqual(wrong(), []);
+  assert.equal(pg.rows('SELECT * FROM work.event_key_clash').length, 0);
+});
+
 test('with the database down, then workd killed, nothing changes for the programs and every record arrives once', options, async t => {
   const h = await setup(t);
   await h.start();

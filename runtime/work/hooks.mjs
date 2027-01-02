@@ -7,7 +7,7 @@ import {SHADOW_COPY} from '../lead-mode.mjs';
 import {ROLES} from '../roles.mjs';
 import {promiseIn} from '../work-ledger/outcome.mjs';
 import {call, keep, recording, workConfig, workDir} from './client.mjs';
-import {asked, effect, finished, handed, received} from './events.mjs';
+import {answered, asked, effect, finished, handed, received} from './events.mjs';
 import {withAccept} from './scan.mjs';
 
 // workd answers in a few milliseconds. When it did not once, the next records go to files at once for a while.
@@ -71,10 +71,16 @@ export function noteSend({service, fields, digest, item, text}, attempt) {
   return {
     roles,
     intended: () => safely(cfg => send([about(cfg).intended(now())])),
-    sent: result => safely(cfg => send([
-      about(cfg).settled(attempt, now(), 'confirmed', result.ts ? `slack:${result.channel}/${result.ts}` : `${service}:${attempt}`),
-      ...(result.ts ? roles.map(role => asked({channel: result.channel, ts: result.ts, role}, cfg, now())) : []),
-    ])),
+    sent: result => safely(cfg => {
+      const at = now(), ref = result.ts ? `slack:${result.channel}/${result.ts}` : `${service}:${attempt}`;
+      // A post that calls a role bot hands the work on; the finish closes that one.
+      const answer = item && !roles.length && answered(item, {service, post: {attempt, ...fields, ...result}, at}, cfg);
+      return send([
+        about(cfg).settled(attempt, at, 'confirmed', ref),
+        ...(result.ts ? roles.map(role => asked({channel: result.channel, ts: result.ts, role}, cfg, at)) : []),
+        ...(answer ? [answer] : []),
+      ]);
+    }),
     failed: error => safely(cfg => error?.slackRejected ? send([about(cfg).settled(attempt, now(), 'failed')]) : undefined),
   };
 }
