@@ -74,6 +74,12 @@ export function createWorkWake({dir,cfg,clock=Date.now,ownDir=workDir(),readConf
    snapshot=result;updated=clock();failed=result?.reason??'node_silent';healthLog(result?.healthy?'healthy':failed);
   },()=>{snapshot=null;updated=clock();failed='db_unavailable';healthLog(failed);}).finally(()=>{flight=null;});
  }
+ // A verified helper window opening or ending well is nothing the lead has to do: kept, never told (IYEN-400).
+ function record(e){
+  if(!mode()||e.source!=='lane'||e.helperVerified!==true||!e.helperParent||e.helperParent===e.terminal)return false;
+  const end=e.laneEvent;
+  return e.kind==='created'||end?.kind==='finished'&&end.reason==='exited'&&end.exitCode===0;
+ }
  function eligible(e){return SLACK.includes(e.source)&&(options.botUserIds??[]).includes(e.user)&&e.class!=='owner'&&!e.principal&&!e.qa;}
  // Every line of a watch alert must be a normal wait. The alert's own facts and the snapshot say so, never its text.
  const queued=e=>Array.isArray(e.alerts)&&e.alerts.length>0&&e.alerts.every(a=>QUEUE_RULES.includes(a.rule)&&snapshot.waiting?.includes(a.subject));
@@ -150,6 +156,7 @@ export function createWorkWake({dir,cfg,clock=Date.now,ownDir=workDir(),readConf
   gate(pending,resting,now,all){
    const targets=e=>eligible(e)||e.wakeGate||e.source==='overdue'||e.source==='lane'&&e.helperParent;
    return pending.map(e=>{
+    if(record(e))return update(e,'record','helper_lifecycle',now,{status:'handled',handledAt:new Date(now).toISOString()});
     if(!targets(e))return e;
     if(e.wakeSignals?.length&&e.wakeGate?.reason?.startsWith('db_')&&mode()&&fresh(now))return e;
     const why=reason(e,now);
@@ -157,6 +164,7 @@ export function createWorkWake({dir,cfg,clock=Date.now,ownDir=workDir(),readConf
     if(why&&e.source==='overdue'&&!e.wakeGate)return e;
     return update(e,why?'wake':'hold',why??(e.source==='overdue'?'queued':'routine'),now);
    }).filter(e=>{
+    if(e.wakeGate?.verdict==='record')return false;
     if(e.wakeGate?.verdict!=='hold')return true;
     const until=Date.parse(e.wakeGate.until),heldAt=Date.parse(e.wakeGate.at);
     const finishedOther=resting&&all.some(other=>other.eventId!==e.eventId&&Date.parse(other.handledAt)>heldAt);

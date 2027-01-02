@@ -28,7 +28,7 @@ export function helperEvents(stateDir: string, inboxDir: string) {
         source: "lane",
         id: `helper-${key}-${revision}`,
         ...event,
-        kind: stop ? "halted" : event.kind,
+        kind: stop || event.kind === "orphaned" ? "halted" : event.kind,
         laneEvent: event,
         text: `[도우미 창] ${event.terminal} ${event.kind}${event.status ? " " + event.status : ""}${event.reason ? " " + event.reason : ""}`,
       },

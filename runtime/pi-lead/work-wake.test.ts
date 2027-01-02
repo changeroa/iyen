@@ -226,3 +226,26 @@ test('a bot post that differs from it in any way comes at once',async t=>{
   '진행: <@UDEV> 수정 완료. 리드 확인이 필요합니다.','진행: 저장소가 읽기 전용이라 작업을 접고 현황을 정리했습니다','진행: 서버가 다운되어 작업을 접고 현황을 정리했습니다'])
   await t.test(text,async st=>{const h=await setup(st);h.add('1',{text});await h.at(1000);assert.equal(h.out.length,1);});
 });
+
+test('verified helper windows that open and end well are recorded only, across restart and disable',async t=>{
+ const h=await setup(t);
+ const helper=(id:string,kind:string,more:any={})=>h.add(id,{source:'lane',terminal:'h'+id,helperParent:'t1',helperVerified:true,
+  kind,text:'[도우미 창] '+id,...more});
+ const ended=(reason:string,exitCode:number|null)=>({laneEvent:{kind:'finished',reason,exitCode}});
+ for(let i=0;i<20;i++){helper('c'+i,'created');helper('e'+i,'halted',ended('exited',0));}
+ await h.at(1000);h.restart();await h.at(2000);await h.at(11*MIN);
+ assert.equal(h.out.length,0);
+ const recorded=list(h.dir).filter(e=>e.wakeGate?.verdict==='record');
+ assert.equal(recorded.length,40);assert.ok(recorded.every(e=>e.status==='handled'&&e.terminal));
+ h.mode('off');h.restart();await h.at(12*MIN);assert.equal(h.out.length,0);
+ assert.equal(list(h.dir).filter(e=>e.source==='lane').length,40);
+ h.mode('on');await h.at(13*MIN);await h.at(13*MIN+100);
+ const woken=async(id:string,kind:string,more:any)=>{
+  const before=h.out.length;helper(id,kind,more);await h.at(14*MIN+h.out.length*1000);await h.at(14*MIN+h.out.length*1000+100);
+  assert.ok(h.out.length>before,id);assert.equal(h.get('lane-'+id).wakeGate.verdict,'wake',id);await h.finish('lane-'+id);
+ };
+ await woken('failed','halted',ended('exited',3));
+ await woken('killed','halted',ended('killed',null));
+ await woken('orphan','halted',{laneEvent:{kind:'orphaned'}});
+ await woken('unverified','created',{helperVerified:false});
+});

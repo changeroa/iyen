@@ -41,6 +41,7 @@ export function auditWorkWake({events,day,config={},evidence={},now=Date.now()})
  }
  const rows=[...all.values()].map(es=>es[0]).filter(e=>inside(e.receivedAt??e.at));
  const bots=new Set(config.workWake?.botUserIds??[]);
+ const recorded=e=>e.wakeGate?.verdict==='record';
  const held=e=>e.wakeGate?.verdict==='hold'||Number.isFinite(ms(e.wakeGate?.until));
  const delivered=e=>Number.isFinite(ms(e.wakeGate?.deliveredAt));
  const groups={outage:{},rollback:{}};
@@ -116,7 +117,8 @@ export function auditWorkWake({events,day,config={},evidence={},now=Date.now()})
    immediate:result(rows.filter(e=>e.wakeGate?.verdict==='wake'&&!held(e)).map(ref)),
    held:result(rows.filter(held).map(ref)),
    delivered:result(rows.filter(delivered).map(e=>({...ref(e),at:e.wakeGate.deliveredAt}))),
-   pending:result(rows.filter(e=>!delivered(e)&&!e.duplicateOf).map(ref),'unverified_delivery_stamp_absent'),
+   recorded:result(rows.filter(recorded).map(ref)),
+   pending:result(rows.filter(e=>!delivered(e)&&!e.duplicateOf&&!recorded(e)).map(ref),'unverified_delivery_stamp_absent'),
    missed:{status:coverage.actions===true&&coverage.wakes===true&&!missUnverified.length?'observed_action_evidence':'unverified',count:coverage.actions===true&&coverage.wakes===true&&!missUnverified.length?missed.length:null,items:missed,unverified:missUnverified},
    missing:coverage.expected===true&&coverage.deliveries===true?result(missing,'verified_against_supplied_action_archive'):{status:'unverified',count:null,items:[],reason:'complete expected and delivery action evidence required'},
    duplicate:result(duplicate,coverage.deliveries===true?'observed_with_delivery_coverage':'partial_input_only'),
