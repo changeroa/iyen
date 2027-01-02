@@ -26,7 +26,8 @@ test('same-snapshot node silence and local backlog prevent any holds',options,as
  pg.sql("UPDATE work.node SET last_sync_at=clock_timestamp(); UPDATE work.node SET last_sync_at=clock_timestamp()-max_silence-interval '1 second' WHERE node_id='mac-test'");
  assert.equal((await query()).healthy,false);
  pg.sql('UPDATE work.node SET last_sync_at=clock_timestamp()');
- assert.deepEqual(await wakeSnapshot({connected:()=>true},1),{healthy:false,reason:'db_unavailable'});
+ assert.deepEqual(await wakeSnapshot({connected:()=>true},1),{healthy:false,reason:'db_unavailable',cause:'pending_records'});
+ assert.deepEqual(await wakeSnapshot({connected:()=>false}),{healthy:false,reason:'db_unavailable',cause:'not_connected'});
 });
 
 test('assignment, claimed_done acceptance, overdue alert and failed waited runs have stable separate IDs',options,async()=>{

@@ -11,10 +11,10 @@ import {claimLease} from './lease.ts';
 const T=Date.parse('2026-12-31T00:00:00Z'),MIN=60000;
 async function setup(t:any,first:any={}){
  const dir=await mkdtemp(join(tmpdir(),'work-wake-'));t.after(()=>rm(dir,{recursive:true,force:true}));
- let now=T,busy=false,mode='on',down=false,hang=false,healthy=true,turns:any[]=[],waiting:string[]=[],slow=0;
+ let now=T,busy=false,mode='on',down=false,hang=false,healthy=true,turns:any[]=[],waiting:string[]=[],slow=0,fault:any=null;
  const out:any[]=[];
  await claimLease(dir,{pid:process.pid,sessionId:'test'},{started:async()=>null});
- const query=async()=>{now+=slow;if(hang)return new Promise(()=>{});if(down)throw Error('db down');return {healthy,at:new Date(now).toISOString(),turns,waiting};};
+ const query=async()=>{now+=slow;if(fault)return fault();if(hang)return new Promise(()=>{});if(down)throw Error('db down');return {healthy,at:new Date(now).toISOString(),turns,waiting};};
  const config=()=>({mode,botUserIds:['BOT','UDEV','UPLAN']});
  let tick:any;
  const restart=()=>tick=createDispatcher({dir,cfg:{leadPane:'lead',leadTransport:'pi',batch:true},clock:()=>now,
@@ -27,7 +27,7 @@ async function setup(t:any,first:any={}){
  const finish=async(id:string)=>{await command('accept',id,dir);await command('finish',id,dir);};
  await at(0);await at(0); // the first snapshot, and the turns in it as the baseline, before incoming test posts
  return {dir,out,at,add,finish,restart,get:(id:string)=>readEvent(dir,id),
-  mode:(v:string)=>mode=v,busy:(v:boolean)=>busy=v,down:()=>down=true,silent:()=>healthy=false,hang:()=>hang=true,turns:(v:any[])=>turns=v,waiting:(v:string[])=>waiting=v,slow:(v:number)=>slow=v};
+  mode:(v:string)=>mode=v,busy:(v:boolean)=>busy=v,down:()=>down=true,silent:()=>healthy=false,hang:()=>hang=true,turns:(v:any[])=>turns=v,waiting:(v:string[])=>waiting=v,slow:(v:number)=>slow=v,fault:(v:any)=>fault=v};
 }
 
 test('routine bot posts are held, exact mentions and DM bypass',async t=>{
@@ -248,4 +248,33 @@ test('verified helper windows that open and end well are recorded only, across r
  await woken('killed','halted',ended('killed',null));
  await woken('orphan','halted',{laneEvent:{kind:'orphaned'}});
  await woken('unverified','created',{helperVerified:false});
+});
+
+test('a failed query leaves its kind and duration, one line per kind, and nothing of its text',async t=>{
+ const h=await setup(t);h.add('1');
+ const secret='/Users/owner/.work/workd.sock postgres://user:pw@10.0.0.1/db';
+ const fail=(message:string,code?:string)=>()=>{h.slow(0);throw Object.assign(new Error(message),code?{code}:{});};
+ const steps:[()=>any,string,string][]=[
+  [fail('workd_timeout'),'db_unavailable','timeout'],[fail('workd_timeout'),'db_unavailable','timeout'],
+  [fail('connect ECONNREFUSED '+secret,'ECONNREFUSED'),'db_unavailable','ECONNREFUSED'],
+  [fail(secret),'db_unavailable','unknown'],
+  [()=>({healthy:false,reason:'db_unavailable',cause:'not_connected'}),'db_unavailable','not_connected'],
+  [()=>({healthy:false,reason:'db_unavailable',cause:'pending_records'}),'db_unavailable','pending_records'],
+  [()=>({error:'OFFLINE',detail:secret}),'node_silent','OFFLINE'],
+  [()=>({error:'OFFLINE',detail:secret}),'node_silent','OFFLINE'],
+ ];
+ let at=20000;
+ for(const [fault] of steps){h.fault(fault);await h.at(at);await h.at(at+1);at+=20000;}
+ const text=await readFile(join(h.dir,'work-wake-health.jsonl'),'utf8');
+ const lines=text.trim().split('\n').map(line=>JSON.parse(line)).filter(line=>line.error);
+ assert.deepEqual(lines.map(line=>[line.reason,line.error]),
+  steps.map(([,reason,error])=>[reason,error]).filter((step,i,all)=>i===0||step[1]!==all[i-1][1]));
+ assert.ok(lines.every(line=>Number.isFinite(line.ms)&&line.ms>=0));
+ assert.doesNotMatch(text,/Users|postgres|10\.0\.0\.1|detail/);
+});
+
+test('the duration of a failed query is the time it took',async t=>{
+ const h=await setup(t);h.slow(1000);h.fault(()=>{throw new Error('workd_timeout');});await h.at(20000);await h.at(20001);
+ const last=JSON.parse((await readFile(join(h.dir,'work-wake-health.jsonl'),'utf8')).trim().split('\n').at(-1)!);
+ assert.deepEqual([last.reason,last.error,last.ms],['db_unavailable','timeout',1000]);
 });

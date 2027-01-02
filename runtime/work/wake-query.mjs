@@ -48,7 +48,8 @@ SELECT jsonb_build_object('healthy',coalesce((SELECT healthy FROM health),false)
  'waiting',coalesce((SELECT jsonb_agg(subject) FROM waiting),'[]'::jsonb)) AS snapshot`;
 
 export async function wakeSnapshot(db, pending = 0) {
- if (!db.connected() || pending) return {healthy:false,reason:'db_unavailable'};
+ if (!db.connected()) return {healthy:false,reason:'db_unavailable',cause:'not_connected'};
+ if (pending) return {healthy:false,reason:'db_unavailable',cause:'pending_records'};
  const [row] = await db.query(WAKE_SNAPSHOT, []);
  return row?.snapshot ?? {healthy:false,reason:'invalid_snapshot'};
 }
