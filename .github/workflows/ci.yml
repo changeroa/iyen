@@ -45,8 +45,28 @@ jobs:
       - run: IYEN_TEST_PI_BIN="$RUNNER_TEMP/iyen-pi/node_modules/.bin/pi" node --test $(find runtime -path '*/node_modules' -prune -o \( -name '*.test.mjs' -o -name '*.test.ts' \) -print | sort)
       - run: bun test
         working-directory: cron
+  # Whether the change needs the Mac checks: not when it is documents alone.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.select.outputs.macos }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - run: bash ci/select-macos.test.sh
+      - id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash # pipefail, so a failed selection fails this step
+        run: bash ci/select-macos.sh "$EVENT" "$BASE_SHA" "$HEAD_SHA" | tee -a "$GITHUB_OUTPUT"
   # Jobs run on a Mac, and the dry run's sandbox there is another one than on Linux.
   dry-run-macos:
+    needs: changes
+    # A failed selection leaves the output empty, and the checks run.
+    if: ${{ !cancelled() && needs.changes.outputs.macos != 'false' }}
     # Pull requests run on Intel: Apple silicon runners are often never assigned. main keeps Apple silicon,
     # which the machine that runs the jobs has (IYEN-336).
     runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
