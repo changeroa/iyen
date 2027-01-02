@@ -7,7 +7,7 @@ import {SHADOW_COPY} from '../lead-mode.mjs';
 import {ROLES} from '../roles.mjs';
 import {promiseIn} from '../work-ledger/outcome.mjs';
 import {call, keep, recording, workConfig, workDir} from './client.mjs';
-import {asked, effect, finished, handed, received} from './events.mjs';
+import {answered, asked, effect, finished, handed, received} from './events.mjs';
 import {withAccept} from './scan.mjs';
 
 // workd answers in a few milliseconds. When it did not once, the next records go to files at once for a while.
@@ -65,16 +65,23 @@ function rolesIn(text) {
   catch { return []; }
 }
 /** Around one post: `intended` when it starts, then how it ended. An error that is not a clear refusal leaves that unknown. */
-export function noteSend({service, fields, digest, item, text}, attempt) {
+export function noteSend({service, fields, digest, item, text, earlier = () => []}, attempt) {
   const about = cfg => effect({service, fields, digest, item}, cfg);
   const roles = service === 'slack' && !fields.edit && recording() ? rolesIn(text) : [];
   return {
     roles,
     intended: () => safely(cfg => send([about(cfg).intended(now())])),
-    sent: result => safely(cfg => send([
-      about(cfg).settled(attempt, now(), 'confirmed', result.ts ? `slack:${result.channel}/${result.ts}` : `${service}:${attempt}`),
-      ...(result.ts ? roles.map(role => asked({channel: result.channel, ts: result.ts, role}, cfg, now())) : []),
-    ])),
+    sent: result => safely(cfg => {
+      const at = now(), ref = result.ts ? `slack:${result.channel}/${result.ts}` : `${service}:${attempt}`;
+      // Only the first answer closes: a second record under the same key would disagree with it.
+      const first = item && !earlier().some(r => r.attempt !== attempt && r.status === 'delivered' && answered(item, {service, post: r, at}, cfg));
+      const answer = first && answered(item, {service, post: {attempt, ...fields, ...result, asked: roles}, at}, cfg);
+      return send([
+        about(cfg).settled(attempt, at, 'confirmed', ref),
+        ...(result.ts ? roles.map(role => asked({channel: result.channel, ts: result.ts, role}, cfg, at)) : []),
+        ...(answer ? [answer] : []),
+      ]);
+    }),
     failed: error => safely(cfg => error?.slackRejected ? send([about(cfg).settled(attempt, now(), 'failed')]) : undefined),
   };
 }

@@ -46,7 +46,9 @@ export function received(item, cfg) {
   if (!subject) return null;
   const owner = fromOwner(item), app = item.source.replace('slack-dat', 'slack');
   // What the owner writes on the board waits its turn in the queue; the messengers go to the lead at once.
-  const reply = owner ? {title: `소유자 글에 답하기 (${app})`, due_in: app === 'dui' ? '30 min' : '2 min'} :
+  // The lead's time to answer the owner starts when the words reach it. `posted_at` keeps when they were said (IYEN-352).
+  const reached = item.receivedAt ?? item.at;
+  const reply = owner ? {title: `소유자 글에 답하기 (${app})`, due_at: iso(Date.parse(iso(reached)) + (app === 'dui' ? 30 : 2) * 60_000)} :
     called(item) ? {title: `부른 글에 답하기 (${app})`, due_in: '30 min'} : null;
   return event('message.received', subject, receiver, item.receivedAt ?? item.at, {
     recipient: actor, sender: owner ? 'owner' : `${app}:${item.user ?? item.userKey ?? '?'}`, posted_at: iso(postedAt(item)), ...(reply ? {reply} : {}),
@@ -57,9 +59,26 @@ export function handed(item, cfg) {
   const {actor} = who(cfg), subject = messageKey(item, actor), at = handedAt(item);
   return subject && at ? event('message.handed', subject, actor, at, {}) : null;
 }
+/** Whether a post (what outbound.mjs sent or kept) went to where the item came from. */
+function answers(item, post) {
+  const to = post.channel ?? post.chat;
+  return !post.edit && (!to || String(to) === String(item.channel ?? item.chat));
+}
+/** A post that also calls a role bot answers only where the owner spoke; elsewhere it is a hand-over. */
+const inThread = (item, post) => post.threadTs ? String(post.threadTs) === String(item.threadTs ?? item.ts) : Boolean(item.dm);
+/** `asked` on a post or a kept receipt: the role bots it called. */
+const answersOwner = (item, post) => answers(item, post) && (!post.asked?.length || inThread(item, post));
+/** An answer to the owner closes the message when it goes out, not when the item is finished. Null for any other post. */
+export function answered(item, {service, post, at}, cfg) {
+  const {actor} = who(cfg), subject = item && messageKey(item, actor);
+  if (!subject || !fromOwner(item) || service !== item.source.replace('slack-dat', 'slack') || !answersOwner(item, post)) return null;
+  return event('message.closed', subject, actor, at, {outcome: 'replied', ref: cut(sentRef(item, post), 300)});
+}
 /** `sent` is what outbound.mjs kept for the item; `finish` its finish receipt. */
 function closed(item, finish, sent, cfg) {
-  const {actor} = who(cfg), subject = messageKey(item, actor), out = sent.filter(r => r.status === 'delivered'), reply = out.find(r => !r.asked) ?? out[0];
+  const {actor} = who(cfg), subject = messageKey(item, actor), out = sent.filter(r => r.status === 'delivered');
+  // The same post `answered` closed the message with, if there was one: two records under one key must agree.
+  const reply = out.find(r => fromOwner(item) ? answersOwner(item, r) : !r.asked && answers(item, r)) ?? out.find(r => !r.asked) ?? out[0];
   return event('message.closed', subject, actor, finish.at, reply ? {outcome: 'replied', ref: cut(sentRef(item, reply), 300)} :
     {outcome: 'no_reply', reason: item.source === 'dui' ? 'DUI 답은 보낸 기록이 남지 않음' : finish.settled ? '보고한 곳을 적고 닫음' : '보낸 기록 없이 닫음'});
 }

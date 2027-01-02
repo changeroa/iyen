@@ -11,7 +11,7 @@ import {command} from '../inbox-command.mjs';
 import {enqueue, readEvent, save} from '../inbox.mjs';
 import {createDispatcher} from '../lead-dispatcher.mjs';
 import {outbound} from '../outbound.mjs';
-import {effect, finished, laneOb, laneOpened, laneRun, messageKey, received} from './events.mjs';
+import {answered, effect, finished, laneOb, laneOpened, laneRun, messageKey, received} from './events.mjs';
 import {machine} from './fixtures.mjs';
 import {createLanes, terminalState} from './lanes.mjs';
 
@@ -24,7 +24,7 @@ test('each messenger has its key, and only the owner and callers open a reply', 
   const body = item => received(item, cfg)?.body;
   assert.equal(messageKey(slack, 'iyen'), 'msg:slack:C1/1798600000.000100#iyen');
   assert.equal(messageKey({...slack, source: 'slack-dat', id: 'poll-T1-C1-1'}, 'iyen'), 'msg:slack:C1/1798600000.000100#iyen');
-  assert.deepEqual(body({...slack, owner: true, principal: true}), {recipient: 'iyen', sender: 'owner', posted_at: new Date(1798600000.0001 * 1000).toISOString(), reply: {title: '소유자 글에 답하기 (slack)', due_in: '2 min'}});
+  assert.deepEqual(body({...slack, owner: true, principal: true}), {recipient: 'iyen', sender: 'owner', posted_at: new Date(1798600000.0001 * 1000).toISOString(), reply: {title: '소유자 글에 답하기 (slack)', due_at: '2026-12-30T00:02:00.000Z'}});
   // Owner rights in one channel do not make a guest the owner.
   assert.deepEqual([body({...slack, owner: true, mention: true}).sender, body({...slack, mention: true}).reply.due_in], ['slack:U1', '30 min']);
   assert.equal(body(slack).reply, undefined);
@@ -36,6 +36,30 @@ test('each messenger has its key, and only the owner and callers open a reply', 
   assert.deepEqual([received(discord, cfg).subject, body(discord).posted_at], ['msg:discord:9/175928847299117063#iyen', '2016-04-30T11:18:25.796Z']);
   for (const item of [{...slack, qa: true}, {source: 'stall', id: 's'}, {source: 'lane', id: 'l'}, {source: 'wake', id: 'w', owner: true}, {source: 'dui', id: 'a', owner: true}, {source: 'kakao', kind: 'approval_request', id: 'k'}])
     assert.equal(received({...item, receivedAt: at}, cfg), null);
+});
+
+test('the owner answer deadline starts when the words arrive, and the answer closes the message as it goes out', () => {
+  const said = '2026-12-29T23:57:00.000Z';
+  const pendant = {source: 'telegram', id: 'pendant-ab12', kind: 'pendant_call', owner: true, chat: '7', sentAt: said, receivedAt: at};
+  const body = received(pendant, cfg).body;
+  assert.deepEqual([body.posted_at, body.reply.due_at], [said, '2026-12-30T00:02:00.000Z']);
+  const owner = {...slack, owner: true, principal: true}, post = {attempt: 'a1', channel: 'C1', ts: '2.1'}, out = '2026-12-30T00:00:15.000Z';
+  const closed = answered(owner, {service: 'slack', post, at: out}, cfg);
+  assert.deepEqual([closed.subject, closed.at, closed.body], ['msg:slack:C1/1798600000.000100#iyen', out, {outcome: 'replied', ref: 'slack:C1/2.1'}]);
+  // The finish that comes later writes the same record, also when another post went elsewhere first.
+  const late = finished({...owner, submittedAt: at}, {at: '2026-12-30T00:05:00.000Z'}, [{status: 'delivered', channel: 'C9', ts: '1.9'}, {...post, status: 'delivered'}], cfg).at(-1);
+  assert.deepEqual([late.key, late.body], [closed.key, closed.body]);
+  assert.equal(answered(owner, {service: 'slack', post: {...post, channel: 'C2'}, at: out}, cfg), null);
+  assert.equal(answered(owner, {service: 'slack', post: {...post, edit: '2.0'}, at: out}, cfg), null);
+  assert.equal(answered({...slack, mention: true}, {service: 'slack', post, at: out}, cfg), null);
+  // A post that also calls a role bot answers when it is in the owner's thread, and is a hand-over anywhere else.
+  const called = {...post, asked: ['dev'], threadTs: slack.ts};
+  assert.equal(answered(owner, {service: 'slack', post: called, at: out}, cfg).body.ref, 'slack:C1/2.1');
+  assert.equal(answered(owner, {service: 'slack', post: {...called, threadTs: '9.9'}, at: out}, cfg), null);
+  const handedOver = finished({...owner, submittedAt: at}, {at}, [{...called, status: 'delivered'}, {...post, ts: '3.1', status: 'delivered'}], cfg).at(-1);
+  assert.equal(handedOver.body.ref, 'slack:C1/2.1');
+  const voice = answered(pendant, {service: 'telegram', post: {attempt: 'a2', chat: '7'}, at: out}, cfg);
+  assert.deepEqual([voice.subject, voice.body.ref], ['msg:pendant:ab12#iyen', 'telegram:7/a2']);
 });
 
 test('no event holds message text, a file name, a brief or a settled note', () => {
