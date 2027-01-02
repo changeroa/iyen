@@ -3,7 +3,8 @@ import { OmoHostRuntime } from "../../../../src/runtime/omo-host/index.ts";
 import { cancelLane } from "./cancel-flow.ts";
 import { type Command, die } from "./cli-context.ts";
 import { changeDone, DoneChangeError } from "./done-change.ts";
-import { claimDone, closeLane, objectDone } from "./done-flow.ts";
+import { claimDone, closeLane } from "./done-flow.ts";
+import { leadObjection } from "./objection.ts";
 import { adoptLane } from "./launch-adopt.ts";
 import { type LaunchInput, launchLane, prepareLaunch } from "./launch.ts";
 import { pauseLane, resumeLane } from "./pause.ts";
@@ -139,7 +140,9 @@ export const laneCommands: Readonly<Record<string, Command>> = {
   "object-done": async ({ key, values, lane, deps }) => {
     const reasons = (values["reason"] as string[] | undefined)?.map((r) => r.trim()).filter(Boolean) ?? [];
     if (!reasons.length) die("--reason is required");
-    console.log(await objectDone(deps, await lane(key ?? die("object-done needs a lane key")), reasons));
+    const r = await leadObjection(deps, await lane(key ?? die("object-done needs a lane key")), reasons);
+    for (const line of r.lines) console.log(line);
+    process.exit(r.code);
   },
   close,
   cancel,

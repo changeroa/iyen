@@ -4,7 +4,7 @@ import { type DoriConfig, fill } from "./config.ts";
 import { AGENT_SESSION_KINDS, type SessionRef } from "../../../../src/runtime/types.ts";
 import { type Lane, type Registry, sessionOf, StaleLaneError, statusOf, withStatus } from "./registry.ts";
 import { type ChosenRuntimes, type Clock, iso, type Runner, runtimesOf } from "./run.ts";
-import { sendVerified } from "./sessions.ts";
+import { objectDone } from "./objection.ts";
 import { type Check, checkDone, type SignalIo, Unreached } from "./signals.ts";
 import { remoteHost } from "./remote-signals.ts";
 import { hostAnswers, hostRunner, discoverWorktrees, unpushedWork } from "./lane-host.ts";
@@ -30,6 +30,8 @@ export type FlowDeps = {
   readonly subscriptionFailure?: SubscriptionFailure;
 };
 
+export { objectDone };
+
 export const signalIo = (deps: FlowDeps, lane: Lane): SignalIo => {
   const cwd = lane.cwd ?? deps.config.defaultCwd;
   return { cwd, ...(lane.outbox ? { host: remoteHost(deps, lane.outbox, cwd) } : {}), ...deps.signalIo };
@@ -47,24 +49,6 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, se
   // Nothing is sent to the lane: a line in its pane costs it a whole turn. It reads the closing time here.
   const closesAt = new Date(deps.clock.now() + windowMs(deps)).toISOString().slice(11, 16);
   return `LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${evidence}\ncloses after ${closesAt}Z unless the lead objects; wait until then, an objection arrives here as [LEAD] not done.`;
-};
-
-/** Reasons quote program output, and `sendVerified` refuses text with a backtick or `$(`. */
-const sendable = (text: string): string => text.replaceAll("`", "'").replaceAll("$(", "$ (");
-
-export const objectDone = async (
-  deps: FlowDeps,
-  lane: Lane,
-  reasons: readonly string[],
-  tell = true,
-): Promise<string> => {
-  const at = iso(deps.clock);
-  await deps.registry.write(withStatus(lane, "not-done", reasons.join("; "), at, { objection: { at, reasons } }));
-  const ref = tell ? sessionOf(lane) : undefined;
-  const text = `[LEAD] not done: ${sendable(reasons.join("; "))}; keep working, claim again when fixed`;
-  const told = ref ? await sendVerified(runtimesOf(deps), deps.clock, ref, text) : undefined;
-  const unheard = lane.outbox && told === "failed" ? " (the lane was not told: object again when it answers)" : "";
-  return `LANE_NOT_DONE ${lane.key} ${reasons.join("; ")}${unheard}`;
 };
 
 type Closed = { readonly closed: boolean; readonly lines: string[] };
