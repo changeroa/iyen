@@ -50,3 +50,10 @@ test('a thread is busy while a turn runs or waits there, idle only when every ro
  assert.equal(status(other, row), 'unknown');
  assert.equal(status(key(b), ...otherRoles, plan, {...row, updatedAt:now-30_000}), 'unknown');
 });
+
+test('a thread a standing window holds, or waits on a worker for, is not at rest', () => {
+ const held = {...idle('dev'), pending:[{...a, working:true}]};
+ assert.equal(canCheckHandoff(complete(idle('plan'), held), key(a)), false);
+ assert.equal(canCheckHandoff(complete(idle('plan'), held), key(b)), true);
+ assert.equal(canCheckHandoff(complete(idle('plan'), idle('dev')), key(a)), true);
+});
