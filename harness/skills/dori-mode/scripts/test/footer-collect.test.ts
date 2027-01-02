@@ -19,6 +19,11 @@ const setup = async () => {
   const home = join(state.dir, "home");
   const file = join(home, "policies", "tree", "lanes", "collect.md");
   mkdirSync(join(home, "policies", "tree", "lanes"), { recursive: true });
+  // The lines about secrets and processes (footer-safety.test.ts) come from here; without it a launch warns of that too.
+  await Bun.write(
+    join(home, "policies", "lane-brief-template.md"),
+    "## 비밀값\n\n- 비밀\n\n## 프로세스 종료\n\n- 종료\n",
+  );
   const brief = join(state.dir, "brief.md");
   await Bun.write(brief, "# brief\nfix the login\n");
   const base = depsFor(newWorld(), fakeClock(0), state.dir);

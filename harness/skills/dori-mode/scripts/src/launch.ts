@@ -4,7 +4,7 @@ import { configPath, fill } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { laneGoalActive } from "./goal-record.ts";
 import { BRIEF_START, cliCommand, footer, leadSendArgv, originalBrief, quoteForPane } from "./launch-footer.ts";
-import { collectRules } from "./collect-rules.ts";
+import { briefRules } from "./brief-rules.ts";
 import { renderBrief } from "./brief-aspect.ts";
 import type { Runtimes } from "../../../../src/runtime/registry.ts";
 import { AGENT_SESSION_KINDS, type SessionRef } from "../../../../src/runtime/types.ts";
@@ -111,11 +111,11 @@ export const prepareLaunch = async (
   };
   // A damaged journal line is a warning: it must not keep a lane from starting or hide the lessons around it.
   const { lessons, problems } = new Lessons(deps.config.stateDir).forRepo(cwd);
-  const collect = await collectRules(deps.env);
+  const rules = await briefRules(deps.env);
   return {
     lane: draft,
-    warnings: [...problems.map((problem) => `LESSON_WARNING ${problem}`), ...collect.warnings],
-    preamble: `${renderLessons(lessons)}${BRIEF_START}\n${await renderBrief(originalBrief(await briefFile.text()))}\n${footer(draft, deps.config.leadPane, deps.config.repoIdentities, hostedCli(deps), deps.config.inboxDir ? "inbox" : leadSendArgv(leadKind(deps), deps.config.leadPane), (input.agent ?? basename(deps.config.agentCommand[0] ?? "")) === "pi", input.rules, collect.text)}`,
+    warnings: [...problems.map((problem) => `LESSON_WARNING ${problem}`), ...rules.warnings],
+    preamble: `${renderLessons(lessons)}${BRIEF_START}\n${await renderBrief(originalBrief(await briefFile.text()))}\n${footer(draft, deps.config.leadPane, deps.config.repoIdentities, hostedCli(deps), deps.config.inboxDir ? "inbox" : leadSendArgv(leadKind(deps), deps.config.leadPane), (input.agent ?? basename(deps.config.agentCommand[0] ?? "")) === "pi", input.rules, rules.text)}`,
   };
 };
 
