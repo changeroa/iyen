@@ -44,7 +44,7 @@ async function main([inputPath, draftPath, reportPath, outputPath, statePath, pe
       : `개선 후보 ${fresh.length}건`;
     const body = [`<@${po}> [정책 점검 · ${line(targets.join(', '))}] ${heading}`,
       ...fresh.map(item => `• (${item.kind}) ${line(item.title)} — ${line(item.proposal)} — ${item.evidence.map(line).join(' ')}`),
-      'PO: 항목마다 Linear [개선후보] 티켓을 만들고, 회장님 결정이 필요한 것은 결정 대기 라벨을 붙여 주세요.',
+      'PO: 항목마다 Linear [개선후보] 티켓을 만들고, 소유자 결정이 필요한 것은 결정 대기 라벨을 붙여 주세요.',
     ].join('\n');
     if ([...body].length > 4000) throw new Error('policy_report_too_long');
     const pending = await json(pendingPath);

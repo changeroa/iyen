@@ -72,7 +72,7 @@ test("--loop re-polls after a poll whose updates were all gate-dropped", async (
   // A stranger's message is dropped by the owner gate, but updates came back:
   // more may be waiting, so the next poll must happen before any interval sleep.
   const { http, bodies } = telegramFake([
-    [{ update_id: 300, message: msg(999, -1003801002434, "supergroup", "stranger", 3, true) }],
+    [{ update_id: 300, message: msg(999, -1001234567890, "supergroup", "stranger", 3, true) }],
     [],
   ]);
   const store = fileTgInboundStore(join(state.dir, "tg-off-drop"));

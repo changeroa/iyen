@@ -28,7 +28,7 @@ test('only a completed response with explicit next work and no handoff is a cand
 });
 
 test('a trailing role-session line neither hides a closing line nor a missing handoff', () => {
- const footer = '\n[role-session plan-1798093018.422089-1]';
+ const footer = '\n[role-session plan-1700000000.000300-1]';
  assert.equal(hit({messages:[{...message, text:`${text} / 종료${footer}`}]}), null);
  assert.deepEqual(hit({messages:[{...message, text:text + footer}]}), hit());
 });

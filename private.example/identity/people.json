@@ -1,83 +1,30 @@
 {
+  "ownerTitle": "소유자",
   "roles": {
+    "owner": {
+      "slack": [
+        "U0TESTOWNER",
+        "U0TESTOWNE2"
+      ],
+      "telegram": "100000000000000002"
+    },
+    "owner-dm": {
+      "slack": "D0TESTOWNER"
+    },
+    "owner-air": {
+      "tailnet": "owner@owner-air.tailnet.example"
+    },
+    "mac-mini": {
+      "tailnet": "test-host.tailnet.example"
+    },
+    "netdata-host": {
+      "tailnet": "netdata.tailnet.example"
+    },
+    "iyen": {
+      "slack": "U0TEST00037"
+    },
     "po": {
       "slack": "U0TESTPO"
-    },
-    "skillar-channel": {
-      "slack": "C0TESTSKILL"
-    },
-    "healine-channel": {
-      "slack": "C0TEST00002"
-    },
-    "dui-channel": {
-      "slack": "C0TEST00003"
-    },
-    "agent-team-channel": {
-      "slack": "C0TEST00004"
-    },
-    "daehwabang-channel": {
-      "slack": "C0TEST00005"
-    },
-    "iyen-channel": {
-      "slack": "C0TEST00006"
-    },
-    "stylegallery-channel": {
-      "slack": "C0TEST00007"
-    },
-    "fomodang-channel": {
-      "slack": "C0TEST00008"
-    },
-    "board-channel": {
-      "slack": "C0TESTBOARD"
-    },
-    "duty-room-channel": {
-      "slack": "C0TEST00010"
-    },
-    "general-channel": {
-      "slack": "C0TEST00011"
-    },
-    "random-channel": {
-      "slack": "C0TEST00012"
-    },
-    "schedule-channel": {
-      "slack": "C0TEST00013"
-    },
-    "health-channel": {
-      "slack": "C0TEST00015"
-    },
-    "memo-channel": {
-      "slack": "C0TEST00016"
-    },
-    "gomin-channel": {
-      "slack": "C0TEST00020",
-      "discord": "1000000000000000021"
-    },
-    "hent-ai-channel": {
-      "slack": "C0TEST00023"
-    },
-    "easyphone-channel": {
-      "slack": "C0TEST00024"
-    },
-    "skillar-dev-channel": {
-      "slack": "C0TEST00025"
-    },
-    "skillar-design-channel": {
-      "slack": "C0TEST00026"
-    },
-    "skillar-marketing-channel": {
-      "slack": "C0TEST00027"
-    },
-    "skillar-plan-channel": {
-      "slack": "C0TEST00028"
-    },
-    "family-channel": {
-      "slack": "C0TEST00029"
-    },
-    "kareshi-ai-channel": {
-      "slack": "C0TEST00030"
-    },
-    "ralphton-channel": {
-      "slack": "C0TEST00031"
     },
     "bot-po": {
       "slack": "U0TESTBOTPO"
@@ -97,79 +44,38 @@
     "bot-bd": {
       "slack": "U0TESTBOTBD"
     },
-    "iyen": {
-      "slack": "U0TEST00037",
-      "discord": "1000000000000000038",
-      "telegram": "1000000039"
+    "board-channel": {
+      "slack": "C0TESTBOARD"
     },
-    "owner": {
-      "slack": [
-        "U0TESTOWNER",
-        "U0TESTOWNE2"
-      ],
-      "discord": "100000000000000042",
-      "telegram": "100000000000000002",
-      "email": [
-        "person044@example.com",
-        "person045@example.com"
-      ]
+    "duty-room-channel": {
+      "slack": "C0TEST00010"
     },
-    "seongsu": {
-      "slack": "U0TEST00046"
+    "agent-team-channel": {
+      "slack": "C0TEST00004"
     },
-    "seungwoo": {
-      "slack": "U0TEST00047"
+    "skillar-channel": {
+      "slack": "C0TESTSKILL"
     },
-    "iyentest": {
-      "slack": "U0TEST00048"
+    "healine-channel": {
+      "slack": "C0TEST00002"
     },
-    "zipdot": {
-      "slack": "U0TEST00049"
+    "dui-channel": {
+      "slack": "C0TEST00003"
     },
-    "instinct": {
-      "slack": "U0TEST00050"
+    "iyen-channel": {
+      "slack": "C0TEST00006"
     },
-    "xenosiro": {
-      "slack": "U0TEST00051"
-    },
-    "owner-dm": {
-      "slack": "D0TESTOWNER"
-    },
-    "iyen-workspace": {
-      "slack": "T0TEST00053"
+    "fomodang-channel": {
+      "slack": "C0TEST00008"
     },
     "guest-room-channel": {
       "discord": "100000000000000001"
     },
-    "schedule-a-channel": {
-      "discord": "1000000000000000055"
+    "partner": {
+      "slack": "U0TEST00047"
     },
-    "schedule-b-channel": {
-      "discord": "1000000000000000056"
-    },
-    "iyen-mention": {
-      "discord": "1000000000000000057"
-    },
-    "dat-general-channel": {
-      "slack": "C0TEST00058"
-    },
-    "dat-owner": {
-      "slack": "U0TEST00059"
-    },
-    "dat-iyen": {
-      "slack": "U0TEST00060"
-    },
-    "dat-workspace": {
-      "slack": "T0TEST00061"
-    },
-    "managed-calendar": {
-      "google-calendar": "example062@group.calendar.example"
-    },
-    "mac-mini": {
-      "tailnet": "test-host.tailnet.example"
-    },
-    "owner-air": {
-      "tailnet": "owner@owner-air.tailnet.example"
+    "guest-work-channel": {
+      "slack": "C0TEST00005"
     }
   }
 }

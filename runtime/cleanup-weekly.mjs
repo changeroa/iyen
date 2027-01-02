@@ -40,7 +40,7 @@ export async function candidates({repos=cleanupRepos(),github=ghGraphql,linear=r
 const oneLine=s=>String(s).replace(/[\r\n]+/g,' ').replace(/</g,'‹').replace(/>/g,'›').slice(0,100);
 export function eventText({found,failures}){
  if(!found.length&&!failures.length)return null;
- return ['[정리 후보] 주간 점검 (Slack 메시지가 아닌 점검 알림). 먼저 보고, 끝난 일이나 다른 PR로 대체된 것처럼 팀이 정할 수 있는 것은 근거 링크를 남기고 닫은 뒤 회장님께 알립니다. 회장님이 고르셔야 하는 것만 한 번에 여쭙고, 05:20~08:00에는 보내지 않습니다.',
+ return ['[정리 후보] 주간 점검 (Slack 메시지가 아닌 점검 알림). 먼저 보고, 끝난 일이나 다른 PR로 대체된 것처럼 팀이 정할 수 있는 것은 근거 링크를 남기고 닫은 뒤 소유자께 알립니다. 소유자가 고르셔야 하는 것만 한 번에 여쭙고, 05:20~08:00에는 보내지 않습니다.',
   `후보 ${found.length}건`,
   ...found.map(f=>`- ${f.url} ${oneLine(f.title)} (${f.why})`),
   ...failures.map(f=>`- 조회 실패: ${f.what} (${oneLine(f.error)})`)].join('\n');

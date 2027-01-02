@@ -38,19 +38,11 @@
   "laneRuntime": "<redacted>",
   "leadRuntime": "<redacted>",
   "repoIdentities": {
-    "IYENTeam/agent-team": {
+    "example-org/example-app": {
       "name": "<redacted>",
       "email": "<redacted>"
     },
-    "edsunyoung/easyd-frontend": {
-      "name": "<redacted>",
-      "email": "<redacted>"
-    },
-    "changeroa/agent-dashboard": {
-      "name": "<redacted>",
-      "email": "<redacted>"
-    },
-    "changeroa/style-gallery-site": {
+    "example-org/example-site": {
       "name": "<redacted>",
       "email": "<redacted>"
     }

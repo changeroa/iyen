@@ -31,7 +31,7 @@ const q=await readOracle("tail -n 200 ~/roles/metrics/turns.jsonl 2>/dev/null");
 const aq=await readOracle("tail -n 100 ~/roles/metrics/alerts.jsonl 2>/dev/null");
 // alerts.jsonl의 알림은 새 감시가 읽지 않으므로 always로 넣는다.
 for(const {key,line} of [...cappedFindings(aq.stdout),...policySyncFindings(aq.stdout),...standingFindings(aq.stdout,seen.standingSince??=Date.now())])say(key,line,always);
-// 착수(예상 N분) 뒤 그 스레드에 같은 봇의 결과 글이 없으면 NORESULT (회장님 2026-12-08: "예상 시간 지나면 ㅇㅇ" 이연이가 확인)
+// 착수(예상 N분) 뒤 그 스레드에 같은 봇의 결과 글이 없으면 NORESULT
 const keys=new Set(rows.map(r=>`${r.channel}/${r.thread}`));
 const turnsByKey=new Map();
 const tq=await readOracle("tail -n 400 ~/roles/metrics/turns.jsonl 2>/dev/null");

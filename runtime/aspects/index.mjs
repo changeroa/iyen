@@ -14,6 +14,7 @@ export const POINTCUTS = {
   'handoff.link': {at: 'bin/handoff viewerBase(host)', advice: personal.tailnetLink},
   // (b) cron job discovery: adds $IYEN_PRIVATE_DIR/jobs after the public jobs dir
   'cron.discover': {at: 'cron/lib/jobs.mjs findJob(roots, job)', advice: personal.cronDiscover},
+  'cron.file': {at: 'cron/lib/jobs.mjs readJobFile(file)', advice: personal.cronFile},
   // (c) prompt assembly: {{@role:platform}} in job files; LEAD.md private-include blocks
   'prompt.render': {at: 'cron/lib/jobs.mjs renderJobFile(text)', advice: personal.renderPrompt},
   'prompt.lead': {at: 'runtime/lead-prompt.mjs leadPrompt(text)', advice: personal.renderLead},

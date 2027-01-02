@@ -29,7 +29,7 @@ test('a reply goes to the owner or to the group the event came from, nowhere els
 test('a dropped connection is retried twice, then reported as maybe not sent',async()=>{
  let n=0;
  assert.equal((await sendRetrying(async()=>++n<3?{code:1,err:'ECONNRESET'}:{code:0},0)).code,0);assert.equal(n,3);
- n=0;await assert.rejects(sendRetrying(async()=>{n++;return {code:1,err:'fetch failed'};},0),/telegram_send_unconfirmed: 회장님께 안 갔을 수/);assert.equal(n,3);
+ n=0;await assert.rejects(sendRetrying(async()=>{n++;return {code:1,err:'fetch failed'};},0),/telegram_send_unconfirmed: 소유자께 안 갔을 수/);assert.equal(n,3);
  n=0;await assert.rejects(sendRetrying(async()=>{n++;return {code:1,err:'bad request'};},0),/unconfirmed/);assert.equal(n,1);
 });
 test('an answer typed without choosing is passed on as such',()=>{

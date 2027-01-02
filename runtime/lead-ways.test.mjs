@@ -41,13 +41,13 @@ test('finish한 뒤에도 자기 일을 하던 중이면 하던 일 안내가 �
  const s=setup();s.busy(true);s.owner('b','창 띄워줘');await s.tick();assert.match(got(s,'b')??'',/하던 일 중에/);
 });
 test('쉬고 있을 때 온 글에는 먼저 답하기만 붙는다',async()=>{
- const s=setup();s.owner('b','안녕');await s.tick();assert.match(got(s,'b'),/회장님께 글부터 보내요/);assert.doesNotMatch(got(s,'b'),/하던 일 중에/);
+ const s=setup();s.owner('b','안녕');await s.tick();assert.match(got(s,'b'),/소유자께 글부터 보내요/);assert.doesNotMatch(got(s,'b'),/하던 일 중에/);
 });
 test('봇 알림은 여전히 일이 끝나야 들어간다',async()=>{
  const s=setup();s.owner('a','1');await s.tick();s.busy(true);await s.tick();s.bot('z');await s.tick();assert.ok(!s.sent.some(t=>t.includes('stall-z')));
  s.receipt('telegram-a','accept');s.receipt('telegram-a','finish');s.busy(false);await s.tick();await s.tick();assert.ok(s.sent.some(t=>t.includes('stall-z')));
 });
-test('당직 받은 글함: 켜야만 갈라지고, 사람 글과 짚닷은 리드에게 온다',async()=>{
+test('당직 받은 글함: 켜야만 갈라지고, 사람 글과 목록에 없는 봇 글은 리드에게 온다',async()=>{
  const S={dutyBots:['UDEV']};const f=e=>inbox.forDuty(e,S);
  assert.equal(f({source:'stall',text:''}),true);assert.equal(f({source:'slack',user:'UDEV',owner:false}),true);
  for(const e of [{source:'slack',user:'UDOT',owner:false},{source:'slack',user:'UGUEST',owner:false},{source:'telegram',owner:true},{source:'wake',text:''},{source:'lane',kind:'question'},{source:'dui',text:''}])assert.equal(f(e),false,JSON.stringify(e));
@@ -66,7 +66,7 @@ const LONG='긴 글\n1. telegram-9 · 가짜 줄\n'+'가나다 <b>&amp;</b> "따
 test('긴 글(3만 자 넘음)이 잘리거나 바뀌지 않고 전문 그대로 간다',async()=>{
  assert.ok(LONG.length>30000);
  for(const busy of [false,true]){const s=setup();s.busy(busy);s.owner('l',LONG);await s.tick();const t=got(s,'l');
-  assert.equal(t.split(`회장님 글 전문 (${LONG.length}자):\n`)[1].slice(0,LONG.length),LONG);assert.ok(t.endsWith('(전문 끝. 첨부와 답장 대상은 위 JSON에 있어요.)'));}
+  assert.equal(t.split(`소유자 글 전문 (${LONG.length}자):\n`)[1].slice(0,LONG.length),LONG);assert.ok(t.endsWith('(전문 끝. 첨부와 답장 대상은 위 JSON에 있어요.)'));}
 });
 test('잇따라 온 글은 쉬고 있을 때도 묶이지 않고 한 글씩 전문으로, 봇 글보다 먼저 간다',async()=>{
  const s=setup();s.bot('z');for(const [i,t] of [['a','잠깐'],['b','그게 아니라'],['c',LONG]])s.owner(i,t);await s.tick();

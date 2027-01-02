@@ -92,7 +92,7 @@ test('who and what never reaches the model',()=>{
   ['recovered',slack({recovered:true})],['recovered',slack({late:true})],['returned',slack({restarted:true})],
   ['has_files',slack({files:[{id:'F1'}]})],['no_text',slack({text:' '})],
   ['other_source',slack({source:'lane',kind:'blocker'})],['other_source',slack({source:'slack-dat'})],
-  ['may_quote_owner',slack({text:'착수:\n&gt; 그냥 해'})],['may_quote_owner',slack({text:'착수: 회장님 말씀대로'})],
+  ['may_quote_owner',slack({text:'착수:\n&gt; 그냥 해'})],['may_quote_owner',slack({text:'착수: 회장님 말씀대로'})],['may_quote_owner',slack({text:'착수: 소유자 말씀대로'})],
   ['may_quote_owner',slack({text:'<@OWNER> 말대로 착수'})],
   ['sender_not_listed',slack({user:'OTHER'})],['sender_not_listed',slack({user:undefined})],[null,slack()]
  ])assert.equal(skipReason(item,{ownerIds:['OWNER'],userIds:['BOT']}),reason,JSON.stringify(item));

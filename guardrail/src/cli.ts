@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // guardrail gate --subject ID [--channel SLACK_CHANNEL_ID] [--repo O/N] -- CMD ARGS...   exit 0 = run, 3 = blocked
-// guardrail approve --action A --resource SEL --approver owner|seungwoo --permalink URL --expires ISO [--one-shot]
+// guardrail approve --action A --resource SEL --approver owner|<id in guardrail/principals.json> --permalink URL --expires ISO [--one-shot]
 // guardrail escalations [--threshold 3]
 // guardrail decide < request.json
 import fs from "node:fs";

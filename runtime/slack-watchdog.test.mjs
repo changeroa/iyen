@@ -7,9 +7,10 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 const script=fileURLToPath(new URL('./slack-watchdog.mjs',import.meta.url));
+const example=fileURLToPath(new URL('../private.example',import.meta.url));
 
 // Runs the real script against a fake launchctl and a fake Telegram. h is the machine it sees.
-function setup(t){
+function setup(t,settings=example){
  const home=mkdtempSync(join(tmpdir(),'watchdog-'));t.after(()=>rmSync(home,{recursive:true,force:true}));
  const state=join(home,'.dori/state');mkdirSync(state,{recursive:true});
  writeFileSync(join(home,'.dori/telegram.token'),'fake-token\n');
@@ -33,7 +34,7 @@ globalThis.fetch=async(url,options)=>{appendFileSync('${home}/telegram',options.
   run(){
    writeFileSync(join(home,'machine.json'),JSON.stringify({registered:h.registered,disabled:h.disabled,fails:h.fails}));
    writeFileSync(join(home,'calls'),'');
-   execFileSync(process.execPath,['--import',fetch,script],{env:{PATH:process.env.PATH,HOME:home,DORI_LAUNCHCTL:fake}});
+   execFileSync(process.execPath,['--import',fetch,script],{env:{PATH:process.env.PATH,HOME:home,DORI_LAUNCHCTL:fake,IYEN_PRIVATE_DIR:settings},stdio:['ignore','pipe','ignore']});
    return readFileSync(join(home,'calls'),'utf8').split('\n').filter(l=>/^(kickstart|bootstrap)/.test(l)).map(l=>l.split(' ')[0]);
   },
   alerts:()=>existsSync(join(home,'telegram'))?readFileSync(join(home,'telegram'),'utf8').trim().split('\n').length:0,
@@ -62,6 +63,14 @@ test('a disabled service is neither revived nor reported, and that is logged onc
  for(let i=0;i<3;i++)assert.deepEqual(h.run(),[]);
  assert.equal(h.alerts(),0);
  assert.equal(h.log().match(/disabled -> left alone/g).length,1);
+});
+
+test('without the owner\'s Telegram ID the service is still revived, nothing is sent and the log names the setting',t=>{
+ const h=setup(t,join(tmpdir(),'no-such-private-folder'));
+ h.registered=false;h.fails=true;
+ h.run();assert.deepEqual(h.run(),['bootstrap']);
+ assert.equal(h.alerts(),0);
+ assert.match(h.log(),/telegram_alert_failed setting missing: identity\/people\.json roles\.owner\.telegram/);
 });
 
 test('two failed revivals send one alert, and a new failure after recovery alerts again',t=>{

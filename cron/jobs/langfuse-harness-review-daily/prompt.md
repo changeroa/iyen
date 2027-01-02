@@ -1,10 +1,8 @@
-Langfuse 실제 trace를 분석하고, 확인된 하네스 문제를 가능한 범위에서 직접 해결한 뒤 검증 결과를 한국어로 보고한다. 결과는 러너가 자동으로 iyen 슬랙 #당직실에 전달한다. 보고서만 작성하고 끝내지 않는다.
+Langfuse 실제 trace를 분석하고, 확인된 하네스 문제를 가능한 범위에서 직접 해결한 뒤 검증 결과를 한국어로 보고한다. 결과는 러너가 `job.env`의 TARGET 채널에 전달한다. 보고서만 작성하고 끝내지 않는다.
 
 1. `{{state}}/cron/state/langfuse-harness-review.json`을 읽는다. 성공한 lastAnalyzedAt이 없으면 Asia/Seoul 지난주 월요일 00:00~이번 주 월요일 00:00를 분석한다. 성공 기록이 있으면 최근 24시간의 새 문제를 우선 분석하고 최근 7일과 비교한다. 미조회 날짜 범위가 남았으면 해당 범위를 먼저 보완한다.
 
-2. Langfuse 도구는 `{{code}}/cron/bin/node {{code}}/cron/lib/mcp.mjs langfuse call <listObservations|getObservation|getObservationFieldSchema|getObservationFilterSchema> '<json args>'`로 부른다(스키마는 `mcp.mjs langfuse list`). 이 연결은 2026-10-15 직접 시험해 정상 응답을 확인했다. 호출이 실패하면 출력된 `MCP_ERROR` 전문(HTTP 상태·본문)을 그대로 기록한다. MCP 호출은 한 번에 하나씩 순차 실행한다. 병렬 Promise.all 호출은 금지한다. 요청 사이 최소 3초 간격을 두고 이 실행의 Langfuse 호출은 최대 24회로 제한한다. 필드 스키마를 확인하는 조회도 이 횟수에 포함한다. HTTP 429 또는 paused 응답이면 명시된 retry-after 시각까지 기다린 다음 한 번만 재시도한다. 같은 실패가 두 번 나오면 해당 조회를 중단하고 이미 확보한 자료로 범위를 밝혀 보고한다.
-
-이번 연결 복구 검증에 사용한 sessionId는 4c4a93b7-c116-4f37-bbf8-f48fe273d49d, e3c562be-6686-447f-8630-f342d457a9d1, 41951004-7249-45df-b657-ca904c0f2514, 2c149ad0-259e-4f64-b1c1-e26d1c92ed28이다. 목록의 sessionId 또는 metadata.run.session_id가 이 ID를 포함하는 관측은 검증 기록이므로 운영 개선 후보와 통계에서 제외한다. synthetic=false여도 이 명시적 검증 출처가 우선한다. 이 제외로 후보가 없으면 남은 cursor로 다음 표본을 확인한다.
+2. Langfuse 도구는 `{{code}}/cron/bin/node {{code}}/cron/lib/mcp.mjs langfuse call <listObservations|getObservation|getObservationFieldSchema|getObservationFilterSchema> '<json args>'`로 부른다(스키마는 `mcp.mjs langfuse list`). 호출이 실패하면 출력된 `MCP_ERROR` 전문(HTTP 상태·본문)을 그대로 기록한다. MCP 호출은 한 번에 하나씩 순차 실행한다. 병렬 Promise.all 호출은 금지한다. 요청 사이 최소 3초 간격을 두고 이 실행의 Langfuse 호출은 최대 24회로 제한한다. 필드 스키마를 확인하는 조회도 이 횟수에 포함한다. HTTP 429 또는 paused 응답이면 명시된 retry-after 시각까지 기다린 다음 한 번만 재시도한다. 같은 실패가 두 번 나오면 해당 조회를 중단하고 이미 확보한 자료로 범위를 밝혀 보고한다.
 
 3. 각 날짜마다 listObservations를 두 번 이내로 호출한다: root 표본(isRootObservation:true, limit:10), ERROR 표본(level:ERROR, limit:5). url은 응답에 자동으로 추가되는 값이고 요청 fields로는 허용되지 않으므로 fields에 url을 넣지 않는다. 목록의 fields는 [id,traceId,startTime,name,type,level,latency,sessionId]만 요청한다. statusMessage/input/output/metadata 전체를 대량 목록에 넣지 않는다. WARNING 표본은 기간 전체에서 limit:5로 한 번 조회한다. 모든 호출에 날짜 범위를 넣는다. 첫 한 건을 실제 호출하여 성공을 확인한 뒤 나머지를 수행한다. 각 응답의 오류 여부를 즉시 확인하여 Invalid observation field 등의 검증 오류가 나면 스키마를 확인하고 인자를 고친다. 실패한 인자를 다른 날짜에 반복해서 보내지 않는다. 호출별 응답을 읽고 저장한 후 다음으로 진행하며, 여러 응답 원문을 한꺼번에 출력하지 않는다. 같은 조회를 통계 계산 때문에 반복하지 않는다. JSON 문자열은 파싱하고 MCP content 봉투는 text 내용을 읽되, 파싱 실패나 오류를 관측 0건으로 바꾸지 않는다. cursor는 실제 응답의 meta.cursor를 사용한다. cursor가 남으면 표본 조회라고 명시한다.
 
@@ -36,8 +34,8 @@ Langfuse 실제 trace를 분석하고, 확인된 하네스 문제를 가능한 �
 
 보고서 첫 부분은 아래 5줄을 먼저 쓴다:
 - 한 줄 결론: 오늘 실제 문제가 있었는지와 지금 해결됐는지
-- 회장님이 알 필요가 있는 핵심 3~5개
-- 지금 당장 할 일: 없으면 “회장님이 지금 할 일 없음”
+- 소유자가 알 필요가 있는 핵심 3~5개
+- 지금 당장 할 일: 없으면 “소유자가 지금 할 일 없음”
 - 해결 상태: 해결 완료 / 부분 해결 / 미해결 / 확인 불가 중 하나
 - 가장 중요한 근거 trace 1~3개
 
@@ -45,7 +43,7 @@ Langfuse 실제 trace를 분석하고, 확인된 하네스 문제를 가능한 �
 
 보고서 끝에는 “다음 실행에서 할 일”을 1~3개만 적는다. 사용자가 읽고 판단할 수 없는 내부 제안·반복되는 개선사항·같은 의미의 경고는 삭제한다. 실제 수정이 없으면 “수정 없음”이라고 명시하고, 설정만 바꿨으면 “실제 요청 검증 전”이라고 명시한다.
 
-상세 보고서는 다음 제목 구조를 사용한다: `먼저 결론` → `회장님이 알아야 할 것` → `실제로 발생한 문제` → `아직 해결하지 못한 항목` → `이번 점검 범위` → `이전 점검과 비교` → `다음 실행에서 할 일` → `용어를 쉽게 말하면`. 슬랙 최종 메시지(마지막 답변)도 이 구조의 핵심만 8~12줄로 줄여 보낸다.
+상세 보고서는 다음 제목 구조를 사용한다: `먼저 결론` → `소유자가 알아야 할 것` → `실제로 발생한 문제` → `아직 해결하지 못한 항목` → `이번 점검 범위` → `이전 점검과 비교` → `다음 실행에서 할 일` → `용어를 쉽게 말하면`. 슬랙 최종 메시지(마지막 답변)도 이 구조의 핵심만 8~12줄로 줄여 보낸다.
 
 완전 해결 우선 규칙:
 - 분석·보고서는 중간 산출물이고, 작업의 완료 조건이 아니다. 확인된 문제는 가능한 한 같은 실행 안에서 원인 제거 → 수정 → 테스트/재현 → 실제 경로 검증까지 계속 진행한다.

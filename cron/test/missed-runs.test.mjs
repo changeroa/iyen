@@ -216,7 +216,8 @@ for (const [name, out, extra, after] of [
 }
 
 // --- the actual publisher: how often it calls the publish API during a replay
-async function publish(status, listed) {
+const R2 = {IG_R2_ACCOUNT_ID: 'test-account', IG_R2_BUCKET: 'test-bucket', IG_R2_PUBLIC_URL: 'https://r2.example.com'};
+async function publish(status, listed, settings = R2) {
   const home = await temp(), date = kstDay(), slot = `${date}T00:00`;
   for (const d of ['.dori/state', '.config/op-claw', '.config/secrets', 'bin']) await mkdir(join(home, d), {recursive: true});
   const queue = join(home, '.dori/state/fomodang-ig-queue.json');
@@ -237,7 +238,7 @@ globalThis.fetch = async (u, o) => { appendFileSync(${JSON.stringify(join(home, 
   recordMissed(join(cronRoot, 'state'), 'fomodang-ig-reels', slot, 'no_available_model');
   setStatus(join(cronRoot, 'state'), 'fomodang-ig-reels', slot, 'attempted');
   const child = Bun.spawn([node, '--import', join(home, 'fetch.mjs'), join(cron, 'lib/ig-post-reel.mjs'), 'post'],
-    {env: {...process.env, HOME: home, PATH: `${join(home, 'bin')}:${process.env.PATH}`, DORI_CRON_ROOT: cronRoot}, stdout: 'pipe', stderr: 'pipe'});
+    {env: {...process.env, ...settings, HOME: home, PATH: `${join(home, 'bin')}:${process.env.PATH}`, DORI_CRON_ROOT: cronRoot}, stdout: 'pipe', stderr: 'pipe'});
   const out = JSON.parse(await new Response(child.stdout).text());
   const requests = await readFile(join(home, 'requests'), 'utf8').catch(() => '');
   return {out, requests, item: JSON.parse(await readFile(queue, 'utf8')).items[0]};
@@ -259,4 +260,12 @@ test('replaying a pending item that is not on the account goes on to publish it'
   const {requests} = await publish('pending', false);
   expect(requests).toContain('/u/media\n');
   expect(requests).toContain('PUT ');
+});
+
+test('without the bucket settings nothing is uploaded, the item stays pending and the error names them', async () => {
+  const {out, requests, item} = await publish('pending', false, {IG_R2_ACCOUNT_ID: '', IG_R2_BUCKET: 'b', IG_R2_PUBLIC_URL: ''});
+  expect(out.ok).toBe(false);
+  expect(out.error).toContain('setting missing: IG_R2_ACCOUNT_ID, IG_R2_PUBLIC_URL');
+  expect(requests).not.toMatch(/POST|PUT/);
+  expect(item.status).toBe('pending');
 });

@@ -10,7 +10,8 @@
 #   A definition names no machine folder: job.env and gates use IYEN_DIR (state), IYEN_CODE (this code) and IYEN_NODE,
 #   prompts write {{state}} and {{code}}. So the same file works before and after the move to ~/.iyen.
 #   Discovery and job-file rendering go through cron/lib/jobs.mjs (join points cron.discover and
-#   prompt.render, docs/ASPECTS.md): the personal aspect adds $IYEN_PRIVATE_DIR/jobs and role IDs.
+#   cron.file and prompt.render, docs/ASPECTS.md): the personal aspect adds $IYEN_PRIVATE_DIR/jobs and role IDs, and a
+#   file of the same name in $IYEN_PRIVATE_DIR/jobs/<job> is used instead (prompt.md, message.txt) or added (job.env).
 # Gate contract: exit 0 = fire (stdout appended to the prompt), exit 10 = skip, other = failure.
 #   Gates write their next state to $GATE_PENDING; it is committed only on skip or success.
 # Agent contract: final answer is delivered verbatim; "NO_REPLY" = nothing to send;
@@ -267,6 +268,7 @@ case $KIND in
     fi
     log "model=$MODEL (verified subscription selection)"
     PROMPT=$(render "$JD/prompt.md")
+    SYSTEM_MD=$("$NODE_BIN" "$JOBS_JS" system) || fail "JOB_FAILED: job_system_unreadable"
     if [ "$JOB" = policy-review-daily ]; then
       PROMPT="$PROMPT
 
@@ -305,7 +307,7 @@ $CONTEXT"
     fi
     [ -z "$DRY" ] || export DORI_DRY_RUN_DIR=$DRY DORI_DRY_RUN_SANDBOX=$LIB/dry-run/sandbox DORI_CRON_ROOT=$ROOT GUARDRAIL_STATE=$DRY/guardrail
     (cd "$WORKDIR" && with_timeout "$TIMEOUT" ${BOX[@]+"${BOX[@]}"} "$OMO" -p --session-dir "$SESSIONS" ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} \
-        --model "$MODEL" --no-model-fallback --no-recommended-models ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} --append-system-prompt "$LIB/job-system.md" "$PROMPT" \
+        --model "$MODEL" --no-model-fallback --no-recommended-models ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} --append-system-prompt "$SYSTEM_MD" "$PROMPT" \
         </dev/null >"$OUT" 2>"$RUN.model-error"); rc=$?
     cat "$RUN.model-error" >>"$RUN.log"
     [ -z "$SID" ] || SESSION_FILE=$(find "$SESSIONS" -name "*$SID*.jsonl" | head -n 1)

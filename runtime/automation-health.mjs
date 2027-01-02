@@ -1,4 +1,4 @@
-// Automation health watcher (owner approval 2026-12-19, #dui thread 1797667696.340329): finds launchd jobs and
+// Automation health watcher: finds launchd jobs and
 // ~/.dori/cron jobs that fail, stop running, lose the consumer of their output, or keep repeating one error, and
 // tells the lead through the Dori inbox. Detect only: it never stops, starts or edits another job and never posts to Slack.
 // Run: node automation-health.mjs [--dry-run] [--json]   (launchd com.iyen.dori.automation-health, every 15 minutes)

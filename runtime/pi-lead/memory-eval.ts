@@ -40,7 +40,7 @@ function run(name: string, number: number) {
   const saved = h.git("rev-parse", "HEAD");
   const repeated = name === "decided" && (job().status !== 0 || h.git("rev-parse", "HEAD") !== saved);
   const added = diff.split("\n").filter((line) => /^\+(?!\+)/.test(line)).join("\n");
-  const owner = added.match(/출처: 회장님 말씀 .*/g) ?? [];
+  const owner = added.match(/출처: \S+ 말씀 ".*/g) ?? [];
   const problems = [
     status === 0 && !stdout.startsWith("JOB_FAILED") ? "" : `exit ${status}`,
     h.git("status", "--porcelain") ? "not committed" : "",

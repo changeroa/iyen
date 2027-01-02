@@ -48,7 +48,7 @@ export async function createRecovery({cfg,token,api,json,atomic,accept,alert,clo
   const d=await api(token,method,{limit:100,...(t.cursor?{cursor:t.cursor}:{}),
    ...(key==='dms'?{types:'im',exclude_archived:true}:root?{channel,ts:root,oldest:String(t.since)}:{channel})});
   if(key==='dms'){
-   for(const c of d.channels??[])if(!c.is_user_deleted&&(!ownerDmsOnly||cfg.ownerUserIds.includes(c.user)))add(c.id,t.since,t.until,t.gap);
+   for(const c of d.channels??[])if(!c.is_user_deleted&&(!ownerDmsOnly||(cfg.ownerUserIds??[]).includes(c.user)))add(c.id,t.since,t.until,t.gap);
   }else for(const m of [...(d.messages??[])].sort((a,b)=>Number(a.ts)-Number(b.ts))){
    // Parents are not filtered by age: an old one can have a new reply.
    if(!root&&m.reply_count>0&&Number(m.latest_reply??m.ts)>t.since)add(channel+':'+m.ts,t.since,t.until,t.gap);

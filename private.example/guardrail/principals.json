@@ -1,0 +1,6 @@
+{
+  "principals": [
+    {"id": "partner", "level": "trusted", "slack": ["@partner"], "channels": {"@guest-work-channel": "owner-equivalent"}}
+  ],
+  "guestWorkChannels": ["@guest-work-channel"]
+}

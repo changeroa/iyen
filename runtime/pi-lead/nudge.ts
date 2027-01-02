@@ -24,7 +24,7 @@ export default function nudge(pi: Pick<ExtensionAPI, "on">, now = Date.now): voi
     if (++used % EVERY === 0)
       lines.push(`이 일에 도구를 ${used}번 썼어요. 더 남았으면 지금 레인으로 넘기고, 넘겼다고 한 줄 답한 뒤 비워 두세요.`);
     if (seconds * 1000 > SLOW_MS)
-      lines.push(`이 도구가 ${seconds}초 걸렸고, 그동안 회장님 글을 못 받았어요. 이런 일은 background나 레인으로 돌려요.`);
+      lines.push(`이 도구가 ${seconds}초 걸렸고, 그동안 소유자 글을 못 받았어요. 이런 일은 background나 레인으로 돌려요.`);
     if (lines.length) return { content: [...content, { type: "text" as const, text: `[리드 안내] ${lines.join(" ")}` }] };
   });
 }

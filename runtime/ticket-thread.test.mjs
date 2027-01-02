@@ -18,13 +18,13 @@ test('missing, invalid, or duplicate hold fields do not postpone monitoring',()=
 });
 
 test('Slack thread attachments take precedence over the description',()=>{
- const url='https://iyen.slack.com/archives/C0XXXXXXX11/p1797391018153389';
- const attachment={channel:'C0XXXXXXX11',ts:'1797391018.153389',url};
- const description='See https://iyen.slack.com/archives/C0XXXXXXX22/p1797391018211111';
+ const url='https://iyen.slack.com/archives/C0XXXXXXX11/p1700000000000100';
+ const attachment={channel:'C0XXXXXXX11',ts:'1700000000.000100',url};
+ const description='See https://iyen.slack.com/archives/C0XXXXXXX22/p1700000000000200';
  const other={url:'https://github.com/x/y/pull/1'};
  assert.deepEqual(threadOf({attachments:{nodes:[other,{url}]},description}),attachment);
  assert.deepEqual(threadOf({attachments:{nodes:[other]},description}),{
-  channel:'C0XXXXXXX22',ts:'1797391018.211111',url:description.slice(4),
+  channel:'C0XXXXXXX22',ts:'1700000000.000200',url:description.slice(4),
  });
  assert.equal(threadOf({attachments:{nodes:[]},description:'none'}),null);
 });

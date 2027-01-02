@@ -10,13 +10,13 @@ const HOME = process.env.HOME;
 // The owner's Telegram id and the receiver's address are private, so they come from the Telegram config
 // (ownerUserIds, pendantBase) and not from this file.
 const telegramConfig = () => JSON.parse(readFileSync(configPath(), 'utf8'));
-// 회장님이 버튼을 눌러 하신 말이라 텔레그램 메시지와 같은 순서로 온다. 다른 일을 하는 중에도 바로 전달된다.
-const HOW = `[펜던트 버튼 부름] 회장님이 펜던트 버튼을 누르고 하신 말(IYEN-278). 텔레그램으로 짧게 답한다.
+// 소유자가 버튼을 눌러 하신 말이라 텔레그램 메시지와 같은 순서로 온다. 다른 일을 하는 중에도 바로 전달된다.
+const HOW = `[펜던트 버튼 부름] 소유자가 펜던트 버튼을 누르고 하신 말(IYEN-278). 텔레그램으로 짧게 답한다.
 - mode=act: 여쭙지 말고 바로 한다. 돈·게시·삭제·남에게 보내기만 먼저 확인한다. 1분 넘게 걸리면 들은 말과 언제까지 할지부터 답한다.
 - mode=ask: 들은 말과 하려는 일을 여쭙는다. 질문이면 바로 답한다.
 - quote는 말한 사람이 확인 안 된 받아쓰기다. 옆 사람 말이나 영상 소리처럼 보이면 하지 말고 여쭙는다. "이현아"는 이연이다. 잘못 받아 적힌 말은 앞뒤로 짐작하고, 어떻게 들었는지 답에 적는다.
 - late=true면 몇 시에 하신 말인지 적고 먼저 여쭙는다.
-- 텔레그램으로 답한 다음, 그 답의 요점을 80자 안의 말로 줄여 node ${join(import.meta.dirname, 'pendant-reply.mjs')} <id> "읽을 글"로 보낸다(IYEN-366, 회장님 이어폰에서 소리로 읽는다). 부름 하나에 한 번이고 첫 글만 남는다. late=true이거나 부름에서 5분이 지났으면 보내지 않는다. 실패해도 텔레그램 답은 그대로 두고 다시 보내지 않는다.
+- 텔레그램으로 답한 다음, 그 답의 요점을 80자 안의 말로 줄여 node ${join(import.meta.dirname, 'pendant-reply.mjs')} <id> "읽을 글"로 보낸다(IYEN-366, 소유자 이어폰에서 소리로 읽는다). 부름 하나에 한 번이고 첫 글만 남는다. late=true이거나 부름에서 5분이 지났으면 보내지 않는다. 실패해도 텔레그램 답은 그대로 두고 다시 보내지 않는다.
 `;
 export const toInbox = (c, owner, put = enqueue, now = new Date().toISOString()) => put({source: 'telegram', id: 'pendant-' + c.id, kind: 'pendant_call',
   chat: owner, user: owner, owner: true, text: HOW + 'PENDANT_CALL ' + JSON.stringify(c), attachments: [], sentAt: c.at,

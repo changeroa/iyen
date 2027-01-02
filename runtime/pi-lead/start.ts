@@ -7,6 +7,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inboxDir, root, settings } from "../inbox.mjs";
 import { atomic } from "../slack-common.mjs";
+import { instructionFile } from "../lead-prompt.mjs";
 import { leadSection } from "./prompt.ts";
 import { haltPath, MODEL, PROVIDER } from "./subscription.ts";
 
@@ -45,7 +46,8 @@ export const piArgs = (): string[] => [
 
 /** With this file the next start opens a new session, which reads the onboarding first. The file is used up by that start. */
 export const freshPath = (): string => join(BASE, "fresh");
-const ONBOARDING = `새 리드 세션이에요. ${fileURLToPath(new URL("../ONBOARDING.md", import.meta.url))}를 읽고 순서대로 확인해 주세요. 그 사이 회장님 글이 오면 그 글이 먼저예요.`;
+const onboarding = (): string =>
+  `새 리드 세션이에요. ${instructionFile("ONBOARDING.md")}를 읽고 순서대로 확인해 주세요. 그 사이 소유자 글이 오면 그 글이 먼저예요.`;
 
 export function leadArgs(fresh = false): string[] {
   const extension = (name: string) => ["-e", fileURLToPath(new URL(name, import.meta.url))];
@@ -60,7 +62,7 @@ export function leadArgs(fresh = false): string[] {
     ...(settings().leadCompaction ? extension("./compaction/index.ts") : []),
     ...(existsSync(HERDR) ? ["-e", HERDR] : []),
     ...["--provider", PROVIDER, "--model", MODEL],
-    ...(fresh ? [ONBOARDING] : []),
+    ...(fresh ? [onboarding()] : []),
   ];
 }
 
