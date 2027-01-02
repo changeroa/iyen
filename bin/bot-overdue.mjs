@@ -5,9 +5,10 @@ import {isPastDue, latestEtas, reportOverdue, reportsPast, withoutSessionLine} f
 import {recheckHeldHandoff, reportHandoffs, unresolvedHandoff} from '../runtime/bot-overdue-handoff.mjs';
 import {canCheckHandoff, parseTurnStates, turnStateCommand} from '../runtime/bridge-turn-state.mjs';
 import {readOracle} from '../runtime/oracle-read.mjs';
-import {enqueueFindings,policySyncFindings} from '../runtime/bot-overdue-event.mjs';
+import {enqueueFindings,missingRoles,policySyncFindings} from '../runtime/bot-overdue-event.mjs';
 import {recordOld} from '../runtime/work-watch/old-watch.mjs';
-const users=Object.fromEntries(["po","pm","plan","design","dev"].map(role=>[role,idOf(`bot-${role}`,"slack")]).filter(([,id])=>id));
+import {ROLES} from '../runtime/roles.mjs';
+const users=Object.fromEntries(ROLES.map(role=>[role,idOf(`bot-${role}`,"slack")]).filter(([,id])=>id));
 const p=await readOracle("cat ~/roles/metrics/running-*.json 2>/dev/null | sed 's/}{/}\\n{/g'; echo");
 const rows=p.stdout.split("\n").filter(Boolean).map(l=>JSON.parse(l));
 const seenF=iyenHome()+'/state/bot-overdue-seen.json';let seen={};try{seen=JSON.parse(await Bun.file(seenF).text())}catch{}const findings=[];const say=(key,line)=>{if(seen[key])return;seen[key]=1;findings.push({key,line});console.log(line)};
@@ -80,6 +81,13 @@ if(tq.ok&&(candidates.size||heldKeys.size)){
  }
  catch(e){console.error('bot-overdue handoff lookup failed:',e.message);}
 }
+// oracle-1의 역할 등록부에만 있는 역할은 이 저장소의 감시가 모른다(IYEN-461). 못 읽으면 판정하지 않는다.
+const missing=missingRoles(await readOracle("cat ~/roles/roles.json"));
+const unlisted=[];
+if(!missing)console.error('bot-overdue: roles.json unreadable, missing roles not checked');
+else for(const role of missing){const key=`ROLE_MISSING:${role}`;if(seen[key])continue;seen[key]=1;const line=`ROLE_MISSING ${role} oracle-1 roles.json에 있는 역할이 runtime/roles.mjs에 없음`;unlisted.push({key,line});console.log(line);}
+// 새 감시는 이 확인을 하지 않으므로 감시 전환과 상관없이 수신함에 넣는다.
+if(!dry&&process.argv.includes('--enqueue'))enqueueFindings(unlisted,{config:S.selectedConfigPath()});
 // --enqueue: 서비스로 돌 때 결과를 통합 수신함에 넣는다. 없으면 출력만 한다.
 if(!dry&&process.argv.includes('--enqueue')&&!recordOld('bot-overdue',findings.map(({key,line})=>({key,text:line}))))enqueueFindings(findings,{config:S.selectedConfigPath()});
 if(!dry)await Bun.write(seenF,JSON.stringify(seen));

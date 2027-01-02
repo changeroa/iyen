@@ -3,7 +3,7 @@
 받은 글을 닫을 때 결과를 묻고, 옛 장부(`worklog.jsonl`, 이연이의 알람)의 열린 일을 작업 DB로 옮깁니다. 스위치는 `~/.work/ledger.json`이고 감시와 따로입니다. 파일이 없거나 읽을 수 없으면 꺼진 것으로 봅니다.
 
 ```json
-{"mode": "on", "actors": ["iyen", "owner", "po", "pm", "plan", "design", "dev"]}
+{"mode": "on", "actors": ["iyen", "owner", "po", "pm", "plan", "design", "dev", "bd"]}
 ```
 
 `actors`는 일을 맡을 수 있는 이름이고 DB의 `actors.conf`와 같아야 합니다. 되돌리려면 `mode`를 `off`로 바꿉니다. 그 순간부터 `inbox finish`는 예전처럼 결과를 묻지 않습니다.

@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {enqueue} from './inbox.mjs';
+import {ROLES} from './roles.mjs';
 
 // The id comes from the findings: a run stopped before it saved them as seen repeats the event, and the inbox refuses it.
 export function enqueueFindings(findings, {config, dir} = {}) {
@@ -17,4 +18,12 @@ export function policySyncFindings(jsonl, now = Date.now()) {
   try { a = JSON.parse(line); } catch { return []; }
   return a?.to === 'iyen' && a.kind === 'policy_sync' && now - a.ts < 6 * 3600e3 ? [{key: `P${a.id}`, line: `POLICY_SYNC ${a.reason}`}] : [];
  });
+}
+
+// The roles of oracle-1's roles.json that roles.mjs lacks, or null when the file could not be read or understood.
+export function missingRoles({ok, stdout}) {
+ let roles;
+ try { roles = JSON.parse(stdout).roles; } catch { return null; }
+ if (!ok || !roles || typeof roles !== 'object' || Array.isArray(roles)) return null;
+ return Object.keys(roles).filter(role => !ROLES.includes(role));
 }

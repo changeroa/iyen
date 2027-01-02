@@ -1,5 +1,6 @@
+import {ROLES} from './roles.mjs';
+
 const MAX_AGE_MS = 30_000;
-const ROLES = ['po', 'pm', 'plan', 'design', 'dev'];
 
 export const turnStateCommand = `for role in ${ROLES.join(' ')}; do printf '%s\\t' "$role"; cat "$HOME/roles/metrics/turn-state-$role.json" 2>/dev/null; printf '\\n'; done`;
 

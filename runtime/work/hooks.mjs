@@ -4,6 +4,7 @@ import {appendFileSync, existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {roleOf} from '../aspects/personal.mjs';
 import {SHADOW_COPY} from '../lead-mode.mjs';
+import {ROLES} from '../roles.mjs';
 import {promiseIn} from '../work-ledger/outcome.mjs';
 import {call, keep, recording, workConfig, workDir} from './client.mjs';
 import {asked, effect, finished, handed, received} from './events.mjs';
@@ -12,7 +13,6 @@ import {withAccept} from './scan.mjs';
 // workd answers in a few milliseconds. When it did not once, the next records go to files at once for a while.
 const HOOK_MS = 100, REST_MS = 30_000;
 const resting = new Map();
-const ROLES = ['po', 'pm', 'plan', 'design', 'dev'];
 const now = () => new Date().toISOString();
 const line = (file, record) => appendFileSync(join(workDir(), file), JSON.stringify({at: now(), ...record}) + '\n', {mode: 0o600});
 

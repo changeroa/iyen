@@ -5,6 +5,7 @@ import {code} from '../home.mjs';
 import {readFileSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {ROLES} from '../roles.mjs';
 import {loadConfig,readJson,writeJson} from './config.mjs';
 import {connect,workDb} from './db.mjs';
 
@@ -12,7 +13,7 @@ const DAY=86400000,NEAR=2*3600000,DAYS=7;
 // Days are the owner's (Seoul), whatever the machine's zone.
 const dayOf=ms=>new Date(ms+9*3600000).toISOString().slice(0,10);
 const startOf=day=>Date.parse(day+'T00:00:00+09:00');
-const ROLE=/^[A-Z_]+ (po|pm|plan|design|dev) /;
+const ROLE=new RegExp(`^[A-Z_]+ (${ROLES.join('|')}) `);
 
 /** Tickets and Slack times a text names. A permalink writes 1700000000.000100 as p1700000000000100. */
 export function refs(...texts){
