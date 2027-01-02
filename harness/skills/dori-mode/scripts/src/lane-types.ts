@@ -34,6 +34,8 @@ export type Lane = {
   readonly objection?: Objection;
   readonly history?: readonly HistoryEntry[];
   readonly openedAt: string;
+  /** The lead itself launched it: its registration in the work record does not wake the lead. */
+  readonly openedByLead?: boolean;
   readonly closedAt?: string;
   /** Set by `dori cancel`: the lane is closed but its work was not done (blocked, duplicate or dropped). */
   readonly cancelled?: { readonly at: string; readonly reason: string; readonly successor?: string };

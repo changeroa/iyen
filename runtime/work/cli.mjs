@@ -6,6 +6,7 @@ import {constants} from 'node:os';
 import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {call, disabled, isMain, post, recording, workConfig, workDir} from './client.mjs';
+import {asOwn} from './own.mjs';
 import {Refused} from './refused.mjs';
 import {shape as shapeSessions, table as sessionTable} from './sessions.mjs';
 import {cut, hash, runEnded, who} from './events.mjs';
@@ -85,7 +86,7 @@ const KINDS = ['reply', 'deliver', 'handoff', 'relay', 'review', 'accept', 'merg
  */
 async function closable(event) {
   const row = await command('show', {key: event.subject}, DB_MS).catch(() => null);
-  if (!row?.state || row.stale || row.history?.some(e => e.key === event.key)) return;
+  if (!row?.state || row.stale || row.history?.some(e => e.key === event.key)) return row;
   const {epoch, next: nexts, terminal} = event.body;
   if (row.state !== 'open') throw new Refused('CLOSED', `이미 ${row.state} 상태예요. 다시 닫지 않아도 돼요`);
   if (epoch === undefined ? row.claimed_run : epoch !== row.epoch) {
@@ -94,6 +95,14 @@ async function closable(event) {
   if (row.kind !== 'reply' && !row.then_next?.length && !nexts?.length && !terminal?.trim()) {
     throw new Refused('NEXT_REQUIRED', "--next '담당: 일 @기한'이나 --terminal '<끝인 까닭>'을 붙여 주세요");
   }
+  return row;
+}
+/** The turns a `done` of the lead makes for itself: its own work to accept, or the next work it wrote down for itself. */
+function doneTurns(ob, row, nexts = []) {
+  if (!row?.state) return [];
+  if (row.accept_by) return row.accept_by === me() ? [[ob, row.rev + 1]] : [];
+  const first = (row.then_next?.length ?? 0) + 1;
+  return nexts.flatMap((n, i) => n.holder === me() ? [[`${ob}>${first + i}`, 1]] : []);
 }
 
 const S = {type: 'string'}, B = {type: 'boolean'}, M = {type: 'string', multiple: true};
@@ -113,22 +122,24 @@ export const COMMANDS = {
     const due = deadline(v.by), ob = pre('ob:', v.key ?? `${v.kind}:${hash([v.ticket, v.source, v.title, v.to], 12)}`);
     // Only the key fills the ticket: a title may just wait for or mention somebody else's ticket.
     const ticket = v.ticket ?? onlyTicket(v.key), unfilled = !ticket && /(?<![a-z0-9])iyen-\d/i.test(v.title);
-    return record([fact('ob.open', ob, {kind: v.kind, title: title(v.title), holder: v.to, due_at: due, ticket, source_ref: v.source, accept_by: v['accept-by'],
-      wait_ob: v.after && pre('ob:', v.after), wait_decision: v['on-decision'] && pre('dec:', v['on-decision']), then_next: v.then && json(v.then, 'then')})], {name: 'ob', key: ob}, row => ({ob_id: ob, due_at: row.due_at ?? due, ...(unfilled && {note: '티켓 칸이 비었어요. 이 일의 티켓이면 --ticket을 적어 주세요'})}));
+    const event = fact('ob.open', ob, {kind: v.kind, title: title(v.title), holder: v.to, due_at: due, ticket, source_ref: v.source, accept_by: v['accept-by'],
+      wait_ob: v.after && pre('ob:', v.after), wait_decision: v['on-decision'] && pre('dec:', v['on-decision']), then_next: v.then && json(v.then, 'then')});
+    return asOwn(v.to === me() ? [[ob, 1]] : [], () => record([event], {name: 'ob', key: ob}, row => ({ob_id: ob, due_at: row.due_at ?? due, ...(unfilled && {note: '티켓 칸이 비었어요. 이 일의 티켓이면 --ticket을 적어 주세요'})})));
   }],
   change: [{rev: S, to: S, by: S, 'on-decision': S, after: S, why: S}, ['ob'], async (v, ob) => {
     if (!v.why?.trim()) throw new Refused('WHY_REQUIRED');
     // A run that gives its own work to someone else ends as `handed`, and first: the watch looks for a taker after the end.
     const {run} = v.to ? await command('handover', {ob, to: v.to, rev: Number(v.rev), ...caller(v)}, 1000).catch(() => ({})) : {};
-    return record([...(run ? [runEnded(run, me(), Date.now(), 'handed')] : []), fact('ob.change', ob, {base_rev: whole(v.rev, 'rev'), holder: v.to, due_at: v.by && deadline(v.by), why: cut(v.why, 300),
-      wait_decision: v['on-decision'] && pre('dec:', v['on-decision']), wait_ob: v.after && pre('ob:', v.after)})], {name: 'ob', key: ob}, row => ({rev: row.rev}));
+    const events = [...(run ? [runEnded(run, me(), Date.now(), 'handed')] : []), fact('ob.change', ob, {base_rev: whole(v.rev, 'rev'), holder: v.to, due_at: v.by && deadline(v.by), why: cut(v.why, 300),
+      wait_decision: v['on-decision'] && pre('dec:', v['on-decision']), wait_ob: v.after && pre('ob:', v.after)})];
+    return asOwn([[ob, Number(v.rev) + 1]], () => record(events, {name: 'ob', key: ob}, row => ({rev: row.rev})));
   }],
   claim: [{ttl: S, run: S}, ['ob'], (v, ob) => command('claim', {ob, ...(v.ttl ? {ttl: interval(v.ttl)} : {}), ...caller(v)})],
   done: [{evidence: S, next: M, terminal: S, epoch: S}, ['ob'], async (v, ob) => {
     if (!v.evidence?.trim()) throw new Refused('EVIDENCE_REQUIRED');
     const event = fact('ob.done', ob, {evidence: v.evidence, terminal: v.terminal, next: v.next?.map(next), epoch: v.epoch && whole(v.epoch, 'epoch')});
-    if (!disabled() && recording()) await closable(event);
-    return record([event], {name: 'done', key: ob}, look => look);
+    const row = !disabled() && recording() ? await closable(event) : undefined;
+    return asOwn(doneTurns(ob, row, event.body.next), () => record([event], {name: 'done', key: ob}, look => look));
   }],
   accept: [{submission: S, evidence: S}, ['ob'], (v, ob) => record([fact('ob.accepted', ob, {submission: whole(v.submission, 'submission'), evidence: v.evidence})], {name: 'done', key: ob}, look => look)],
   reject: [{submission: S, why: S, by: S}, ['ob'], (v, ob) => {
@@ -139,7 +150,8 @@ export const COMMANDS = {
     if (!v.why?.trim()) throw new Refused('WHY_REQUIRED');
     if ([v['on-decision'], v.after, v.clear].filter(Boolean).length !== 1) throw new Refused('REFUSED', '--on-decision, --after, --clear 가운데 하나만 적어 주세요');
     const on = v.clear ? {wait_decision: null, wait_ob: null} : v.after ? {wait_ob: pre('ob:', v.after)} : {wait_decision: pre('dec:', v['on-decision'])};
-    return record([fact('ob.change', ob, {base_rev: whole(v.rev, 'rev'), why: cut(v.why, 300), ...on})], {name: 'ob', key: ob}, row => ({rev: row.rev}));
+    const event = fact('ob.change', ob, {base_rev: whole(v.rev, 'rev'), why: cut(v.why, 300), ...on});
+    return asOwn([[ob, Number(v.rev) + 1]], () => record([event], {name: 'ob', key: ob}, row => ({rev: row.rev})));
   }],
   cancel: [{why: S}, ['ob'], (v, ob) => {
     if (!v.why?.trim()) throw new Refused('WHY_REQUIRED');

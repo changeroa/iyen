@@ -135,3 +135,7 @@ export const runtimesOf = (deps: {
   }
   return rts;
 };
+
+/** The same test as runtime/work/own.mjs `isLead`: a lane that inherits the name runs in a terminal of its own. */
+export const openedByLead = (env: Readonly<Record<string, string | undefined>> = process.env): boolean =>
+  Boolean(env["HC_TERMINAL_ID"]) && env["HC_TERMINAL_ID"] === env["IYEN_LEAD_TERMINAL"];

@@ -4,6 +4,8 @@ import {join} from 'node:path';
 import {appendFileSync} from 'node:fs';
 import {locked,selectedConfigPath} from './slack-common.mjs';
 import {hash,messageKey} from './work/events.mjs';
+import {isOwn,isPending} from './work/own.mjs';
+import {workDir} from './work/client.mjs';
 import {readJson,writeJson} from './work-watch/config.mjs';
 import {enqueue,list,save,settings} from './inbox.mjs';
 
@@ -22,6 +24,12 @@ const sameWork=(e,t)=>Boolean(t.ticket&&new RegExp('\\b'+t.ticket.replace(/[.*+?
   (ref===`slack:${e.channel}/${e.threadTs}`||ref===`msg:slack:${e.channel}/${e.ts}#iyen`||ref===`msg:slack:${e.channel}/${e.threadTs}#iyen`||
    ref.includes(`/archives/${e.channel}/p${e.threadTs.replace('.','')}`)));
 
+// One change that moved the deadline and nothing else is not a new turn, whoever made it (IYEN-400). A new holder or a
+// return raises the epoch.
+const dueOnly=(was,t)=>Boolean(was)&&t.epoch!==undefined&&t.rev===was.rev+1&&t.due_at!==was.due_at&&
+ ['state','submission','epoch','waits_for'].every(k=>t[k]===was[k]);
+const turnOf=t=>Object.fromEntries(['rev','state','submission','epoch','due_at','waits_for'].map(k=>[k,t[k]]));
+
 export function signalsOf(snapshot,now){
  return (snapshot.turns??[]).flatMap(t=>{
   const turnKey=`turn:${t.ob_id}:${t.rev}:${t.state}:${t.submission}`,common={...t,turnKey,alertKeys:(t.alerts??[]).map(alertKey)};
@@ -33,7 +41,7 @@ export function signalsOf(snapshot,now){
  });
 }
 
-export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings().workWake??cfg.workWake,
+export function createWorkWake({dir,cfg,clock=Date.now,ownDir=workDir(),readConfig=()=>settings().workWake??cfg.workWake,
  query=()=>call({op:'wake-snapshot'},{timeout:1000})}={}){
  let snapshot=null,updated=-Infinity,asked=-Infinity,flight=null;
  let options=readConfig()??{},wasOn=list(dir).some(e=>e.wakeGate&&e.status==='pending'),failed='db_unavailable';
@@ -43,7 +51,9 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
  const mode=()=>options.mode==='on';
  // {signal: work}. Without it the turns that are open now are the baseline: written down, not told. No .json name, which the inbox would read.
  const seenFile=join(dir,'work-wake-seen');
- const readSeen=()=>{try{return readJson(seenFile,null);}catch(e){console.error('work_wake_seen_unreadable',e.message);return null;}};
+ const read=file=>{try{return readJson(file,null);}catch(e){console.error('work_wake_seen_unreadable',e.message);return null;}};
+ // {ob_id: the facts of its turn at the last look}
+ const turnsFile=join(dir,'work-wake-turns');
  const update=(e,verdict,reason,now,more={})=>{
   const old=e.wakeGate;
   if(old?.verdict===verdict&&old.reason===reason&&!Object.keys(more).length)return e;
@@ -98,12 +108,21 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
    return locked(join(dir,'work-wake-delivery'),()=>{
    if(!mode()||!fresh(now))return;
    const all=list(dir),signals=signalsOf(snapshot,now),open=new Set((snapshot.turns??[]).map(t=>t.ob_id));
-   const before=readSeen(),seen=Object.fromEntries(Object.entries(before??{}).filter(([,ob])=>open.has(ob)));
+   const before=read(seenFile),seen=Object.fromEntries(Object.entries(before??{}).filter(([,ob])=>open.has(ob)));
+   const was=read(turnsFile)??{},turns=Object.fromEntries((snapshot.turns??[]).map(t=>[t.ob_id,turnOf(t)]));
+   const moved=new Set((snapshot.turns??[]).filter(t=>dueOnly(was[t.ob_id],t)).map(t=>t.ob_id));
    for(const signal of signals){
+    // A turn that is only there, not late and not the end of a wait, may be the lead's own doing.
+    const plain=signal.key===signal.turnKey;
+    if(plain&&!Object.hasOwn(seen,signal.key)&&isPending(signal.ob_id,ownDir)){
+     if(was[signal.ob_id])turns[signal.ob_id]=was[signal.ob_id];else delete turns[signal.ob_id];
+     continue;
+    }
+    const quiet=plain&&(moved.has(signal.ob_id)||isOwn(signal.ob_id,signal.rev,ownDir));
     const known=!before||Object.hasOwn(seen,signal.key);
     // Late work is the same turn again once the watch has told of it.
     seen[signal.key]=seen[signal.turnKey]=signal.ob_id;
-    if(known||all.some(e=>e.wakeSignals?.includes(signal.key)))continue;
+    if(known||quiet||all.some(e=>e.wakeSignals?.includes(signal.key)))continue;
     // The message itself wakes the lead, or did. Only a late answer is news.
     if(signal.reason==='turn'&&signal.ob_id.startsWith('ob:reply:msg:')&&
      (signal.started_at||all.some(e=>'ob:reply:'+messageKey(e,'iyen')===signal.ob_id)))continue;
@@ -125,6 +144,7 @@ export function createWorkWake({dir,cfg,clock=Date.now,readConfig=()=>settings()
      wakeGate:{verdict:'wake',reason:'db_'+signal.reason,at:new Date(now).toISOString()}},dir);
    }
    if(!before||JSON.stringify(seen)!==JSON.stringify(before))writeJson(seenFile,seen);
+   if(JSON.stringify(turns)!==JSON.stringify(was))writeJson(turnsFile,turns);
    });
   },
   gate(pending,resting,now,all){
