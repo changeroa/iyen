@@ -99,6 +99,24 @@ test('bin/work runs a job with its own output and exit code even with nothing se
   assert.deepEqual([JSON.parse((await run(m.dir, 'gate', 'o/r#1', 'a'))[0]).error, (await run(m.dir, 'gate', 'o/r#1', 'a'))[2]], ['OFFLINE', 1]);
 });
 
+test('open without --ticket takes the one ticket number in the key or title', async t => {
+  const m = machine(t), bin = fileURLToPath(new URL('../../bin/work', import.meta.url));
+  const open = (...args) => new Promise(done => execFile(bin, ['open', '--kind', 'check', '--to', 'iyen', '--by', '1h', ...args], {env: {...process.env, WORK_DIR: m.dir}}, done));
+  const cases = [
+    [['--title', 'IYEN-352을 확인'], 'IYEN-352'],
+    [['--title', '확인', '--key', 'iyen-351/coding'], 'IYEN-351'],
+    [['--title', 'IYEN-9 확인', '--key', 'IYEN-9/review'], 'IYEN-9'],
+    [['--title', 'IYEN-1 확인', '--ticket', 'IYEN-2'], 'IYEN-2'],
+    [['--title', 'IYEN-1과 IYEN-2'], undefined],
+    [['--title', 'IYEN-2 확인', '--key', 'IYEN-1/coding'], undefined],
+    [['--title', 'IYEN-351~354 반영'], undefined],
+    [['--title', 'IYEN-333·334·337 확인'], undefined],
+    [['--title', 'SHA-256 확인'], undefined],
+  ];
+  for (const [args] of cases) await open(...args);
+  assert.deepEqual(kept(m).map(e => e.body.ticket), cases.map(c => c[1]));
+});
+
 test('without workd a record is kept in a file, and what cannot be read is refused as JSON', async t => {
   const m = machine(t), bin = fileURLToPath(new URL('../../bin/work', import.meta.url));
   const run = (...args) => new Promise(done => execFile(bin, args, {env: {...process.env, WORK_DIR: m.dir}}, (error, stdout) => done([JSON.parse(stdout), error?.code ?? 0])));
