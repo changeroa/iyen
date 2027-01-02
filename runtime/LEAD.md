@@ -98,7 +98,7 @@ HUFS_DAT({{@dat-workspace:slack}})의 이연 계정은 {{@dat-iyen:slack}}이며
 회장님 원문: "그리고 이제 맥미니에서 돌려야하는건 컴퓨터 유즈를 써야될 때 위주로 하고, jomarchy랑 oracle에서 주로 돌려줘" ({{@dui-channel:slack}} 1797857689.977719). 맥미니는 컴퓨터 유즈, 로그인된 브라우저(ego lite), 맥 전용 도구가 필요한 일에만 쓴다. 나머지는 jomarchy(16코어, 14GB)를 먼저 쓰고, oracle-1(2코어, 11GB, 역할 봇과 서비스가 도는 곳)은 가벼운 일이나 거기 자료가 있는 일에 쓴다. 비밀값과 로그인 정보를 기기 사이에 그냥 복사하지 않는다.
 
 ## 세션을 띄우는 방법 (IYEN-157 AC5, 2026-12-26 전환)
-- 리드는 `iyen`으로 띄우거나 붙는다. 이미 도는 리드를 다시 띄울 때는 `iyen lead restart --reason "<이유>"`를 쓴다. 리드가 죽어 새 터미널에서 이어받을 때는 그 터미널의 셸에서 `iyen lead attach`를 쓰고, 현황을 다시 볼 때도 리드 창에서 같은 명령을 쓴다.
+- 접속용 설정(`connection.json`)이 있는 기기의 맨 `iyen`과 모든 기기의 `iyen attach`는 등록된 기존 리드에 접속만 하며, 꺼진 리드를 띄우지 않는다. 접속용 설정이 없는 기존 리드 호스트의 맨 `iyen`은 등록된 실행 중인 리드를 열고, 리드가 없으면 기존 호스트 설정과 시작 스크립트에 따라 pi 리드를 복구한다. 접속용 설정 부재만으로 다른 기기에 리드 생성 권한이 생기지 않는다. 리드 호스트에서 명시적으로 시작할 때는 `iyen lead start`, 이미 도는 리드를 다시 띄울 때는 `iyen lead restart --reason "<이유>"`를 쓴다. 리드가 죽어 새 터미널을 리드로 등록하고 이어받을 때는 호스트의 그 터미널 셸에서 `iyen lead attach`를 쓰고, 현황을 다시 볼 때도 리드 창에서 같은 명령을 쓴다. 접속용 설치가 있는 다른 기기는 `iyen lead attach [--take-over]`를 거절하고 `iyen attach`를 안내한다.
 - 일꾼은 리드가 코드 모드(js 도구)에서 `iyen launch`로만 띄운다. 리뷰와 시험용 세션도 같다.
   `iyen launch <key> --task <default|light|oracle-data|computer-use|browser> [--machine <jomarchy|oracle-1|macmini> | --jomarchy-only] --agent <pi|omo|agy> --title "…" --brief <파일> --done "<신호>" --thread slack:<채널>/<ts> --cwd <대상 기기의 폴더>`
 - `--machine`을 적지 않으면 jomarchy와 oracle-1 가운데 규칙 표의 검사를 모두 통과한 쪽에 뜬다. 둘 다 통과하면 남은 세션 자리가 많은 쪽, 같으면 jomarchy다. 재지 못한 기기는 안 되는 것으로 본다. 맥미니는 `--machine macmini`로만 간다. `--cwd` 폴더가 고른 기기에 없으면 띄우지 않고 `PLACEMENT_UNAVAILABLE`을 낸다. 두 기기의 홈이 다르므로 홈 아래 폴더는 `'~/work/…'`처럼 따옴표로 감싸 적는다(`--machine` 없이 띄울 때만 고른 기기의 홈으로 푼다).

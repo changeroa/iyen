@@ -1,6 +1,7 @@
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { loadConfig } from "../config.ts";
+import { readConnection } from "./connection.ts";
 import { LEAD_ATTACH, LEAD_CTL, LEAD_DEPENDENCY, LEAD_RESTART, LEAD_START } from "./config.ts";
 import { exists, sh, shInherit } from "./io.ts";
 import { bootstrapDispatcher, dispatcherLoaded } from "./launchd.ts";
@@ -8,7 +9,7 @@ import { overview } from "./overview.ts";
 
 export const name = "lead";
 export const summary =
-  "Lead ops: start | attach [--take-over] | stop (attach한 리드 창은 닫힘) | restart [--reason TEXT] | preflight";
+  "Host-only lead registration/control: start | attach [--take-over] (register this terminal, not connect) | stop | restart | preflight";
 const USAGE = "iyen lead <start|attach [--take-over]|stop|restart [--reason TEXT]|preflight>";
 
 /** Asked before anything is stopped: a lead started from a checkout without its dependencies would not come up. */
@@ -83,6 +84,10 @@ export async function ensureLead(): Promise<boolean> {
 }
 
 export async function run(args: string[]): Promise<number> {
+  if (await readConnection()) {
+    console.error("이 기기는 접속용이에요. 아무것도 바꾸지 않았어요. 기존 리드는 iyen attach로 접속해 주세요");
+    return 2;
+  }
   const action = args[0];
   if (!action) {
     console.error(USAGE);
