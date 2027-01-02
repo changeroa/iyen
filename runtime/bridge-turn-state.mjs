@@ -33,8 +33,11 @@ function freshRows(stdout, nowMs) {
 
 const keyOf = turn => `${turn.channel}/${turn.thread}`;
 
+// role -> the threads it is at work on: the running turn, and what a standing window holds or a worker is doing for it
+// (`working`, IYEN-259 11-1). A mention that only waits for its turn does not count here.
 export function parseTurnStates(stdout, nowMs) {
- return new Map([...freshRows(stdout, nowMs)].map(([role, {active}]) => [role, active && keyOf(active)]));
+ return new Map([...freshRows(stdout, nowMs)].map(([role, {active, pending}]) =>
+  [role, new Set([active, ...pending.filter(turn => turn.working)].filter(Boolean).map(keyOf))]));
 }
 
 // 'busy': a turn runs or waits in this thread. 'idle': every role reports that none does. Otherwise 'unknown'.
@@ -46,5 +49,5 @@ export function threadStatus(stdout, key, nowMs) {
 
 export function canCheckHandoff(states, key) {
  // An unknown role may be running this thread, even if the candidate's role is idle.
- return ROLES.every(role => states.has(role) && states.get(role) !== key);
+ return ROLES.every(role => states.has(role) && !states.get(role).has(key));
 }
