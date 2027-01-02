@@ -97,3 +97,4 @@ work-gate deploy <대상> <병합된 커밋 40자> [--ttl 30m] [--verify '<명�
 - 병합·배포의 뒷일도 [작업 상태 DB의 규칙](../work-db/README.md)을 따라요. 성공해야 하는 뒷일은 `then_next`에 적고(앞일이 취소되면 생기지 않음), 승인 전에 하면 안 되는 병합·배포는 `hold`를 `merge:<저장소>`나 `deploy:<대상>`에 먼저 걸어요.
 - DB에 `work-db/server/sql/upgrade/002-unknown-deploy.sql`을 **코드보다 먼저** 넣어야 해요. 넣지 않은 DB에서는 배포의 마지막 확인이 실패해 켠 상태에서는 모두 거절돼요.
 
+
