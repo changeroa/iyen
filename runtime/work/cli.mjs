@@ -97,12 +97,14 @@ async function closable(event) {
   }
   return row;
 }
-/** The turns a `done` of the lead makes for itself: its own work to accept, or the next work it wrote down for itself. */
+/** The lead's own among the works the database opens when `ob` is closed, numbered as it numbers them. */
+const ownNext = (ob, list) => list.flatMap((n, i) => n.holder === me() ? [[n.ob_id ?? `${ob}>${i + 1}`, 1]] : []);
+const seenRow = ob => command('show', {key: ob}, DB_MS).catch(() => null);
+/** The turns a `done` of the lead makes for itself: its own work to accept, or the next work written down for it. */
 function doneTurns(ob, row, nexts = []) {
   if (!row?.state) return [];
   if (row.accept_by) return row.accept_by === me() ? [[ob, row.rev + 1]] : [];
-  const first = (row.then_next?.length ?? 0) + 1;
-  return nexts.flatMap((n, i) => n.holder === me() ? [[`${ob}>${first + i}`, 1]] : []);
+  return ownNext(ob, [...(row.then_next ?? []), ...nexts]);
 }
 
 const S = {type: 'string'}, B = {type: 'boolean'}, M = {type: 'string', multiple: true};
@@ -141,10 +143,16 @@ export const COMMANDS = {
     const row = !disabled() && recording() ? await closable(event) : undefined;
     return asOwn(doneTurns(ob, row, event.body.next), () => record([event], {name: 'done', key: ob}, look => look));
   }],
-  accept: [{submission: S, evidence: S}, ['ob'], (v, ob) => record([fact('ob.accepted', ob, {submission: whole(v.submission, 'submission'), evidence: v.evidence})], {name: 'done', key: ob}, look => look)],
-  reject: [{submission: S, why: S, by: S}, ['ob'], (v, ob) => {
+  accept: [{submission: S, evidence: S}, ['ob'], async (v, ob) => {
+    const event = fact('ob.accepted', ob, {submission: whole(v.submission, 'submission'), evidence: v.evidence});
+    const row = await seenRow(ob);
+    return asOwn(ownNext(ob, [...(row?.then_next ?? []), ...(row?.sub_next ?? [])]), () => record([event], {name: 'done', key: ob}, look => look));
+  }],
+  reject: [{submission: S, why: S, by: S}, ['ob'], async (v, ob) => {
     if (!v.why?.trim()) throw new Refused('WHY_REQUIRED');
-    return record([fact('ob.rejected', ob, {submission: whole(v.submission, 'submission'), why: cut(v.why, 300), due_at: v.by && deadline(v.by)})], {name: 'ob', key: ob}, row => ({state: row.state}));
+    const event = fact('ob.rejected', ob, {submission: whole(v.submission, 'submission'), why: cut(v.why, 300), due_at: v.by && deadline(v.by)});
+    const row = await seenRow(ob);
+    return asOwn(row?.holder === me() ? [[ob, row.rev + 1]] : [], () => record([event], {name: 'ob', key: ob}, after => ({state: after.state})));
   }],
   wait: [{rev: S, 'on-decision': S, after: S, clear: B, why: S}, ['ob'], (v, ob) => {
     if (!v.why?.trim()) throw new Refused('WHY_REQUIRED');

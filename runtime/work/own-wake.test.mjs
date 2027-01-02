@@ -90,6 +90,36 @@ test('what others hand over still wakes, also under the lead\'s own name', optio
   assert.deepEqual(await h.woke(), ['db_turn ob:from-lane', 'db_turn ob:from-program', 'db_turn ob:lane/theirs']);
 });
 
+test('the next works that follow what the lead closed or accepted wake nobody', options, async t => {
+  const h = await setup(t);
+  const then = JSON.stringify([{kind: 'check', title: '적어 둔 다음 일', holder: 'iyen', due_in: '2 hours'}]);
+  await h.open('chain', LEAD, ['--then', then]);
+  await h.work(['done', 'ob:chain', '--evidence', '끝', '--next', 'iyen: 더 볼 것 @2h']);
+  await h.open('reviewed', LEAD, ['--then', then, '--accept-by', 'iyen']);
+  await h.work(['done', 'ob:reviewed', '--evidence', '냄', '--next', 'iyen: 더 볼 것 @2h']);
+  assert.deepEqual(await h.woke(), []);
+  await h.work(['accept', 'ob:reviewed', '--submission', '1']);
+  assert.equal(pg.sql("SELECT count(*) FROM work.obligation WHERE state = 'open' AND parent_id IN ('ob:chain', 'ob:reviewed')"), '4');
+  assert.deepEqual(await h.woke(), []);
+  await h.open('returned', LEAD, ['--accept-by', 'iyen']);
+  await h.work(['done', 'ob:returned', '--evidence', '냄', '--terminal', '끝']);
+  await h.work(['reject', 'ob:returned', '--submission', '1', '--why', '다시']);
+  assert.deepEqual(await h.woke(), []);
+});
+
+test('the same next works wake the lead when somebody else closed or accepted', options, async t => {
+  const h = await setup(t);
+  const then = JSON.stringify([{kind: 'check', title: '적어 둔 다음 일', holder: 'iyen', due_in: '2 hours'}]);
+  await h.open('chain', LEAD, ['--then', then]);
+  await h.work(['done', 'ob:chain', '--evidence', '끝'], LANE);
+  assert.deepEqual(await h.woke(), ['db_turn ob:chain>1']);
+  await h.open('reviewed', LEAD, ['--then', then, '--accept-by', 'iyen']);
+  await h.work(['done', 'ob:reviewed', '--evidence', '냄'], LANE);
+  assert.equal((await h.look()).length, 2);   // it is the lead's to accept
+  await h.work(['accept', 'ob:reviewed', '--submission', '1'], LANE);
+  assert.deepEqual(await h.woke(), ['db_accept ob:reviewed', 'db_turn ob:chain>1', 'db_turn ob:reviewed>1']);
+});
+
 test('a deadline alone is no new turn whoever moved it, a new holder is', options, async t => {
   const h = await setup(t);
   await h.open('theirs', LANE);
