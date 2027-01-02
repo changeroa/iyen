@@ -239,17 +239,19 @@ test('a DB that is gone sends nothing, and the loop goes on by itself when it is
  await h.admin.end();
 });
 
-test('hc windows: only those of runs looked at, the same values as work.sessions, and a failure removes nothing',{skip},async t=>{
+test('hc windows: only those of runs sent, the same values as work.sessions, and a failure removes nothing',{skip},async t=>{
  const h=await world(t),started=new Date(Date.now()-600000).toISOString();
  await h.put('node-b',['ob.open','ob:x','dev',ob()],['run.started','run:1','dev',{...lane,address:'node-b/t1',ob_id:'ob:x'},started],
   ['run.started','run:2','dev',{...lane,address:'node-b/t2',ob_id:'ob:x'},started],['run.ended','run:2','dev',{outcome:'ok'},started]);
  const born=Date.now()-700000,win=(address,status)=>({address,born_ms:born,status,run_ids:[]});
  const observe=scan=>h.admin.query('SELECT work.observe($1,$2::jsonb)',['node-b',JSON.stringify({age_ms:0,...scan})]);
- const sent=()=>({windows:h.receiver.rows('window'),runs:Object.fromEntries(h.receiver.rows('run').map(r=>[r.run_id,r]))});
+ // run:1's window comes first. run:2 ended a while ago; its window is sent too, and t9, which no run has, is not.
+ const sent=()=>{const runs=Object.fromEntries(h.receiver.rows('run').map(r=>[r.run_id,r])),first=w=>Number(w.window_id===runs['run:1']?.window_id);
+  return {runs,windows:h.receiver.rows('window').sort((a,b)=>first(b)-first(a))};};
  await observe({windows:[win('t1','working'),win('t2','working'),win('t9','working')]});
  await h.feed.round();
  let {windows,runs}=sent();
- assert.equal(windows.length,1);assert.deepEqual(Object.keys(windows[0]).sort(),['node_id','observed_at','reason','state','tried_at','window_id']);
+ assert.equal(windows.length,2);assert.deepEqual(Object.keys(windows[0]).sort(),['node_id','observed_at','reason','state','tried_at','window_id']);
  assert.deepEqual([runs['run:1'].window_id,runs['run:1'].window_link],[windows[0].window_id,'linked']);
  assert.deepEqual([runs['run:2'].window_id,runs['run:2'].window_link],[null,null]);
  const [seen]=await h.admin.query("SELECT window_id,window_state,observed_at FROM work.sessions() WHERE run_id='run:1'");
@@ -307,4 +309,27 @@ test('an unchanged window is written once in ten minutes, a machine at most once
  // Gone is one write.
  await observe({windows:[]});await round();await observe({windows:[]});await round();
  assert.deepEqual([h.receiver.rows('window')[0].state,writes('window',window.window_id)],['gone',old+2]);
+});
+
+// An ended run that a newer one has replaced is no longer looked at, but its window goes on changing (IYEN-365).
+test('the window of an ended run is still sent when it changes, and the comparison counts it',{skip},async t=>{
+ const h=await world(t),started=new Date(Date.now()-600000).toISOString(),born=Date.now()-700000;
+ await h.put('node-b',['ob.open','ob:x','dev',ob()],['run.started','run:1','dev',{...lane,address:'node-b/t1',ob_id:'ob:x'},started]);
+ const observe=windows=>h.admin.query('SELECT work.observe($1,$2::jsonb)',['node-b',JSON.stringify({age_ms:0,windows})]);
+ const win=(address,status)=>({address,born_ms:born,status,run_ids:[]});
+ const round=async()=>{await h.feed.round();h.minute+=1/3;};
+ h.feed=h.start();
+ await observe([win('t1','working')]);await round();
+ const [first]=h.receiver.rows('window'),sent=()=>h.receiver.rows('window').find(w=>w.window_id===first.window_id);
+ await h.put('node-b',['run.ended','run:1','dev',{outcome:'ok'}],['run.started','run:2','dev',{...lane,address:'node-b/t2',ob_id:'ob:x'}]);
+ await observe([win('t1','idle')]);await round();
+ assert.equal(sent().state,'stopped');
+ await observe([]);await round();
+ assert.equal(sent().state,'gone');
+ // The receiver holds something else than the DB: the next comparison says so and puts it right.
+ h.receiver.store.get('window\n'+first.window_id).hash='0'.repeat(64);
+ h.minute+=10;await round();
+ assert.match(h.logs.at(-1),/mismatch=1 /);
+ await round();
+ assert.equal(h.receiver.store.get('window\n'+first.window_id).hash===('0'.repeat(64)),false);
 });
