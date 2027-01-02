@@ -20,6 +20,18 @@ export function policySyncFindings(jsonl, now = Date.now()) {
  });
 }
 
+// IYEN-476: every standing_alert (a refused caller, a standing window or worker that failed) has its own id, so each is
+// delivered once. Lines written before `since`, the first run that read them, are left: they are not sent all at once.
+export function standingFindings(jsonl, since) {
+ return jsonl.split('\n').flatMap(line => {
+  let a;
+  try { a = JSON.parse(line); } catch { return []; }
+  if (a?.to !== 'iyen' || a.kind !== 'standing_alert' || !(a.ts >= since)) return [];
+  const where = a.key ? ` ${a.key}` : '';
+  return [{key: `A${a.id}`, line: `STANDING_ALERT ${a.code} ${a.role}${where} ${String(a.reason).replace(/\s+/g, ' ').slice(0, 300)}`}];
+ });
+}
+
 // The roles of oracle-1's roles.json that roles.mjs lacks, or null when the file could not be read or understood.
 export function missingRoles({ok, stdout}) {
  let roles;

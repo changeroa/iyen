@@ -5,7 +5,7 @@ import {isPastDue, latestEtas, reportOverdue, reportsPast, withoutSessionLine} f
 import {recheckHeldHandoff, reportHandoffs, unresolvedHandoff} from '../runtime/bot-overdue-handoff.mjs';
 import {canCheckHandoff, parseTurnStates, turnStateCommand} from '../runtime/bridge-turn-state.mjs';
 import {readOracle} from '../runtime/oracle-read.mjs';
-import {enqueueFindings,missingRoles,policySyncFindings} from '../runtime/bot-overdue-event.mjs';
+import {enqueueFindings,missingRoles,policySyncFindings,standingFindings} from '../runtime/bot-overdue-event.mjs';
 import {recordOld} from '../runtime/work-watch/old-watch.mjs';
 import {ROLES} from '../runtime/roles.mjs';
 const users=Object.fromEntries(ROLES.map(role=>[role,idOf(`bot-${role}`,"slack")]).filter(([,id])=>id));
@@ -27,7 +27,7 @@ for(const r of rows){const d=await orSkip(`${r.channel}/${r.thread}`,S.api(tok,"
 const q=await readOracle("tail -n 200 ~/roles/metrics/turns.jsonl 2>/dev/null");for(const l of q.stdout.split("\n").filter(Boolean)){let t;try{t=JSON.parse(l)}catch{continue}if(t.outcome==="failed"&&Date.now()-t.endedAt<3600e3)say("F"+t.role+t.receivedAt,`FAILED ${t.role} ${t.key} ${(t.error||"").slice(0,120)}`);}
 // 브리지 스레드 턴 상한(capped) 알림: bridge.mjs가 metrics/alerts.jsonl에 남긴다(2026-12-13 policy-runtime). 이연이가 원인을 고치고 봇을 다시 부른다.
 const aq=await readOracle("tail -n 100 ~/roles/metrics/alerts.jsonl 2>/dev/null");for(const l of aq.stdout.split("\n").filter(Boolean)){let a;try{a=JSON.parse(l)}catch{continue}if(a.to==="iyen"&&a.kind==="capped"&&Date.now()-a.ts<6*3600e3)say("C"+a.role+a.key,`CAPPED ${a.role} ${a.key} 스레드 턴 상한에 걸려 그 봇이 더 답하지 않음`);}
-for(const {key,line} of policySyncFindings(aq.stdout))say(key,line);
+for(const {key,line} of [...policySyncFindings(aq.stdout),...standingFindings(aq.stdout,seen.standingSince??=Date.now())])say(key,line);
 // 착수(예상 N분) 뒤 그 스레드에 같은 봇의 결과 글이 없으면 NORESULT (회장님 2026-12-08: "예상 시간 지나면 ㅇㅇ" 이연이가 확인)
 const keys=new Set(rows.map(r=>`${r.channel}/${r.thread}`));
 const turnsByKey=new Map();
