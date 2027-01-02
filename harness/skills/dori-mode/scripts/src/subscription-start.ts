@@ -90,7 +90,7 @@ export const piStartupCheck = async (
           return reportFailure(
             `STARTUP_UNCONFIRMED ${key} ${ref.id}: first response observed; actual model unavailable; run ${runId}`,
           );
-        if (state.actualModel !== requested)
+        if (state.actualModel !== requested && state.actualModel.replace(/-\d{8}$/, "") !== requested)
           return reportFailure(`STARTUP_ERROR ${key} ${ref.id}: model_mismatch; run ${runId}`);
         return `STARTUP_OK ${key} ${ref.id}: first response and provider model confirmed; run ${runId}`;
       }
