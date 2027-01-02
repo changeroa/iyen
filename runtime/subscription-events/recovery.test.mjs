@@ -75,3 +75,25 @@ test('a mismatched first response during recovery remains failed, and an explici
   assert.equal(observer.getState().sessionId, 'same-session');
   await observer.flush();
 });
+
+test('a dated full name of the specified model is the same model; other names and other dates are not (IYEN-402)', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'model-date-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  async function run(specified, actual) {
+    const handlers = {};
+    const observer = observe({ on: (name, fn) => handlers[name] = fn, registerCommand: () => {} },
+      { home, env: {}, argv: [], route: async () => ({}), persist: async () => {}, deliver: async () => ({}) });
+    const [provider, id] = specified.split('/');
+    await handlers.session_start({}, { model: { provider, id }, sessionManager: { getSessionId: () => 's' },
+      modelRegistry: { find: () => ({}), getApiKeyAndHeaders: async () => ({ ok: true, apiKey: 'x' }) } });
+    await handlers.provider_stream_event({ provider, data: { response: { model: actual } } });
+    return observer.getState();
+  }
+  const same = await run('claude-sdk/claude-haiku-4-5', 'claude-haiku-4-5-20251001');
+  assert.notEqual(same.errorKind, 'model_mismatch');
+  assert.equal(same.actualModel, 'claude-sdk/claude-haiku-4-5-20251001');
+  for (const [specified, actual] of [['claude-sdk/claude-haiku-4-5', 'claude-sonnet-4-5-20251001'],
+    ['claude-sdk/claude-haiku-4-5-20250101', 'claude-haiku-4-5-20251001'], ['claude-sdk/claude-haiku-4-5-20251001', 'claude-haiku-4-5']]) {
+    assert.equal((await run(specified, actual)).errorKind, 'model_mismatch', `${specified} ${actual}`);
+  }
+});

@@ -56,6 +56,13 @@ test("a fresh first response needs a matching provider model; unknown and mismat
   expect(
     await launch(async (_ref, runId) => ({ runId, responseAt: "now", actualModel: "claude-sdk/claude-opus-5-6" })),
   ).toStartWith("STARTUP_ERROR");
+  expect(
+    await launch(async (_ref, runId) => ({
+      runId,
+      responseAt: "now",
+      actualModel: "openai-codex/gpt-6.1-sol-20251001",
+    })),
+  ).toStartWith("STARTUP_OK");
   expect(await launch(async (_ref, runId) => ({ runId, errorKind: "auth" }))).toContain("auth");
   expect(
     await launch(async (_ref, runId) => ({ runId, responseAt: "now", actualModel: "openai-codex/gpt-6.1-sol" })),

@@ -10,6 +10,8 @@ import { accountAlias, agentDirectory } from './accounts.mjs';
 import { missingAuth, resetTime } from './provider-status.mjs';
 
 const canonical = (model) => model?.replace(/^anthropic-subscription\//, 'claude-sdk/');
+// A provider may answer a short name with its dated full name (claude-haiku-4-5-20251001): the same model.
+const sameModel = (specified, other) => canonical(other) === canonical(specified) || canonical(other)?.replace(/-\d{8}$/, '') === canonical(specified);
 const modelOf = (ctx) => ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
 const content = (message) => message.content?.some((part) => part.type === 'toolCall' || part.text?.length || part.thinking?.length);
 export function wireModel(data) {
@@ -81,7 +83,7 @@ export function observe(pi, {
     const selectedModel = modelOf(ctx);
     await publish(recovering ? 'resuming' : 'started', { sessionId: ctx.sessionManager.getSessionId(), account: account(ctx.model?.provider),
       specifiedModel: canonical(env.IYEN_SUBSCRIPTION_MODEL) || selectedModel, selectedModel, ...(recovering ? { resume: '재개 중' } : {}) });
-    if (canonical(state.specifiedModel) !== canonical(selectedModel)) await failure('model_mismatch');
+    if (!sameModel(state.specifiedModel, selectedModel)) await failure('model_mismatch');
     if (await missingAuth(ctx)) await failure('auth');
   });
   pi.on('before_agent_start', () => {
@@ -101,7 +103,7 @@ export function observe(pi, {
     const actualModel = `${event.provider}/${wire}`;
     if (state?.actualModel === actualModel) return;
     const fields = { actualModel, actualModelSource: 'provider_stream_event' };
-    if (canonical(actualModel) !== canonical(state.specifiedModel)) {
+    if (!sameModel(state.specifiedModel, actualModel)) {
       state = { ...state, ...fields };
       if (state.errorKind !== 'model_mismatch') await failure('model_mismatch');
     } else await publish(state.type, fields);
