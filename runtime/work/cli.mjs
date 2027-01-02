@@ -31,6 +31,12 @@ const settings = () => { try { return workConfig(); } catch { throw new Refused(
 const me = () => env.WORK_ACTOR ?? who(settings()).actor;
 const strip = body => Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined));
 
+/** The one ticket number in a text. Two, or a range or list like `IYEN-1~4`, say nothing. */
+function onlyTicket(text) {
+  const found = text?.match(/(?<![a-z0-9])iyen-\d+(?:\s*[~～·,/]\s*\d{2,})?/gi) ?? [];
+  const all = [...new Set(found.map(t => t.toUpperCase()))];
+  return all.length === 1 && /^IYEN-\d+$/.test(all[0]) ? all[0] : undefined;
+}
 /** `담당: 일 @기한` */
 function next(text) {
   const [, holder, what, by] = /^\s*([\w:-]+)\s*:\s*(.+?)\s*@\s*([^@]+)$/.exec(text) ?? [];
@@ -105,8 +111,10 @@ export const COMMANDS = {
     need(v, 'kind', 'title', 'to');
     if (!KINDS.includes(v.kind)) throw new Refused('REFUSED', `--kind는 ${KINDS.join(', ')} 가운데 하나예요: ${v.kind}`);
     const due = deadline(v.by), ob = pre('ob:', v.key ?? `${v.kind}:${hash([v.ticket, v.source, v.title, v.to], 12)}`);
-    return record([fact('ob.open', ob, {kind: v.kind, title: title(v.title), holder: v.to, due_at: due, ticket: v.ticket, source_ref: v.source, accept_by: v['accept-by'],
-      wait_ob: v.after && pre('ob:', v.after), wait_decision: v['on-decision'] && pre('dec:', v['on-decision']), then_next: v.then && json(v.then, 'then')})], {name: 'ob', key: ob}, row => ({ob_id: ob, due_at: row.due_at ?? due}));
+    // Only the key fills the ticket: a title may just wait for or mention somebody else's ticket.
+    const ticket = v.ticket ?? onlyTicket(v.key), unfilled = !ticket && /(?<![a-z0-9])iyen-\d/i.test(v.title);
+    return record([fact('ob.open', ob, {kind: v.kind, title: title(v.title), holder: v.to, due_at: due, ticket, source_ref: v.source, accept_by: v['accept-by'],
+      wait_ob: v.after && pre('ob:', v.after), wait_decision: v['on-decision'] && pre('dec:', v['on-decision']), then_next: v.then && json(v.then, 'then')})], {name: 'ob', key: ob}, row => ({ob_id: ob, due_at: row.due_at ?? due, ...(unfilled && {note: '티켓 칸이 비었어요. 이 일의 티켓이면 --ticket을 적어 주세요'})}));
   }],
   change: [{rev: S, to: S, by: S, 'on-decision': S, after: S, why: S}, ['ob'], async (v, ob) => {
     if (!v.why?.trim()) throw new Refused('WHY_REQUIRED');

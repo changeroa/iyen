@@ -72,7 +72,7 @@ work record effect.settled  eff:slack_post:C1:abc --body '{"result":"confirmed",
 
 | 명령 | 답 |
 | --- | --- |
-| `open --kind --title --to --by [--key] [--ticket] [--source] [--accept-by] [--after] [--on-decision] [--then '<json>']` | 기록 답 + `{ob_id, due_at}` |
+| `open --kind --title --to --by [--key] [--ticket] [--source] [--accept-by] [--after] [--on-decision] [--then '<json>']` | 기록 답 + `{ob_id, due_at}`. `--ticket`이 없으면 key의 `IYEN-번호`가 하나뿐일 때만 티켓 칸에 채워요. 제목에만 번호가 있으면 비워 두고 답의 `note`로 알려요 |
 | `change <ob> --rev --why [--to] [--by] [--after] [--on-decision]` | 기록 답 + `{rev}` |
 | `wait <ob> --rev --why` 와 `--on-decision`, `--after`, `--clear` 가운데 하나 | 기록 답 + `{rev}` |
 | `claim <ob> [--ttl 15m] [--run]` | `{epoch, until}` |
