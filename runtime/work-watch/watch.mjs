@@ -5,6 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {loadConfig,readJson,writeJson} from './config.mjs';
 import {connect,workDb} from './db.mjs';
 import {commandSender,idOf,inboxSender,mark} from './send.mjs';
+import {mismatches} from './tickets.mjs';
 
 export const OUTAGE_MS=5*60000;
 /** The standby sends only what the lead's machine has left unsent for this long. */
@@ -14,13 +15,17 @@ export const COMPLETION_MS=15*60000;
 const COMPLETION=new Set(['run_ended_open','ready_to_merge']);
 // alert_take lends for two minutes; the last send starts early enough to end inside them.
 const LEND_MS=60000;
+export const TICKETS_EVERY_MS=5*60000;
+/** A ticket just moved has no work in the DB for a moment, so a difference must last this long. */
+export const TICKET_GRACE_MS=10*60000;
 const MAX_UNSURE=3,CHUNK=3000,KEEP_MS=14*86400000;
 
 const LABEL={node_silent:'모름',not_handed:'글이 안 들어감',not_started:'시작 안 함',overdue:'기한 지남',overdue_up:'기한 30분 넘김',run_ended_open:'끝났는데 일이 남음',run_handed_open:'넘긴 일이 멈춤',
  run_silent:'신호 끊김',run_no_progress:'진전 없음',service_down:'꺼짐',lease_long:'자리 오래 씀',wait_missing:'없는 것을 기다림',wait_cycle:'서로 기다림',wait_overdue:'오래 기다림',
  ci_stuck:'검사 멈춤',schedule_missed:'예약 안 돎',schedule_failed:'예약 실패',effect_unknown:'보냈는지 모름',effect_failed:'못 보냄',decision_not_sent:'여쭌 글 없음',
- decision_unapplied:'답 적용 안 됨',ticket_without_next:'다음 담당 없음',ready_to_merge:'병합 기다림',record_conflict:'기록 어긋남',record_invalid:'기록 틀림',record_parked:'기록 기다림',record_gap:'기록 빈틈',key_clash:'키 겹침'};
+ decision_unapplied:'답 적용 안 됨',ticket_without_next:'다음 담당 없음',ready_to_merge:'병합 기다림',record_conflict:'기록 어긋남',record_invalid:'기록 틀림',record_parked:'기록 기다림',record_gap:'기록 빈틈',key_clash:'키 겹침',ticket_db:'티켓과 DB가 다름'};
 const HEAD='[감시] 이연이가 볼 것\n작업 상태 표에서 잡았어요. 같은 멈춤은 다시 알리지 않아요.\n';
+const TICKET_HEAD='[감시] 이연이가 볼 것\nLinear 티켓과 작업 DB를 대조했어요. 같은 어긋남은 다시 알리지 않아요.\n';
 // Titles come from the DB; none may become a mention or a second line.
 const clean=text=>String(text).replace(/[\r\n]+/g,' ').replace(/</g,'‹').replace(/>/g,'›');
 // After a restore the DB may give an old number to a new alert, so the time belongs to the key.
@@ -97,6 +102,43 @@ async function deliver(ctx,db){
  return ok;
 }
 
+/** False when a send failed. A Linear that cannot be read changes nothing: no ticket is new and none is over. */
+async function checkTickets(ctx,db,load){
+ const {cfg,state,save,now,log}=ctx;
+ if(now-Date.parse(state.ticketsAt)<TICKETS_EVERY_MS)return true;
+ state.ticketsAt=new Date(now).toISOString();
+ let issues;
+ try{issues=await load();}catch(e){log('linear_unreadable '+e.message);return true;}
+ const found=new Map(mismatches(issues,await db.ticketWork(),now).map(m=>[m.ticket,m]));
+ const at=new Date(now).toISOString(),book=state.tickets??={},history=state.ticketLog??=[];
+ for(const [ticket,entry] of Object.entries(book))if(found.get(ticket)?.episode!==entry.episode){
+  for(const h of history)if(h.subject===ticket)h.cleared_at??=at;
+  delete book[ticket];
+ }
+ state.ticketLog=history.filter(h=>!h.cleared_at||now-Date.parse(h.cleared_at)<=KEEP_MS);
+ const due=[];
+ for(const {ticket,episode,message} of found.values()){
+  const entry=book[ticket]??={episode,since:at};
+  if(entry.told||now-Date.parse(entry.since)<TICKET_GRACE_MS)continue;
+  due.push({id:'T-'+ticket,rule:'ticket_db',subject:ticket,ticket,notify:'iyen',message,raised_at:new Date(entry.since)});
+ }
+ save();
+ if(cfg.mode!=='on'){for(const a of due)log('shadow '+a.message);return true;}
+ let ok=true;
+ for(const group of chunks(due)){
+  const keys=group.map(alertKey);
+  let ref;
+  try{ref=await sendOnce(ctx,idOf(keys),TICKET_HEAD+group.map(line).join('\n'),keys);}
+  catch(e){log(e.message);ok=false;continue;}
+  for(const a of group){
+   book[a.subject].told={at,ref};
+   state.ticketLog.push({id:alertKey(a),rule:a.rule,subject:a.subject,ticket:a.ticket,message:a.message,raised_at:a.raised_at.toISOString(),delivered_at:at,cleared_at:null});
+  }
+  save();
+ }
+ return ok;
+}
+
 /** workd knows what was finished here while the DB was away. Without its answer, or with an empty one, the last copy from the DB is used. */
 export function mineFrom(bin=process.env.WORK_BIN||'work'){
  return who=>new Promise(resolve=>execFile(bin,['mine','--who',who],{timeout:5000,killSignal:'SIGKILL'},(error,stdout)=>{
@@ -125,8 +167,11 @@ async function outage(ctx,error){
  }
 }
 
-/** open() gives {query,end}. Only a DB that cannot be asked counts as an outage; a failed send does not. */
-export async function tick({cfg,open,sender,now=Date.now(),dbNow,mine=mineFrom(),log=text=>console.log(new Date(now).toISOString()+' '+text)}){
+/**
+ * open() gives {query,end}. Only a DB that cannot be asked counts as an outage; a failed send does not.
+ * tickets() gives the Linear tickets that are not over. Only the lead's machine, which can read Linear, compares them.
+ */
+export async function tick({cfg,open,sender,tickets,now=Date.now(),dbNow,mine=mineFrom(),log=text=>console.log(new Date(now).toISOString()+' '+text)}){
  if(cfg.mode==='off'){
   // Days in a row are counted from here, so turning it off ends the row.
   const {onSince,...rest}=readJson(cfg.stateFile,{});if(onSince)writeJson(cfg.stateFile,rest);
@@ -146,7 +191,9 @@ export async function tick({cfg,open,sender,now=Date.now(),dbNow,mine=mineFrom()
   }catch(e){await outage(ctx,e);return;}
   delete state.downSince;delete state.downTold;save();
   // The old watches stay quiet on this time, so it stops as well while nothing can be sent.
-  if(cfg.mode!=='on'||await deliver(ctx,db))state.lastOkAt=new Date(now).toISOString();
+  let ok=cfg.mode!=='on'||await deliver(ctx,db);
+  if(tickets&&cfg.role==='lead')ok=await checkTickets(ctx,db,tickets)&&ok;
+  if(ok)state.lastOkAt=new Date(now).toISOString();
  }finally{save();await conn?.end();}
 }
 
@@ -155,6 +202,8 @@ export const senderOf=cfg=>cfg.send?commandSender(cfg.send):inboxSender();
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   const cfg=loadConfig();
-  await tick({cfg,open:()=>connect(cfg.db),sender:cfg.mode==='on'?await senderOf(cfg):null});
+  // The same list the ticket sweep reads. Loaded only when asked for, so a machine without Linear needs none of it.
+  const tickets=async()=>(await import('../stall-sweep.mjs')).linearIssues();
+  await tick({cfg,tickets,open:()=>connect(cfg.db),sender:cfg.mode==='on'?await senderOf(cfg):null});
  }catch(e){console.error(new Date().toISOString()+' '+(e instanceof SyntaxError?'invalid_json':e.message));process.exitCode=1;}
 }
