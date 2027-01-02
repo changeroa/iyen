@@ -122,7 +122,7 @@ export async function createWorkd({dir = workDir(), cfg = JSON.parse(readFileSyn
   });
 
   const commands = createCommands({cfg, dir, db, spool, write});
-  const places = sources(cfg), seen = new Map(), lanes = createLanes({cfg, dirs: places.lanes, spool, write, note, db, ...(laneState ? {state: laneState} : {})});
+  const places = sources(cfg), seen = new Map(), lanes = createLanes({cfg, dirs: places.lanes, workdir: dir, spool, write, note, db, ...(laneState ? {state: laneState} : {})});
   async function catchUp() {
     let added = 0;
     for (const inbox of places.inboxes) added += await scanInbox({dir: inbox, cfg, spool, write, since: Date.parse(since()), seen});

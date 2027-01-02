@@ -36,3 +36,15 @@ test("an explicit runtime prefix wins over the configured runtime", async () => 
   });
   expect(await adoptedRef("herdr", "hc:t7")).toEqual({ sessionRef: { runtime: "hc", id: "t7" }, pane: "t7" });
 });
+
+test("only a lane the lead's own terminal opens is recorded as opened by the lead", async () => {
+  const opened = async (terminal: string) => {
+    const env = { HC_TERMINAL_ID: terminal, IYEN_LEAD_TERMINAL: "lead-term" };
+    const deps = { ...depsFor(world, fakeClock(T0), state.dir, { runtime: "hc" }), env };
+    const key = `by-${terminal}`;
+    await adoptLane(deps, { key, title: "t", brief: "/b.md", done: "closed acme/app#3", pane: "hc:t1" });
+    return (await deps.registry.read(key))?.openedByLead;
+  };
+  expect(await opened("lead-term")).toBe(true);
+  expect(await opened("lane-term")).toBeUndefined();
+});

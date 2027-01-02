@@ -4,6 +4,7 @@ import {execFile} from 'node:child_process';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 import {laneCancelled, laneDone, laneOb, laneOpened, laneRun, runEnded, who} from './events.mjs';
+import {own} from './own.mjs';
 
 const CLAIM_MS = 4 * 3600_000, RENEW_MS = 3600_000;
 const REFUSED = {AS011: 'NOT_OPEN', AS012: 'WAITING', AS013: 'CLAIMED_BY', AS020: 'HELD'};
@@ -24,7 +25,7 @@ export function terminalState(lane, hc = 'hc', exec = execFile) {
   }));
 }
 
-export function createLanes({cfg, dirs, spool, write, note, db, state = lane => terminalState(lane, cfg.hc)}) {
+export function createLanes({cfg, dirs, workdir, spool, write, note, db, state = lane => terminalState(lane, cfg.hc)}) {
   const {actor} = who(cfg), seen = new Map(), settled = new Set(), failed = new Set();
   const claims = () => spool.get('claims') ?? {};
   const setClaim = (run, value) => {
@@ -41,8 +42,10 @@ export function createLanes({cfg, dirs, spool, write, note, db, state = lane => 
     const base = laneOb(lane);
     let ob = base, history;
     for (let n = 2; (history = spool.history(ob)).some(e => ['ob.done', 'ob.cancelled'].includes(e.kind)); n++) ob = `${base}#${n}`;
-    const events = laneOpened(lane, ob, cfg);
-    write([...(history.some(e => e.kind === 'ob.open') ? [] : [events.open]), events.started]);
+    const events = laneOpened(lane, ob, cfg), fresh = !history.some(e => e.kind === 'ob.open');
+    // The lead launched it, so its registration is not news to the lead (IYEN-400).
+    if (fresh && lane.openedByLead) try { own(ob, 1, workdir); } catch (error) { console.error('work_own_mark_failed ' + error.message); }
+    write([...(fresh ? [events.open] : []), events.started]);
   }
   /** Waits for the database: only it knows whether the work is still this lane's, or was given to someone else meanwhile. */
   async function close(lane, run) {
@@ -86,8 +89,8 @@ export function createLanes({cfg, dirs, spool, write, note, db, state = lane => 
       try {
         const {mtimeMs} = statSync(path), old = seen.get(path);
         if (old?.mtimeMs === mtimeMs) return [old.lane];
-        const {key, title, task, thread, done, openedAt, closedAt, cancelled, sessionRef} = JSON.parse(readFileSync(path, 'utf8'));
-        const lane = {key, title, task, thread, done, openedAt, closedAt, cancelled, sessionRef};
+        const {key, title, task, thread, done, openedAt, closedAt, cancelled, sessionRef, openedByLead} = JSON.parse(readFileSync(path, 'utf8'));
+        const lane = {key, title, task, thread, done, openedAt, closedAt, cancelled, sessionRef, openedByLead};
         seen.set(path, {mtimeMs, lane});
         return [lane];
       } catch { return []; }   // being replaced, or not a lane record

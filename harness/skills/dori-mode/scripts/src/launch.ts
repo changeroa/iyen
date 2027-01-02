@@ -9,7 +9,7 @@ import { renderBrief } from "./brief-aspect.ts";
 import type { Runtimes } from "../../../../src/runtime/registry.ts";
 import { AGENT_SESSION_KINDS, type SessionRef } from "../../../../src/runtime/types.ts";
 import { LANE_KEY, type Lane, RESERVED_LANE_KEY, sessionFields } from "./registry.ts";
-import { iso, runtimesOf } from "./run.ts";
+import { iso, runtimesOf, openedByLead } from "./run.ts";
 import { recordLaunch } from "./launch-record.ts";
 import { doneSyntaxErrors } from "./signals.ts";
 import type { BudgetLimits } from "./supervision-observe.ts";
@@ -97,6 +97,7 @@ export const prepareLaunch = async (
     cwd,
     model,
     openedAt: iso(deps.clock),
+    ...(openedByLead(deps.env) ? { openedByLead: true } : {}),
     reportProtocol: "jsonl-v1",
     ...(input.outbox ? { outbox: input.outbox } : {}),
     ...(input.task ? { task: input.task } : {}),
