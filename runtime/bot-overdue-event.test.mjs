@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {enqueueFindings, policySyncFindings, standingFindings} from './bot-overdue-event.mjs';
+import {deliverFindings, enqueueFindings, policySyncFindings, standingFindings} from './bot-overdue-event.mjs';
 import {activeContext, list, readEvent, save} from './inbox.mjs';
 import {instructions} from './inbox-prompts.mjs';
 import {enqueueWake} from './pi-lead/wake-store.ts';
+import {recordOld} from './work-watch/old-watch.mjs';
 
 const late = {key: 'Rdev1', line: 'NORESULT dev C1/1.0 예상 10분 지남'};
 const unacked = {key: 'MU2', line: 'MENTION_UNACKED po C1/2.0 답 없음'};
@@ -77,4 +78,16 @@ test('each standing alert written since the first read becomes one line, and old
   {key: 'Ab', line: 'STANDING_ALERT caller_config dev 까닭 b'},
   {key: 'Ac', line: 'STANDING_ALERT window_failed dev 까닭 c'},
  ]);
+});
+
+test('a standing alert reaches the inbox while the new watch is on, and the other findings do not', t => {
+ const dir = inbox(t), now = Date.now();
+ const stateFile = join(dir, 'state.json'), oldFile = join(dir, 'old.jsonl');
+ writeFileSync(stateFile, JSON.stringify({lastOkAt: new Date(now).toISOString()}));
+ const record = list => recordOld('bot-overdue', list, {now, load: () => ({mode: 'on', stateFile, oldFile})});
+ const [alert] = standingFindings(JSON.stringify({ts: now, to: 'iyen', kind: 'standing_alert', role: 'dev', code: 'caller_rejected', id: 'a', reason: '거절'}), now);
+ deliverFindings({always: [alert], findings: [late]}, {record, dir: join(dir, 'in')});
+ const [event, ...rest] = list(join(dir, 'in'));
+ assert.deepEqual(rest, []);
+ assert.ok(event.text.includes(alert.line) && !event.text.includes(late.line));
 });

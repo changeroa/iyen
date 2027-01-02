@@ -39,3 +39,9 @@ export function missingRoles({ok, stdout}) {
  if (!ok || !roles || typeof roles !== 'object' || Array.isArray(roles)) return null;
  return Object.keys(roles).filter(role => !ROLES.includes(role));
 }
+
+/** always: what the new watch does not cover, so the switch does not silence it. record: true when it took the rest. */
+export function deliverFindings({always, findings}, {record, config, dir}) {
+ enqueueFindings(always, {config, dir});
+ if (!record(findings.map(({key, line}) => ({key, text: line})))) enqueueFindings(findings, {config, dir});
+}
