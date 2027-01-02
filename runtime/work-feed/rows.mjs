@@ -19,11 +19,13 @@ const TABLES={
    FROM work.run r LEFT JOIN work.v_current_run c USING (run_id) LEFT JOIN work.v_window_link l ON l.run_id=c.run_id) t WHERE ended_at IS NULL OR ended_at>now()-interval '24 hours' OR run_id IN (
    SELECT DISTINCT ON (r.ob_id) r.run_id FROM work.run r JOIN work.obligation o USING (ob_id) WHERE o.state IN ('open','claimed_done') ORDER BY r.ob_id,r.started_at DESC,r.run_id DESC)`,
   fields:{run_id:'id',kind:'word',actor_id:'id',ob_id:'id',node_id:'id',started_at:'time',last_seen_at:'time',progress_at:'time',ended_at:'time',quiet_until:'time',max_silence:'seconds',outcome:'word',window_id:'id',window_link:'word',window_reason:'word'}},
- // Only windows a sent run is linked to. address, born_ms and run_ids stay here. Every scan moves the two times, and each
+ // Windows a sent run is or could have been linked to. Disconnecting a window (its run ended and a newer one took its
+ // place, or its task closed) does not stop it changing, so it is read as long as its run is sent. address, born_ms and run_ids stay here. Every scan moves the two times, and each
  // row sent is a write there, so they are not part of the hash. A window the looks of its machine have passed by for
  // over three minutes is unknown.
  window:{from:`(SELECT w.window_id,w.node_id,CASE WHEN w.reason IS NULL AND s.error IS NULL AND w.observed_at<s.ok_at-interval '180 seconds' THEN 'unknown' ELSE w.state END AS state,
-    w.reason,w.observed_at,w.tried_at FROM work.window w LEFT JOIN work.window_scan s USING (node_id)) t WHERE window_id IN (SELECT l.window_id FROM work.v_current_run c JOIN work.v_window_link l USING (run_id))`,
+    w.reason,w.observed_at,w.tried_at FROM work.window w LEFT JOIN work.window_scan s USING (node_id)) t WHERE window_id IN (SELECT k.window_id FROM work.v_window_candidate k JOIN work.run r USING (run_id)
+    WHERE r.ended_at IS NULL OR r.ended_at>now()-interval '24 hours' OR k.run_id IN (SELECT run_id FROM work.v_current_run))`,
   fields:{window_id:'id',node_id:'id',state:'word',reason:'word',observed_at:'time',tried_at:'time'},unhashed:['observed_at','tried_at']},
  // hc_ok_at is when hc there last answered, by the DB, never when this was read or sent.
  node:{from:'(SELECT n.node_id,n.last_sync_at,n.max_silence,s.ok_at AS hc_ok_at,s.error AS hc_error FROM work.node n LEFT JOIN work.window_scan s USING (node_id)) t',
