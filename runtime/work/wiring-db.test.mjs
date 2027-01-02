@@ -326,7 +326,8 @@ test('handing over: the lead calls a role bot, and its run ends as handed before
   const h = await setup(t), item = owner(h, 1);
   await h.start();
   const id = take(h, item);
-  await post(h, item, '1798600501.000001', `<@${DEV}> 로고를 바꿔 주세요`);
+  // Asked in another thread: this hands the work over and is not the answer to the owner.
+  await outbound({stateDir: h.state, service: 'slack', fields: {eventId: item.id, channel: 'C1', threadTs: '1798600400.000001'}, text: `<@${DEV}> 로고를 바꿔 주세요`, item, send: async () => ({channel: 'C1', ts: '1798600501.000001'})});
   await command('finish', id, h.inbox);
   await sent(h);
   const order = events().map(e => e.kind);
@@ -436,4 +437,21 @@ test('the audit does not take the key of a Telegram effect for a bot token, and 
   assert.deepEqual(found(token), ['looks_secret']);
   assert.deepEqual(found(`eff:telegram:${token}`), ['looks_secret']);
   assert.deepEqual(found(`${key} ${token}`), ['looks_secret']);
+});
+
+test('an answer in the owner\'s thread that also calls a role bot closes it as it goes out, and a second answer writes nothing more', options, async t => {
+  const h = await setup(t);
+  await h.start();
+  const item = owner(h, 1), id = take(h, item);
+  await post(h, item, '1798600501.000001', `넘겼어요 <@${DEV}> 확인해 주세요`);
+  await sent(h);
+  assert.equal(pg.rows(`SELECT subject FROM work.problems(clock_timestamp() + interval '150 seconds') WHERE rule = 'overdue'`).length, 0);
+  assert.deepEqual(pg.rows('SELECT outcome_ref FROM work.message'), [{outcome_ref: 'slack:C1/1798600501.000001'}]);
+  await post(h, item, '1798600502.000001', '마저 적어요');
+  assert.equal(await command('finish', id, h.inbox), 'HANDLED ' + id);
+  await sent(h);
+  assert.deepEqual(wrong(), []);
+  assert.equal(pg.rows('SELECT * FROM work.event_key_clash').length, 0);
+  assert.deepEqual(pg.rows("SELECT holder, state FROM work.obligation WHERE holder = 'dev'"), [{holder: 'dev', state: 'open'}]);
+  assert.deepEqual(alarms('30 sec'), []);
 });

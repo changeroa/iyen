@@ -52,6 +52,12 @@ test('the owner answer deadline starts when the words arrive, and the answer clo
   assert.equal(answered(owner, {service: 'slack', post: {...post, channel: 'C2'}, at: out}, cfg), null);
   assert.equal(answered(owner, {service: 'slack', post: {...post, edit: '2.0'}, at: out}, cfg), null);
   assert.equal(answered({...slack, mention: true}, {service: 'slack', post, at: out}, cfg), null);
+  // A post that also calls a role bot answers when it is in the owner's thread, and is a hand-over anywhere else.
+  const called = {...post, asked: ['dev'], threadTs: slack.ts};
+  assert.equal(answered(owner, {service: 'slack', post: called, at: out}, cfg).body.ref, 'slack:C1/2.1');
+  assert.equal(answered(owner, {service: 'slack', post: {...called, threadTs: '9.9'}, at: out}, cfg), null);
+  const handedOver = finished({...owner, submittedAt: at}, {at}, [{...called, status: 'delivered'}, {...post, ts: '3.1', status: 'delivered'}], cfg).at(-1);
+  assert.equal(handedOver.body.ref, 'slack:C1/2.1');
   const voice = answered(pendant, {service: 'telegram', post: {attempt: 'a2', chat: '7'}, at: out}, cfg);
   assert.deepEqual([voice.subject, voice.body.ref], ['msg:pendant:ab12#iyen', 'telegram:7/a2']);
 });

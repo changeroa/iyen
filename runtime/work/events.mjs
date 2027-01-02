@@ -64,17 +64,21 @@ function answers(item, post) {
   const to = post.channel ?? post.chat;
   return !post.edit && (!to || String(to) === String(item.channel ?? item.chat));
 }
+/** A post that also calls a role bot answers only where the owner spoke; elsewhere it is a hand-over. */
+const inThread = (item, post) => post.threadTs ? String(post.threadTs) === String(item.threadTs ?? item.ts) : Boolean(item.dm);
+/** `asked` on a post or a kept receipt: the role bots it called. */
+const answersOwner = (item, post) => answers(item, post) && (!post.asked?.length || inThread(item, post));
 /** An answer to the owner closes the message when it goes out, not when the item is finished. Null for any other post. */
 export function answered(item, {service, post, at}, cfg) {
   const {actor} = who(cfg), subject = item && messageKey(item, actor);
-  if (!subject || !fromOwner(item) || service !== item.source.replace('slack-dat', 'slack') || !answers(item, post)) return null;
+  if (!subject || !fromOwner(item) || service !== item.source.replace('slack-dat', 'slack') || !answersOwner(item, post)) return null;
   return event('message.closed', subject, actor, at, {outcome: 'replied', ref: cut(sentRef(item, post), 300)});
 }
 /** `sent` is what outbound.mjs kept for the item; `finish` its finish receipt. */
 function closed(item, finish, sent, cfg) {
   const {actor} = who(cfg), subject = messageKey(item, actor), out = sent.filter(r => r.status === 'delivered');
   // The same post `answered` closed the message with, if there was one: two records under one key must agree.
-  const reply = out.find(r => !r.asked && answers(item, r)) ?? out.find(r => !r.asked) ?? out[0];
+  const reply = out.find(r => fromOwner(item) ? answersOwner(item, r) : !r.asked && answers(item, r)) ?? out.find(r => !r.asked) ?? out[0];
   return event('message.closed', subject, actor, finish.at, reply ? {outcome: 'replied', ref: cut(sentRef(item, reply), 300)} :
     {outcome: 'no_reply', reason: item.source === 'dui' ? 'DUI 답은 보낸 기록이 남지 않음' : finish.settled ? '보고한 곳을 적고 닫음' : '보낸 기록 없이 닫음'});
 }

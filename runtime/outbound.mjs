@@ -35,7 +35,7 @@ export function outbound({stateDir,service,fields,text,again=false,send,after=()
   const attempt=randomUUID(),path=join(stateDir,'outbound',prefix(fields.eventId)+attempt+'.json');
   const write=(status,more)=>atomic(path,{attempt,...fields,digest,text:text.slice(0,300),...more,status,at:new Date().toISOString()});
   await write('intent');
-  const work=noteSend({service,fields,digest,item,text},attempt),intended=noted=work.intended();
+  const work=noteSend({service,fields,digest,item,text,earlier:()=>receiptsOf(stateDir,fields.eventId)},attempt),intended=noted=work.intended();
   let sent;
   try{sent=await send(attempt);}catch(e){noted=intended.then(()=>work.failed(e));throw e;}
   await write('delivered',{...sent,...(work.roles.length?{asked:work.roles}:{})});

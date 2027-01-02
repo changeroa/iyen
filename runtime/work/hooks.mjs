@@ -65,7 +65,7 @@ function rolesIn(text) {
   catch { return []; }
 }
 /** Around one post: `intended` when it starts, then how it ended. An error that is not a clear refusal leaves that unknown. */
-export function noteSend({service, fields, digest, item, text}, attempt) {
+export function noteSend({service, fields, digest, item, text, earlier = () => []}, attempt) {
   const about = cfg => effect({service, fields, digest, item}, cfg);
   const roles = service === 'slack' && !fields.edit && recording() ? rolesIn(text) : [];
   return {
@@ -73,8 +73,9 @@ export function noteSend({service, fields, digest, item, text}, attempt) {
     intended: () => safely(cfg => send([about(cfg).intended(now())])),
     sent: result => safely(cfg => {
       const at = now(), ref = result.ts ? `slack:${result.channel}/${result.ts}` : `${service}:${attempt}`;
-      // A post that calls a role bot hands the work on; the finish closes that one.
-      const answer = item && !roles.length && answered(item, {service, post: {attempt, ...fields, ...result}, at}, cfg);
+      // Only the first answer closes: a second record under the same key would disagree with it.
+      const first = item && !earlier().some(r => r.attempt !== attempt && r.status === 'delivered' && answered(item, {service, post: r, at}, cfg));
+      const answer = first && answered(item, {service, post: {attempt, ...fields, ...result, asked: roles}, at}, cfg);
       return send([
         about(cfg).settled(attempt, at, 'confirmed', ref),
         ...(result.ts ? roles.map(role => asked({channel: result.channel, ts: result.ts, role}, cfg, at)) : []),
