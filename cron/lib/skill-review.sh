@@ -3,16 +3,22 @@
 # The Workshop root is enforced by construction: the agent edits a private copy, and the runner only produces a
 # patch for the owner. Nothing is applied to the live collection automatically.
 set -u
-SRC=/Users/iyen/gisul/current/skills
+SRC=${SKILL_REVIEW_SRC:-/Users/iyen/gisul/current/skills}
+OMO=${SKILL_REVIEW_OMO:-/Users/iyen/.local/bin/omo}
+LIB=$(cd "$(dirname "$0")" && pwd)
+NODE=${IYEN_NODE:-node}
+export IYEN_CODE=${IYEN_CODE:-${LIB%/cron/lib}}
 DAY=$(date +%F)
 if [ -n "${IYEN_HOME:-}" ]; then D=$IYEN_HOME; elif [ -f /Users/iyen/.iyen/.home ]; then D=/Users/iyen/.iyen; else D=/Users/iyen/.dori; fi
 OUTD="$D"/cron/reports/skill-collection-review; mkdir -p "$OUTD"
 WORK=$(mktemp -d /tmp/dori-skill-review.XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 cp -Rp "$SRC" "$WORK/base"; cp -Rp "$SRC" "$WORK/skills"
-PROMPT=$(cat "$D"/cron/jobs/skill-collection-review-iyen/prompt.md)
-(cd "$WORK/skills" && perl -e 'alarm shift; exec @ARGV' 2400 /Users/iyen/.local/bin/omo -p --session-dir "$D"/cron/sessions \
-   --append-system-prompt "$(dirname "$0")/job-system.md" "$PROMPT" </dev/null >"$WORK/summary.txt") || { echo "JOB_FAILED: omo review exit $?"; exit 0; }
+# Through jobs.mjs, so that the private versions of the prompt and of the job rules are read.
+PROMPT=$(IYEN_DIR="$D" "$NODE" "$LIB/jobs.mjs" render "$D"/cron/jobs/skill-collection-review-iyen/prompt.md) &&
+  SYSTEM_MD=$("$NODE" "$LIB/jobs.mjs" system) || { echo "JOB_FAILED: review prompt unreadable"; exit 0; }
+(cd "$WORK/skills" && perl -e 'alarm shift; exec @ARGV' 2400 "$OMO" -p --session-dir "$D"/cron/sessions \
+   --append-system-prompt "$SYSTEM_MD" "$PROMPT" </dev/null >"$WORK/summary.txt") || { echo "JOB_FAILED: omo review exit $?"; exit 0; }
 (cd "$WORK" && diff -ruN base skills) >"$OUTD/$DAY.patch"
 cp "$WORK/summary.txt" "$OUTD/$DAY.md"
 if [ -s "$OUTD/$DAY.patch" ]; then

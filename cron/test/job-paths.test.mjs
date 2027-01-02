@@ -33,6 +33,22 @@ test('run-job names the state folder and the code to job.env and to prompts', ()
   expect(readFileSync(join(state, 'cron/logs/check', out), 'utf8')).toBe(`${state}|${repo}|{{@po:slack}}`);
 });
 
+test('the skill review reads the private prompt and job rules', () => {
+  const state = temp(), own = join(state, 'private'), job = 'cron/jobs/skill-collection-review-iyen';
+  for (const dir of [job, 'skills', 'private/jobs/skill-collection-review-iyen', 'private/prompts']) mkdirSync(join(state, dir), {recursive: true});
+  writeFileSync(join(state, job, 'prompt.md'), 'public prompt');
+  writeFileSync(join(own, 'jobs/skill-collection-review-iyen/prompt.md'), 'private prompt {{state}}');
+  writeFileSync(join(own, 'prompts/job-system.md'), 'private rules');
+  writeFileSync(join(state, 'omo'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$IYEN_HOME/args"\n', {mode: 0o755});
+  const r = spawnSync('/bin/bash', [join(repo, 'cron/lib/skill-review.sh')], {encoding: 'utf8',
+    env: {...process.env, IYEN_HOME: state, IYEN_PRIVATE_DIR: own, IYEN_NODE: node, SKILL_REVIEW_SRC: join(state, 'skills'), SKILL_REVIEW_OMO: join(state, 'omo')}});
+  expect(r.stdout.trim()).toBe('NO_REPLY');
+  const args = readFileSync(join(state, 'args'), 'utf8');
+  expect(args).toContain(`private prompt ${state}\n`);
+  expect(args).toContain(`${join(own, 'prompts/job-system.md')}\n`);
+  expect(args).not.toContain('public prompt');
+});
+
 test('a gate copied out of the repository still finds its code', () => {
   const state = temp();
   cpSync(join(repo, 'cron/jobs/disk-guard'), join(state, 'disk-guard'), {recursive: true});
