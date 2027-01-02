@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {deliverFindings, enqueueFindings, policySyncFindings, standingFindings} from './bot-overdue-event.mjs';
+import {cappedFindings, deliverFindings, enqueueFindings, policySyncFindings, standingFindings} from './bot-overdue-event.mjs';
 import {activeContext, list, readEvent, save} from './inbox.mjs';
 import {instructions} from './inbox-prompts.mjs';
 import {enqueueWake} from './pi-lead/wake-store.ts';
@@ -80,14 +80,17 @@ test('each standing alert written since the first read becomes one line, and old
  ]);
 });
 
-test('a standing alert reaches the inbox while the new watch is on, and the other findings do not', t => {
+test('every kind of alerts.jsonl line reaches the inbox while the new watch is on, and the other findings do not', t => {
  const dir = inbox(t), now = Date.now();
  const stateFile = join(dir, 'state.json'), oldFile = join(dir, 'old.jsonl');
  writeFileSync(stateFile, JSON.stringify({lastOkAt: new Date(now).toISOString()}));
  const record = list => recordOld('bot-overdue', list, {now, load: () => ({mode: 'on', stateFile, oldFile})});
- const [alert] = standingFindings(JSON.stringify({ts: now, to: 'iyen', kind: 'standing_alert', role: 'dev', code: 'caller_rejected', id: 'a', reason: '거절'}), now);
- deliverFindings({always: [alert], findings: [late]}, {record, dir: join(dir, 'in')});
+ const row = extra => JSON.stringify({ts: now, to: 'iyen', role: 'dev', ...extra});
+ const text = [row({kind: 'standing_alert', code: 'caller_rejected', id: 'a', reason: '거절'}), row({kind: 'capped', key: 'C1/1.0'}), row({kind: 'policy_sync', id: 'p', reason: '밀림'})].join('\n');
+ const always = [...cappedFindings(text, now), ...policySyncFindings(text, now), ...standingFindings(text, now)];
+ assert.equal(always.length, 3);
+ deliverFindings({always, findings: [late]}, {record, dir: join(dir, 'in')});
  const [event, ...rest] = list(join(dir, 'in'));
  assert.deepEqual(rest, []);
- assert.ok(event.text.includes(alert.line) && !event.text.includes(late.line));
+ assert.ok(always.every(({line}) => event.text.includes(line)) && !event.text.includes(late.line));
 });

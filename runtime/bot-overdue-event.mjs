@@ -10,6 +10,16 @@ export function enqueueFindings(findings, {config, dir} = {}) {
  return id;
 }
 
+// A role bot that hit its thread's turn limit says nothing more there until the lead acts.
+export function cappedFindings(jsonl, now = Date.now()) {
+ return jsonl.split('\n').flatMap(line => {
+  let a;
+  try { a = JSON.parse(line); } catch { return []; }
+  return a?.to === 'iyen' && a.kind === 'capped' && now - a.ts < 6 * 3600e3
+   ? [{key: `C${a.role}${a.key}`, line: `CAPPED ${a.role} ${a.key} 스레드 턴 상한에 걸려 그 봇이 더 답하지 않음`}] : [];
+ });
+}
+
 // IYEN-459: oracle-1's policy sync writes a line to alerts.jsonl after an hour without installing, and again every three
 // hours. Each line has its own id, so each one is delivered once.
 export function policySyncFindings(jsonl, now = Date.now()) {
