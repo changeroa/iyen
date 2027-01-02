@@ -11,6 +11,7 @@ import {recordOld} from './old-watch.mjs';
 import {compare,daily,judge,refs,week} from './compare.mjs';
 import {commandSender,idOf,inboxSender,mark} from './send.mjs';
 import {line,mineFrom,tick} from './watch.mjs';
+import {mismatches} from './tickets.mjs';
 import {enqueue,list} from '../inbox.mjs';
 
 const NOW=Date.parse('2026-12-20T03:00:00Z'),MIN=60000,DAY=1440*MIN;
@@ -127,4 +128,47 @@ test('after the watch was off, the days before it came back on do not count (5)'
  await run(7,start+6*DAY+60*MIN);assert.equal(week(h.load(),start+7*DAY+MIN).clean,0);
  await tick({cfg:{...h.load(),mode:'off'}});
  assert.deepEqual(JSON.parse(readFileSync(join(h.dir,'watch-state.json'),'utf8')),{});
+});
+
+const issue=(identifier,state,hold)=>({identifier,url:'https://linear.app/x/'+identifier,state:{name:state},description:hold?'본문\nstall-hold-until: '+hold:'본문'});
+const held=at=>new Date(at).toISOString();
+const work=(ticket,at)=>({ticket,due_at:new Date(at)});
+
+test('a ticket the DB does not know, or knows with another deadline, differs (13)',()=>{
+ const past=held(NOW-60*MIN),ahead=held(NOW+60*MIN);
+ const found=mismatches([issue('IYEN-391','In Progress',past),issue('IYEN-333','Ready',past),issue('IYEN-1','검수',past),issue('IYEN-2','Ready'),issue('IYEN-3','In Progress'),
+  issue('IYEN-4','Ready',ahead),issue('IYEN-5','To Do'),issue('IYEN-6','검수'),issue('IYEN-7','In Progress',past),issue('IYEN-8','In Progress'),issue('IYEN-9','Ready',ahead)],
+  [work('IYEN-391',NOW+420*MIN),work('IYEN-7',NOW-60*MIN+1000),work('IYEN-7',NOW+DAY),work('IYEN-8',NOW+DAY),work('IYEN-9',NOW+DAY)],NOW);
+ assert.deepEqual(found.map(f=>f.ticket),['IYEN-391','IYEN-333','IYEN-1','IYEN-2','IYEN-3']);
+ assert.match(found[0].message,/미룬 시각\(12-20 11:00\)이 지났는데 DB 기한은 12-20 19:00/);
+ assert.match(found[3].message,/Ready인데 DB에 열린 일이 없음/);
+});
+
+test('the lead is told a difference once after ten minutes; an unread Linear changes nothing (13)',async t=>{
+ const h=home(t,{mode:'on',node:'node-a'}),sent=[],logs=[];
+ let issues=[issue('IYEN-333','Ready')],dues=[],broken=false,failSend=false,reads=0;
+ const look=(minute,role='lead')=>tick({cfg:{...h.load(),role},now:NOW+minute*MIN,log:x=>logs.push(x),
+  tickets:async()=>{reads++;if(broken)throw new Error('linear_lookup_failed:500');return issues;},
+  open:async()=>({query:async sql=>sql.includes('FROM work.obligation WHERE state')?dues:[],end:async()=>{}}),
+  sender:{send:async m=>{if(failSend)throw new Error('send_failed 1');sent.push(m);return 'r';}}});
+ const state=()=>JSON.parse(readFileSync(join(h.dir,'watch-state.json'),'utf8'));
+ await look(0,'standby');assert.equal(reads,0);
+ await look(0);await look(1);await look(5);assert.deepEqual([reads,sent.length],[2,0]);
+ failSend=true;await look(10);assert.notEqual(state().lastOkAt,new Date(NOW+10*MIN).toISOString());     // so the old watches ring
+ failSend=false;await look(15);
+ assert.equal(sent.length,1);assert.match(sent[0].text,/\[티켓과 DB가 다름\] IYEN-333 Ready인데.*\(알림 T-IYEN-333-/);
+ await look(20);broken=true;issues=[];await look(25);
+ assert.equal(state().ticketLog[0].cleared_at,null);assert.match(logs.at(-1),/linear_unreadable/);
+ assert.equal(sent.length,1);
+ broken=false;issues=[issue('IYEN-333','Ready')];dues=[work('IYEN-333',NOW+DAY)];await look(30);
+ assert.ok(state().ticketLog[0].cleared_at);assert.deepEqual(state().tickets,{});
+ dues=[];await look(35);await look(45);assert.equal(sent.length,2);
+});
+
+test('what the Linear comparison told pairs with an old finding of the same ticket (13, 5)',async t=>{
+ const h=home(t,{mode:'on',node:'node-a'}),start=Date.parse('2026-12-01T00:00:00+09:00'),at=new Date(start+60*MIN).toISOString();
+ h.state({onSince:new Date(start-MIN).toISOString(),ticketLog:[{id:'T-AB-1',rule:'ticket_db',subject:'AB-1',ticket:'AB-1',message:'AB-1 x',raised_at:at,delivered_at:at,cleared_at:null}]});
+ writeFileSync(join(h.dir,'old-watch.jsonl'),JSON.stringify({at,source:'stall-sweep',key:'AB-1',text:'AB-1 멈춤'})+'\n');
+ await daily({cfg:h.load(),now:start+DAY+MIN,db:{history:async()=>[]},sender:{send:async()=>assert.fail('old only')}});
+ assert.deepEqual(JSON.parse(readFileSync(join(h.dir,'watch-diff','2026-12-01.json'),'utf8')).both[0].alerts,['T-AB-1']);
 });

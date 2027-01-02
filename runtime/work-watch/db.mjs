@@ -38,6 +38,7 @@ export function workDb(query,{now=()=>null}={}){
   take:async sender=>(await query('SELECT alert_id::text AS id FROM work.alert_take($1,1000,coalesce($2::timestamptz,clock_timestamp()))',[sender,now()])).map(r=>r.id),
   sent:async(id,sender,ref)=>(await query('SELECT work.alert_sent($1::bigint,$2,$3,coalesce($4::timestamptz,clock_timestamp())) AS r',[id,sender,ref,now()]))[0].r,
   history:(from,to)=>query(HISTORY,[from,to]),
+  ticketWork:()=>query(`SELECT ticket,due_at FROM work.obligation WHERE state IN ('open','claimed_done') AND ticket IS NOT NULL`),
  };
 }
 

@@ -46,15 +46,20 @@ const oldFindings=cfg=>{
  return text.split('\n').filter(Boolean).flatMap(l=>{try{return [JSON.parse(l)];}catch{return [];}});
 };
 
+// What the Linear comparison told is not in the DB's alerts; the watch keeps it in its state file.
+const ticketAlerts=(log,from,to)=>log.map(a=>({...a,raised_at:new Date(a.raised_at),delivered_at:new Date(a.delivered_at),cleared_at:a.cleared_at&&new Date(a.cleared_at)}))
+ .filter(a=>a.raised_at<to&&(a.cleared_at??Infinity)>from);
+
 /** Writes every finished day of the last week that has no file yet, so a day the DB was away is made up for. */
 export async function daily({cfg,db,sender,now=Date.now()}){
- const {onSince}=readJson(cfg.stateFile,{}),written=[];
+ const {onSince,ticketLog=[]}=readJson(cfg.stateFile,{}),written=[];
  if(cfg.mode!=='on'||!onSince)return written;
  const old=oldFindings(cfg);
  for(let i=DAYS;i>=1;i--){
   const day=dayOf(now-i*DAY),from=startOf(day),to=from+DAY;
   if(to<=Date.parse(onSince)||readJson(fileOf(cfg,day),null))continue;
-  const result=compare(old.filter(o=>Date.parse(o.at)>=from&&Date.parse(o.at)<to),await db.history(new Date(from-NEAR),new Date(to+NEAR)));
+  const span=[new Date(from-NEAR),new Date(to+NEAR)];
+  const result=compare(old.filter(o=>Date.parse(o.at)>=from&&Date.parse(o.at)<to),[...await db.history(...span),...ticketAlerts(ticketLog,...span)]);
   // A day counts only when the new watch was on for all of it.
   writeJson(fileOf(cfg,day),{day,full:Date.parse(onSince)<=from,...result});
   written.push(day);

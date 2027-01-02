@@ -316,3 +316,19 @@ test('what was open in the old books is open in the DB, each with a holder and a
  writeFileSync(worklog,add('0000000d','나중 일')+'\n');
  assert.deepEqual((await check(paths,{work,actors})).onlyOld,['ob:worklog:0000000d']);
 });
+
+test('tickets against the real DB with the watch login: no work and another deadline are told; a matching one rings as overdue (13)',{skip},async t=>{
+ const h=await world(t);
+ await h.put('node-a',['ob.open','ob:391','iyen',ob('dev',{ticket:'IYEN-391',due_in:'8 hours'})],['ob.open','ob:383','iyen',ob('dev',{ticket:'IYEN-383',due_in:'30 min'})]);
+ const issue=(identifier,min)=>({identifier,url:'u',state:{name:'In Progress'},description:'stall-hold-until: '+h.iso(min)});
+ const issues=[issue('IYEN-391',5),issue('IYEN-383',30),issue('IYEN-333',5)];
+ psql('postgres',`DO $$ BEGIN CREATE ROLE ticket_watcher LOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$; GRANT work_watch TO ticket_watcher`);
+ const c=await connect({host:sock,user:'ticket_watcher',database:h.name});t.after(()=>c.end());
+ const {workDb}=await import('./db.mjs');
+ assert.deepEqual((await workDb(c.query).ticketWork()).map(w=>w.ticket).sort(),['IYEN-383','IYEN-391']);
+ const look=()=>tick({cfg:{mode:'on',role:'lead',node:'node-a',stateFile:join(h.home,'n.json')},now:T0+h.minute*MIN,dbNow:()=>h.iso(),mine:async()=>null,log:x=>h.logs.push(x),tickets:async()=>issues,
+  open:()=>connect({host:sock,user:'postgres',database:h.name}),sender:{find:async()=>new Map(),send:async m=>{h.sent.push(m);return 'r:'+m.id;}}});
+ while(h.minute<45){h.minute++;await h.alive();await look();}
+ assert.deepEqual(h.lines('티켓과 DB가 다름').map(l=>/IYEN-\d+/.exec(l)[0]).sort(),['IYEN-333','IYEN-391']);
+ assert.match(h.lines('기한 지남')[0],/담당 dev/);
+});
