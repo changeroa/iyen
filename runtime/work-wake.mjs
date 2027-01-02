@@ -30,6 +30,12 @@ const dueOnly=(was,t)=>Boolean(was)&&t.epoch!==undefined&&t.rev===was.rev+1&&t.d
  ['state','submission','epoch','waits_for'].every(k=>t[k]===was[k]);
 const turnOf=t=>Object.fromEntries(['rev','state','submission','epoch','due_at','waits_for'].map(k=>[k,t[k]]));
 
+// Only a code or a fixed word is kept. An error's message and an answer's `detail` can carry paths or addresses.
+const word=value=>typeof value==='string'&&/^[A-Za-z][A-Za-z_]{0,39}$/.test(value)?value:null;
+const thrownKind=error=>error?.message==='workd_timeout'?'timeout':error?.message==='workd_closed'?'closed':
+ error instanceof SyntaxError?'bad_response':word(error?.code)??'unknown';
+const answerKind=result=>word(result?.error)??word(result?.cause)??word(result?.reason)??'node_silent';
+
 export function signalsOf(snapshot,now){
  return (snapshot.turns??[]).flatMap(t=>{
   const turnKey=`turn:${t.ob_id}:${t.rev}:${t.state}:${t.submission}`,common={...t,turnKey,alertKeys:(t.alerts??[]).map(alertKey)};
@@ -45,9 +51,11 @@ export function createWorkWake({dir,cfg,clock=Date.now,ownDir=workDir(),readConf
  query=()=>call({op:'wake-snapshot'},{timeout:1000})}={}){
  let snapshot=null,updated=-Infinity,asked=-Infinity,flight=null;
  let options=readConfig()??{},wasOn=list(dir).some(e=>e.wakeGate&&e.status==='pending'),failed='db_unavailable';
- let health;
+ let health,failure=null;
  const log=(file,value)=>appendFileSync(join(dir,file+'.jsonl'),JSON.stringify(value)+'\n',{mode:0o600});
- const healthLog=reason=>{if(health!==reason){health=reason;log('work-wake-health',{at:new Date(clock()).toISOString(),reason});}};
+ // A failure also says what kind it was and how long the query took. A change of kind is a new line (IYEN-474).
+ const healthLog=(reason,why)=>{const key=why?reason+' '+why.error:reason;
+  if(health!==key){health=key;log('work-wake-health',{at:new Date(clock()).toISOString(),reason,...why});}};
  const mode=()=>options.mode==='on';
  // {signal: work}. Without it the turns that are open now are the baseline: written down, not told. No .json name, which the inbox would read.
  const seenFile=join(dir,'work-wake-seen');
@@ -70,9 +78,13 @@ export function createWorkWake({dir,cfg,clock=Date.now,ownDir=workDir(),readConf
   if(!mode()||flight||now>=asked&&now-asked<REFRESH_MS)return;
   asked=now;
   // No network await on the owner's delivery path. A missing/old answer is fail-open, never a hold.
-  flight=Promise.resolve().then(query).then(result=>{
-   snapshot=result;updated=clock();failed=result?.reason??'node_silent';healthLog(result?.healthy?'healthy':failed);
-  },()=>{snapshot=null;updated=clock();failed='db_unavailable';healthLog(failed);}).finally(()=>{flight=null;});
+  let began;
+  flight=Promise.resolve().then(()=>{began=clock();return query();}).then(result=>{
+   snapshot=result;updated=clock();failed=result?.reason??'node_silent';
+   failure=result?.healthy?null:{error:answerKind(result),ms:updated-began};
+   healthLog(result?.healthy?'healthy':failed,failure);
+  },error=>{snapshot=null;updated=clock();failed='db_unavailable';
+   failure={error:thrownKind(error),ms:updated-began};healthLog(failed,failure);}).finally(()=>{flight=null;});
  }
  // A verified helper window opening or ending well is nothing the lead has to do: kept, never told (IYEN-400).
  function record(e){
@@ -85,7 +97,7 @@ export function createWorkWake({dir,cfg,clock=Date.now,ownDir=workDir(),readConf
  const queued=e=>Array.isArray(e.alerts)&&e.alerts.length>0&&e.alerts.every(a=>QUEUE_RULES.includes(a.rule)&&snapshot.waiting?.includes(a.subject));
  function reason(e,now){
   if(!mode())return 'disabled';
-  if(!fresh(now)){const why=snapshot?.healthy?'snapshot_stale':failed;healthLog(why);return why;}
+  if(!fresh(now)){const why=snapshot?.healthy?'snapshot_stale':failed;healthLog(why,snapshot?.healthy?undefined:failure);return why;}
   if(e.source==='overdue')return queued(e)&&!e.restarted&&!e.owed&&!e.redispatchCount?null:'not_waiting';
   if(leadCall(e,cfg))return 'called';
   if(e.restarted||e.owed||e.redispatchCount||e.files?.length)return 'uncertain';
