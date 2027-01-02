@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {enqueueFindings, policySyncFindings} from './bot-overdue-event.mjs';
+import {cappedFindings, deliverFindings, enqueueFindings, policySyncFindings, standingFindings} from './bot-overdue-event.mjs';
 import {activeContext, list, readEvent, save} from './inbox.mjs';
 import {instructions} from './inbox-prompts.mjs';
 import {enqueueWake} from './pi-lead/wake-store.ts';
+import {recordOld} from './work-watch/old-watch.mjs';
 
 const late = {key: 'Rdev1', line: 'NORESULT dev C1/1.0 예상 10분 지남'};
 const unacked = {key: 'MU2', line: 'MENTION_UNACKED po C1/2.0 답 없음'};
@@ -65,4 +66,31 @@ test('each policy sync line of the last six hours is its own finding', () => {
  const line = (id, ts, kind = 'policy_sync') => JSON.stringify({ts, to: 'iyen', kind, id, reason: `밀림 ${id}`});
  const text = [line('a', now - 7 * 3600e3), line('b', now - 3 * 3600e3), 'broken', line('c', now), line('d', now, 'capped')].join('\n');
  assert.deepEqual(policySyncFindings(text, now), [{key: 'Pb', line: 'POLICY_SYNC 밀림 b'}, {key: 'Pc', line: 'POLICY_SYNC 밀림 c'}]);
+});
+
+test('each standing alert written since the first read becomes one line, and older ones stay', () => {
+ const since = 1e12;
+ const row = (id, code, extra = {}) => JSON.stringify({ts: since, to: 'iyen', kind: 'standing_alert', role: 'dev', code, id, reason: `까닭\n ${id}`, ...extra});
+ const text = [row('a', 'caller_rejected', {key: 'C1/1.0'}), 'broken', row('b', 'caller_config'), row('c', 'window_failed'),
+  row('old', 'worker_failed', {ts: since - 1}), row('other', 'x', {kind: 'capped'})].join('\n');
+ assert.deepEqual(standingFindings(text, since), [
+  {key: 'Aa', line: 'STANDING_ALERT caller_rejected dev C1/1.0 까닭 a'},
+  {key: 'Ab', line: 'STANDING_ALERT caller_config dev 까닭 b'},
+  {key: 'Ac', line: 'STANDING_ALERT window_failed dev 까닭 c'},
+ ]);
+});
+
+test('every kind of alerts.jsonl line reaches the inbox while the new watch is on, and the other findings do not', t => {
+ const dir = inbox(t), now = Date.now();
+ const stateFile = join(dir, 'state.json'), oldFile = join(dir, 'old.jsonl');
+ writeFileSync(stateFile, JSON.stringify({lastOkAt: new Date(now).toISOString()}));
+ const record = list => recordOld('bot-overdue', list, {now, load: () => ({mode: 'on', stateFile, oldFile})});
+ const row = extra => JSON.stringify({ts: now, to: 'iyen', role: 'dev', ...extra});
+ const text = [row({kind: 'standing_alert', code: 'caller_rejected', id: 'a', reason: '거절'}), row({kind: 'capped', key: 'C1/1.0'}), row({kind: 'policy_sync', id: 'p', reason: '밀림'})].join('\n');
+ const always = [...cappedFindings(text, now), ...policySyncFindings(text, now), ...standingFindings(text, now)];
+ assert.equal(always.length, 3);
+ deliverFindings({always, findings: [late]}, {record, dir: join(dir, 'in')});
+ const [event, ...rest] = list(join(dir, 'in'));
+ assert.deepEqual(rest, []);
+ assert.ok(always.every(({line}) => event.text.includes(line)) && !event.text.includes(late.line));
 });
