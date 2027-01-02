@@ -24,7 +24,7 @@ export const classRules=[
  ['needed',e=>e.source==='subscription'&&e.kind==='error'],
  ['needed',e=>e.source==='lane'&&['blocker','question','done','halted'].includes(e.kind)],
  ['notice',e=>e.source==='lane'],
- ['needed',e=>/^(?:LANE_DONE_CLAIMED|LANE_NOT_DONE|\[STALL\]|\[DUI 결정\])(?: |$)/.test(e.text??'')],
+ ['needed',e=>/^(?:LANE_DONE_CLAIMED|LANE_DONE_UNSIGNALED|LANE_NOT_DONE|\[STALL\]|\[DUI 결정\])(?: |$)/.test(e.text??'')],
  ['notice',()=>true]
 ];
 export const classify=e=>classRules.find(([,matches])=>matches(e))[0];

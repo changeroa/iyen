@@ -12,6 +12,7 @@ import { foreignRefusal, laneProcesses, notItsTerminal, stopLeftovers } from "./
 import { HOOK_TIMEOUT_MS } from "./silence.ts";
 import { Supervision } from "./supervision.ts";
 import { Lessons, type LessonInput } from "./lessons.ts";
+import { unsignaledLine } from "./unsignaled.ts";
 import type { SubscriptionFailure, SubscriptionStateReader } from "./subscription-start.ts";
 
 export type FlowDeps = {
@@ -36,6 +37,9 @@ export const signalIo = (deps: FlowDeps, lane: Lane): SignalIo => {
   const cwd = lane.cwd ?? deps.config.defaultCwd;
   return { cwd, ...(lane.outbox ? { host: remoteHost(deps, lane.outbox, cwd) } : {}), ...deps.signalIo };
 };
+
+const unsignaled = (deps: FlowDeps, lane: Lane): string[] =>
+  lane.claim ? unsignaledLine(lane.key, lane.claim.evidence, lane.done, lane.cwd ?? deps.config.defaultCwd) : [];
 
 const windowMs = (deps: FlowDeps): number => deps.config.closeAfterMin * 60_000;
 
@@ -62,7 +66,7 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, lesson
     const why = checks.some((c) => !c.ok && !c.unreached)
       ? `REFUSED ${lane.key}: a Done signal is not live`
       : `UNCHECKED ${lane.key}: a Done signal could not be checked on the lane's machine; nothing was changed, close it again when the machine answers`;
-    return { closed: false, lines: [...checks.map(signalLine), why] };
+    return { closed: false, lines: [...checks.map(signalLine), ...unsignaled(deps, lane), why] };
   }
   return closeChecked(deps, lane, note, checks, lesson);
 };
@@ -94,7 +98,7 @@ const closeChecked = async (
   lesson?: CloseLesson,
 ): Promise<Closed> => {
   const exists = lane.outbox ? () => true : (deps.exists ?? existsSync);
-  const lines = checks.map(signalLine);
+  const lines = [...checks.map(signalLine), ...unsignaled(deps, lane)];
   lines.push(...(await recordCost(deps, lane)));
   const cleanup: string[] = [];
   const hook = deps.config.hooks.threadDone;
@@ -197,11 +201,12 @@ export const watchTick = async (
       if (!claim.emitted) {
         lane = { ...lane, claim: { ...claim, emitted: true } };
         await deps.registry.write(lane);
-        out.push(`LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${claim.evidence}`);
+        out.push(`LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${claim.evidence}`, ...unsignaled(deps, lane));
       }
       if (deps.clock.now() - Date.parse(claim.at) < windowMs(deps)) continue;
       if (unheard.has(lane.key)) continue;
-      out.push(await settle(deps, lane, claim.evidence));
+      const settled = await settle(deps, lane, claim.evidence);
+      out.push(settled, ...(settled.startsWith("LANE_CLOSED ") ? unsignaled(deps, lane) : []));
       told.delete(lane.key);
     } catch (error) {
       // Stale: the lead objected or paused while the signals were read. The next tick judges the record as it is now.
