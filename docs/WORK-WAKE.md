@@ -17,7 +17,7 @@
 - 부모 창 라벨이 검증된 도우미의 일반 상태만 동일하게 취급한다. 부모 미확인·정지·꺼짐 및 부모 완료·실패·질문은 보류하지 않는다.
 - 새 AI 분류, 새 기한 감시, 새 DB 테이블은 추가하지 않는다. 꺼진 `dev.iyen.herdr-lead` 알림을 되살리지 않는다.
 
-`work-wake-decisions.jsonl`과 `work-wake-health.jsonl`은 inbox 옆에 원문 없이 판정 변경 및 정상·DB 장애·설정 복귀 시각을 기록한다. 일일 보고에서 이 로그의 구간을 함께 보관한다. 도우미 생성 지시에는 `dori.parent=$HC_TERMINAL_ID`, `dori.lane=<실제 레인 키>`, `dori.managed=1` 및 부모의 `herdr.space` 라벨이 포함된다. tracker의 부모 라벨과 실제 레인 registry의 본창 주소가 모두 일치해야 일반 상태를 보류한다. 라벨 없는 창의 기존 경보는 바꾸지 않는다.
+`work-wake-decisions.jsonl`과 `work-wake-health.jsonl`은 inbox 옆에 원문 없이 판정 변경 및 정상·DB 장애·설정 복귀 시각을 기록한다. 일일 보고에서 이 로그의 구간을 함께 보관한다. 도우미 생성 지시에는 `dori.parent=$HC_TERMINAL_ID`, `dori.lane=<실제 레인 키>`, `dori.managed=1` 및 부모의 `herdr.space` 라벨이 포함된다. tracker의 부모 라벨과 실제 레인 registry의 본창 주소가 모두 일치해야 일반 상태를 보류한다. 라벨 없는 창의 기존 경보는 바꾸지 않는다. 소속이 확인된 도우미 창의 생성과 정상 종료(`exited`, 종료 코드 0)는 깨우지도 묶지도 않고 `wakeGate.verdict: record`로 닫아 원문만 남긴다. 실패·`hc kill`·연결 끊김으로 끝났거나, 부모가 끝났는데 남아 있거나, 소속을 확인하지 못하면 전처럼 깨운다. 대조에서는 `recorded`로 따로 센다.
 
 ## 설치와 적용
 

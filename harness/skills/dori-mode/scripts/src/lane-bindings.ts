@@ -14,12 +14,16 @@ export const laneEventSink =
   async (e) => {
     if (!LANE_KEY.test(e.lane)) return;
     const lane = await registry.read(e.lane);
-    if (e.helperParent && lane && statusOf(lane) !== "closed") {
+    if (e.helperParent && lane && (statusOf(lane) !== "closed" || e.kind === "orphaned")) {
       // The tracker label and the registry must agree: title and status never establish parentage.
+      // The registry names a terminal by its machine (`box-1/t7`), the hc that sent this may name it otherwise.
+      const bare = (id: string) => id.slice(id.lastIndexOf("/") + 1);
       await helper?.({
         ...e,
         helperVerified:
-          e.helperVerified === true && lane.sessionRef?.runtime === "hc" && lane.sessionRef.id === e.helperParent,
+          e.helperVerified === true &&
+          lane.sessionRef?.runtime === "hc" &&
+          bare(lane.sessionRef.id) === bare(e.helperParent),
       });
       return;
     }

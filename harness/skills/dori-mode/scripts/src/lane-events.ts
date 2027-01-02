@@ -1,9 +1,10 @@
 export type LaneEvent = {
   lane: string;
   terminal: string;
-  kind: "created" | "status" | "lost" | "restarted" | "finished" | "removed";
+  kind: "created" | "status" | "lost" | "restarted" | "finished" | "removed" | "orphaned";
   status?: string | null;
   reason?: string | null;
+  exitCode?: number | null;
   helperParent?: string;
   helperVerified?: boolean;
 };
@@ -21,6 +22,7 @@ type Terminal = {
   state: string;
   status?: string | null;
   reason?: string | null;
+  exit_code?: number | null;
 };
 /** hc reports the root status as an object carrying its state word. */
 const statusWord = (value: unknown): string | null =>
@@ -34,6 +36,10 @@ type Known = {
   helperParent?: string;
   helperVerified?: boolean;
 };
+
+/** The label holds the parent's address as its own machine knows it; a hub lists another machine's as `machine/t7`. */
+const parentAddress = (terminal: string, label: string | undefined): string | undefined =>
+  label && !label.includes("/") ? terminal.slice(0, terminal.lastIndexOf("/") + 1) + label : label;
 
 export const LANE_LABEL = "dori.lane";
 export const PARENT_LABEL = "dori.parent";
@@ -62,14 +68,14 @@ export class LaneEventTracker {
       const prev = this.known.get(t.address),
         finished = t.state === "finished",
         status = statusWord(t.status);
-      const helperParent = t.labels?.[PARENT_LABEL];
+      const helperParent = parentAddress(t.address, t.labels?.[PARENT_LABEL]);
       const helper = helperParent
         ? { helperParent, helperVerified: helperParent !== t.address && parents.get(helperParent) === lane }
         : {};
       const first = out.length;
       if (!prev && !finished) out.push({ lane, terminal: t.address, kind: "created" });
       if (finished && !prev?.finished)
-        out.push({ lane, terminal: t.address, kind: "finished", reason: t.reason ?? null });
+        out.push({ lane, terminal: t.address, kind: "finished", reason: t.reason ?? null, exitCode: t.exit_code ?? null });
       else if (!finished && (prev ? prev.status !== status : status !== null))
         out.push({ lane, terminal: t.address, kind: "status", status });
       for (let i = first; i < out.length; i++) Object.assign(out[i]!, helper);
@@ -85,14 +91,32 @@ export class LaneEventTracker {
           ...(k.helperParent ? { helperParent: k.helperParent, helperVerified: k.helperVerified } : {}),
         });
       }
+    // A helper whose parent is over, also when it ended while nobody was listening.
+    for (const [terminal, k] of this.known)
+      if (k.helperParent && !k.finished && (this.known.get(k.helperParent)?.finished ?? true))
+        out.push(this.orphan(terminal, k));
     return out;
+  }
+  private orphan(terminal: string, k: Known): LaneEvent {
+    return {
+      lane: k.lane,
+      terminal,
+      kind: "orphaned",
+      helperParent: k.helperParent,
+      helperVerified: k.helperVerified,
+    };
+  }
+  private orphansOf(parent: string): LaneEvent[] {
+    return [...this.known]
+      .filter(([, k]) => k.helperParent === parent && !k.finished)
+      .map(([terminal, k]) => this.orphan(terminal, k));
   }
   /** Filtered subscribers legitimately see seq jumps, so only seq <= last is treated as a repeat; loss arrives as `missed`. */
   apply(p: {
     seq: number;
     type: string;
     terminal?: string;
-    data?: { labels?: Record<string, string>; status?: unknown; reason?: string | null };
+    data?: { labels?: Record<string, string>; status?: unknown; reason?: string | null; exit_code?: number | null };
   }): LaneEvent[] {
     if (p.seq <= this.seq) return [];
     this.seq = p.seq;
@@ -101,7 +125,7 @@ export class LaneEventTracker {
     if (p.type === "created" || p.type === "restarted") {
       const lane = p.data?.labels?.[LANE_LABEL];
       if (!lane) return [];
-      const helperParent = p.data?.labels?.[PARENT_LABEL];
+      const helperParent = parentAddress(terminal, p.data?.labels?.[PARENT_LABEL]);
       const parent = helperParent && this.known.get(helperParent);
       const helper = helperParent
         ? {
@@ -133,10 +157,13 @@ export class LaneEventTracker {
       case "finished":
         if (k.finished) return [];
         k.finished = true;
-        return [{ ...base, kind: "finished", reason: p.data?.reason ?? null }];
+        return [
+          { ...base, kind: "finished", reason: p.data?.reason ?? null, exitCode: p.data?.exit_code ?? null },
+          ...this.orphansOf(terminal),
+        ];
       case "removed":
         this.known.delete(terminal);
-        return [{ ...base, kind: "removed" }];
+        return [{ ...base, kind: "removed" }, ...(k.finished ? [] : this.orphansOf(terminal))];
       default:
         return [];
     }

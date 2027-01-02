@@ -94,3 +94,43 @@ test("helper original IDs, raw event and stop survive restart without a repeated
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const managed = (address: string, parent?: string) => ({
+  ...terminal(address, parent),
+  labels: { "dori.lane": "aa", ...(parent ? { "dori.parent": parent.slice(parent.lastIndexOf("/") + 1) } : {}) },
+});
+test("a hub's machine names do not hide parentage, and the parent's end reports the helpers left behind", async () => {
+  for (const [prefix, registered] of [
+    ["", "desk/t1"],
+    ["box/", "box-1/t1"],
+  ] as const) {
+    const tracker = new LaneEventTracker(),
+      helpers: { kind: string; helperVerified?: boolean; exitCode?: number | null }[] = [];
+    const lane = { key: "aa", status: undefined as string | undefined, sessionRef: { runtime: "hc", id: registered } };
+    const sink = laneEventSink(
+      { read: async () => lane, update: async () => {} } as unknown as Registry,
+      () => {},
+      (e) => {
+        helpers.push(e);
+      },
+    );
+    const feed = async (events: Parameters<typeof sink>[0][]) => {
+      for (const e of events) await sink(e);
+    };
+    await feed(tracker.reconcile([managed(prefix + "t1"), managed(prefix + "t2", "t1")], 1));
+    await feed(tracker.apply({ seq: 2, type: "finished", terminal: prefix + "t2", data: { reason: "exited", exit_code: 0 } }));
+    expect(helpers.map((e) => [e.kind, e.helperVerified])).toEqual([
+      ["created", true],
+      ["status", true],
+      ["finished", true],
+    ]);
+    expect(helpers.at(-1)?.exitCode).toBe(0);
+    await feed(
+      tracker.apply({ seq: 3, type: "created", terminal: prefix + "t3", data: { labels: managed(prefix + "t3", "t1").labels } }),
+    );
+    lane.status = "closed";
+    await feed(tracker.apply({ seq: 4, type: "finished", terminal: prefix + "t1", data: { reason: "exited", exit_code: 0 } }));
+    expect(helpers.at(-1)).toMatchObject({ kind: "orphaned", terminal: prefix + "t3", helperVerified: true });
+    expect(helpers.filter((e) => e.kind === "orphaned")).toHaveLength(1);
+  }
+});
