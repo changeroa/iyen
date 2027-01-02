@@ -84,7 +84,7 @@ async function service({working=false,input='',maxVisibleInputChars=Infinity,cfg
 test('untrusted bot calls are not dispatched and notify the lead once per day; trusted bots dispatch',async()=>{
  const h=await service({events:false,cfg:{leadTransport:'monitor',ownerUserIds:['OWNER'],allowedChannels:['C1'],nameCallChannels:['C1'],requireMention:true,trustedBotUserIds:['RB']}});
  const sha=()=>createHash('sha256').update(JSON.stringify(h.cfg.trustedBotUserIds)).digest('hex');const before=sha();
- const bot={type:'message',user:'NB',bot_id:'B9',bot_profile:{name:'siro'},channel:'C1',ts:'5.000001',text:'이연아 확인해줘'};
+ const bot={type:'message',user:'NB',bot_id:'B9',bot_profile:{name:'helper'},channel:'C1',ts:'5.000001',text:'이연아 확인해줘'};
  await h.receive({event_id:'EvBot1',event:bot});
  await h.receive({event_id:'EvBot2',event:{...bot,ts:'6.000001',text:'<@self> 다시'}});
  const inbox=[...h.files.keys()].filter(p=>p.startsWith('/virtual/inbox/')&&p.endsWith('.json'));
@@ -92,7 +92,7 @@ test('untrusted bot calls are not dispatched and notify the lead once per day; t
  const notice=h.files.get(inbox[0]);
  assert.match(notice.id,/^botcheck-NB-\d{8}$/);
  assert.equal(notice.source,'dori-watch');
- assert.ok(notice.text.startsWith('[새 봇 수신 확인] NB (siro) https://slack.com/archives/C1/p5000001'));
+ assert.ok(notice.text.startsWith('[새 봇 수신 확인] NB (helper) https://slack.com/archives/C1/p5000001'));
  assert.equal(h.logs.filter(l=>l.startsWith('BOT_NOT_TRUSTED NB C1')).length,2);
  assert.equal(h.logs.filter(l=>l.startsWith('BOT_NOTICE ')).length,1);
  assert.equal(h.logs.some(l=>l.startsWith('INBOUND ')),false);

@@ -50,7 +50,7 @@ function openInbox(): Task[] {
     .filter(({ eventId, digestId, status, owed }) => (status === "processing" || (owed && status !== "handled")) && !finished(eventId) && !finished(digestId))
     .map(({ eventId, status, owner, text, owed }) => ({
       id: eventId,
-      line: `inbox ${eventId}: ${owed ? `보고가 빚으로 남음(${owed.missing})` : status}${owner === true && text ? `. 회장님 말씀: ${JSON.stringify(text.slice(0, 200))}` : ""}`,
+      line: `inbox ${eventId}: ${owed ? `보고가 빚으로 남음(${owed.missing})` : status}${owner === true && text ? `. 소유자 말씀: ${JSON.stringify(text.slice(0, 200))}` : ""}`,
     }));
 }
 

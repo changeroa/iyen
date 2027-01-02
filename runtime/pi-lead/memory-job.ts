@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { ownerTitle } from "../aspects/personal.mjs";
 import { readJson } from "../inbox.mjs";
 import { conversation, type Line, type Range } from "./conversation.ts";
 import { changeAsJob, type JobChange, memoryRepo, readNotes } from "./memory.ts";
@@ -10,7 +11,7 @@ import { changeAsJob, type JobChange, memoryRepo, readNotes } from "./memory.ts"
 // Claude Code puts a tool result of more than 50,000 characters into a file and shows the model its first 2KB.
 export const PAGE = 25_000;
 const DAY_MS = 86_400_000;
-const SPEAKERS = { owner: "회장님", other: "다른 사람", lead: "이연" };
+const speaker = (who: Line["speaker"]): string => ({ owner: ownerTitle(), other: "다른 사람", lead: "이연" })[who];
 
 /** The gate's range, or without a gate (run-job --force) everything since the last run. */
 export function range(env = process.env, now = Date.now()): Range {
@@ -18,8 +19,8 @@ export function range(env = process.env, now = Date.now()): Range {
   return read(env.GATE_PENDING) ?? { after: read(env.GATE_STATE)?.until ?? new Date(now - DAY_MS).toISOString() };
 }
 
-const show = ({ session, ts, item, speaker, who, text }: Line): string =>
-  `### ${SPEAKERS[speaker]} (${who})\nsession=${session} ts=${ts}${item ? ` item=${item}` : ""}\n${text}`;
+const show = ({ session, ts, item, speaker: by, who, text }: Line): string =>
+  `### ${speaker(by)} (${who})\nsession=${session} ts=${ts}${item ? ` item=${item}` : ""}\n${text}`;
 
 /** Cut at line ends where possible. A longer line is cut between characters. */
 function pages(whole: string): string[] {

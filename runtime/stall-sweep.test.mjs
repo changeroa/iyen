@@ -25,7 +25,7 @@ test('a bot message that hands off to a role, 이연 or says 할 일: 없음 is 
 });
 
 test('a trailing role-session line does not change the verdict',()=>{
- const footer='\n[role-session dev-1798093018.422089-1]';
+ const footer='\n[role-session dev-1700000000.000300-1]';
  for(const text of ['테스트 통과했습니다.',`<@${PO}> 검토 부탁드립니다.`,'정리 끝. 할 일: 없음'])
   assert.equal(run([{user:BOT,ts:ts(2),text:text+footer}]),run([{user:BOT,ts:ts(2),text}]),text);
 });
@@ -64,8 +64,8 @@ test('a turn_failed record for an unanswered mention in the ticket thread become
 });
 
 test('the thread comes from the Slack attachment or description, and the line lists every flag',()=>{
- const t=threadOf({attachments:{nodes:[{url:'https://github.com/x/y/pull/1'},{url:'https://iyen.slack.com/archives/C0THREAD/p1797391018153389'}]}});
- assert.deepEqual(t,{channel:'C0THREAD',ts:'1797391018.153389',url:'https://iyen.slack.com/archives/C0THREAD/p1797391018153389'});
+ const t=threadOf({attachments:{nodes:[{url:'https://github.com/x/y/pull/1'},{url:'https://iyen.slack.com/archives/C0THREAD/p1700000000000100'}]}});
+ assert.deepEqual(t,{channel:'C0THREAD',ts:'1700000000.000100',url:'https://iyen.slack.com/archives/C0THREAD/p1700000000000100'});
  assert.equal(threadOf({attachments:{nodes:[]},description:'none'}),null);
  assert.equal(stallLine([{id:'IYEN-1',url:'u1',reason:'r1'},{id:'IYEN-2',url:'u2',reason:'r2'}]),'[STALL] IYEN-1 u1 r1 | IYEN-2 u2 r2');
 });

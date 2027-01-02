@@ -1,18 +1,14 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { root } from "../inbox.mjs";
-import { leadPrompt } from "../lead-prompt.mjs";
+import { instructionFile, leadPrompt } from "../lead-prompt.mjs";
 import { memoryRepo, memorySection } from "./memory.ts";
 
 /** policy-sync and the owner's edits write the installed LEAD.md, so it is read where it is, not from the checkout. */
-export const rulesPath = (): string => {
-  const installed = join(root, "runtime/LEAD.md");
-  return existsSync(installed) ? installed : fileURLToPath(new URL("../LEAD.md", import.meta.url));
-};
+export const rulesPath = (): string => instructionFile("LEAD.md", join(root, "runtime/LEAD.md"));
 
 /** The Dori mode skill named in LEAD.md, where `harness/install.sh` links it. */
 const skillPath = (): string => join(homedir(), ".agents/skills/dori-mode/SKILL.md");
@@ -38,7 +34,7 @@ function skillSection(): string {
 export function leadSection(): string {
   const core = ["IDENTITY.md", "SOUL.md", "USER.md"].map((name) => readFileSync(join(root, "memory/core", name), "utf8"));
   // The duty session is a second lead with an inbox of its own. Its short rules come last and win.
-  const duty = process.env.DORI_DUTY ? [readFileSync(new URL("../DUTY.md", import.meta.url), "utf8")] : [];
+  const duty = process.env.DORI_DUTY ? [readFileSync(instructionFile("DUTY.md"), "utf8")] : [];
   return [skillSection(), leadPrompt(readFileSync(rulesPath(), "utf8")), ...core, memorySection(memoryRepo()), ...duty].join("\n\n");
 }
 

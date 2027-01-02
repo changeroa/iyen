@@ -62,7 +62,8 @@ test('without GUARDRAIL_STATE the record goes where the lead\'s command check wr
 
 test('a merge the rules do not record leaves no row', t => {
   const h = setup(t);
-  assert.equal(h.run(TOOL, ['pr', 'merge', '3', '--repo', 'iyen/skillar']).status, 0);
+  writeFileSync(h.at('other.json'), JSON.stringify({rules: [{...DENY.rules[0], resources: ['project:other']}]}));
+  assert.equal(h.run(TOOL, ['pr', 'merge', '3', '--repo', 'example-org/app'], {GUARDRAIL_RULES: h.at('other.json')}).status, 0);
   assert.equal(h.merges().length, 1);
   assert.deepEqual(h.records(), []);
 });

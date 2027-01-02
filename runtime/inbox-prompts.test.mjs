@@ -16,7 +16,7 @@ test('IYEN-338 the line reads as agreed and is once in the instructions, before 
   const text=instructions(item,'/item');
   // The owner's words follow, whole and last (IYEN-345).
   const tail=text.slice(text.indexOf(skillLine)+skillLine.length);
-  assert.match(tail,/^(\n\n(회장님 글|음성 받아쓰기) 전문[\s\S]*)?\n\n\(전문 끝\. 첨부와 답장 대상은 위 JSON에 있어요\.\)$/,item.source);
+  assert.match(tail,/^(\n\n(소유자 글|음성 받아쓰기) 전문[\s\S]*)?\n\n\(전문 끝\. 첨부와 답장 대상은 위 JSON에 있어요\.\)$/,item.source);
   assert.equal(count(item),1,item.source);
  }
 });

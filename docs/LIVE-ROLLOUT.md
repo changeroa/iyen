@@ -41,6 +41,8 @@ launchctl enable "gui/$(id -u)/com.iyen.dori.slack" && launchctl bootstrap "gui/
 
 ## 반영 전
 
+**설정이 코드보다 먼저입니다.** 사람, 채널, 주소는 코드에 없고 비공개 폴더(`$IYEN_PRIVATE_DIR`)에서 읽습니다. 반영할 커밋의 체크아웃에서 `node runtime/private-check.mjs <비공개 폴더>`를 돌려, 쓰는 기능의 설정이 빠졌다고 나오지 않을 때만 코드를 옮깁니다. 키 설명은 [private.example/README.md](../private.example/README.md)에 있습니다. 설치본 지시서를 따로 쓰는 곳은 `prompts/LEAD.md`, `DUTY.md`, `ONBOARDING.md`도 먼저 둡니다. 코드를 옮길 때 `runtime/LEAD.md`는 빼고, 옮긴 뒤 `runtime/policy-sync/lead-sync.sh`를 한 번 돌립니다. 설치본이 기본판으로 덮였으면 이 명령이 비공개판으로 되돌립니다.
+
 1. 되돌릴 사본을 만듭니다: `~/.dori/{runtime,bin,guardrail}`과 `~/.dori/cron/{bin,lib,jobs}`를 `~/.dori/backups/<날짜>`로 복사합니다. `cron/state`, `logs`, `locks`, `sessions`는 넣지 않습니다. 예약 작업이 어디까지 했는지 적힌 곳이라, 되돌리면 이미 보낸 글을 다시 보냅니다.
 2. 두 서비스의 등록 상태를 저장합니다. 반영 뒤 비교에 씁니다.
 

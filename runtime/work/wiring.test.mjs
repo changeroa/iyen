@@ -24,7 +24,7 @@ test('each messenger has its key, and only the owner and callers open a reply', 
   const body = item => received(item, cfg)?.body;
   assert.equal(messageKey(slack, 'iyen'), 'msg:slack:C1/1798600000.000100#iyen');
   assert.equal(messageKey({...slack, source: 'slack-dat', id: 'poll-T1-C1-1'}, 'iyen'), 'msg:slack:C1/1798600000.000100#iyen');
-  assert.deepEqual(body({...slack, owner: true, principal: true}), {recipient: 'iyen', sender: 'owner', posted_at: new Date(1798600000.0001 * 1000).toISOString(), reply: {title: '회장님 글에 답하기 (slack)', due_in: '2 min'}});
+  assert.deepEqual(body({...slack, owner: true, principal: true}), {recipient: 'iyen', sender: 'owner', posted_at: new Date(1798600000.0001 * 1000).toISOString(), reply: {title: '소유자 글에 답하기 (slack)', due_in: '2 min'}});
   // Owner rights in one channel do not make a guest the owner.
   assert.deepEqual([body({...slack, owner: true, mention: true}).sender, body({...slack, mention: true}).reply.due_in], ['slack:U1', '30 min']);
   assert.equal(body(slack).reply, undefined);

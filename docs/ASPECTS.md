@@ -38,6 +38,7 @@ so it can rewrite arguments, annotate results, or both.
 | a | `guardrail.principal` | `guardrail/src/principals.ts` `principal(id)` | `slack:<ID>` becomes `slack:@role` before the principal lookup |
 | a | `guardrail.channel` | `guardrail/src/principals.ts` `inChannel(principal, channel)` | a channel ID becomes its role before the per-channel level lookup |
 | a | `handoff.link` | `bin/handoff` `viewerBase(host)` | `@mac-mini` becomes the tailnet host |
+| b | `cron.file` | `cron/lib/jobs.mjs` `readJobFile(file)` | `$IYEN_PRIVATE_DIR/jobs/<job>/<name>` is read instead of a public `prompt.md` or `message.txt`; a private `job.env` is added after the public one |
 | b | `cron.discover` | `cron/lib/jobs.mjs` `findJob(roots, job)` | `$IYEN_PRIVATE_DIR/jobs` is searched after the public `cron/jobs` |
 | c | `prompt.render` | `cron/lib/jobs.mjs` `renderJobFile(text)` (job.env, prompt.md, message.txt) | `{{@role:platform}}` tokens expand; unknown tokens stay visible |
 | c | `prompt.lead` | `runtime/lead-prompt.mjs` `leadPrompt(text)` | each `<!-- private-include: prompts/lead/x.md -->...<!-- /private-include -->` block is replaced by the private file, then tokens expand |
@@ -53,7 +54,10 @@ the DUI board goes through `redact`.
 ```
 ~/.dori/private/                  # $IYEN_PRIVATE_DIR, never in git
   identity/people.json            # {"roles": {"<role>": {"<platform>": "<id>" | ["<id>", ...]}}}
-  jobs/<job>/                     # personal scheduled jobs: job.env, prompt.md, gate, message.txt
+  jobs/<job>/                     # personal scheduled jobs, and private versions of public job files
+  guardrail/principals.json       # who besides the owner has rights, and where guests may ask for work
+  guardrail/rules.json            # optional: rules used instead of guardrail/rules.json
+  prompts/{LEAD,DUTY,ONBOARDING}.md, prompts/job-system.md   # used instead of the public files of the same name
   prompts/lead/<section>.md       # personal LEAD.md sections
 ```
 
@@ -63,11 +67,14 @@ stay in `~/.dori/secrets` and 1Password.
 
 ## Failure behavior
 
-- Missing `$IYEN_PRIVATE_DIR` or `identity/people.json`: one warning on stderr (`[personal-aspect] ... personal advice is
-  a no-op`), then every advice passes values through. Core keeps running: role names reach the outside unchanged (a
-  Slack call to `@board-channel` fails with Slack's own `channel_not_found`), private jobs are not found
-  (`run-job` exits 64 as for any unknown job), and LEAD.md keeps its public fallback text.
-- Unknown role or token: left as written, so the gap is visible in the output instead of silently dropped.
+- Missing `$IYEN_PRIVATE_DIR` or `identity/people.json`: one warning on stderr (`[personal-aspect] ...
+  no role has an ID`). Core keeps running: private jobs are not found (`run-job` exits 64 as for any unknown job), and
+  LEAD.md keeps its public fallback text. No one has the owner's rights.
+- A role without an ID, or with an empty one: stderr names the setting once (`setting missing: identity/people.json
+  roles.<role>.<platform>`). Sending to it throws that message and nothing goes out; an empty ID never matches anyone. In
+  prompts and briefs the token stays as written, so the gap is visible in the output.
+- `guardrail/principals.json` missing or unusable: only the owner can approve, and guests may not ask for work anywhere. A
+  `guardrail/rules.json` that cannot be used is reported and the rules of the repository apply, which exempt no one but the owner.
 - A `people.json` that is not valid JSON: the load throws. A broken private layer is a configuration error, unlike a
   missing one.
 - A missing private include file: one warning, the public fallback inside the block stays.

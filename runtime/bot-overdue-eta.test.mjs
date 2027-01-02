@@ -109,13 +109,13 @@ test('no post, notices only, other authors or earlier posts keep the alerts (IYE
  for (const text of [
   '끝냈습니다.',
   '확인 중입니다. 결정: 아직 없습니다.',
-  '끝냈습니다.\n[role-session dev-1798093018.422089-1]',
+  '끝냈습니다.\n[role-session dev-1700000000.000300-1]',
   '착수: 다음 수정 <@U0>',
   `지연: CI 대기 ${PULL}`,
   '결정 대기 중입니다.',
   '<@U0> 착수: 다음 수정',
   '<@U0> <@U1> 지연 : CI 대기',
-  '착수: 다음 수정 <@U0>\n[role-session dev-1798093018.422089-1]',
+  '착수: 다음 수정 <@U0>\n[role-session dev-1700000000.000300-1]',
  ]) stays(post(5, text));
  stays(post(5, '<@U0> 끝냈습니다.', 'UPLAN'), post(6, '<@U0> 확인했습니다.', 'UHUMAN'));
  stays({...post(5, '착수: 시안'), files: [{id: 'F1'}]});
@@ -133,7 +133,7 @@ test('a delay after a mention renews the deadline, and a later ordinary post ans
 });
 
 test('a trailing role-session line is not part of the post', () => {
- const footer = '\n[role-session plan-1798093018.422089-1]';
+ const footer = '\n[role-session plan-1700000000.000300-1]';
  for (const text of ['<https://github.com/a/b/pull/1>', '수정했습니다.', '착수: 알림 수정 / 예상 10분']) {
   assert.equal(withoutSessionLine(text + footer), text);
   assert.equal(withoutSessionLine(text + '\n' + footer + '\n').trim(), text);

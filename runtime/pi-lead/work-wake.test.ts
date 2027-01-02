@@ -4,10 +4,12 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {test} from 'node:test';
 import {enqueue,list,readEvent} from '../inbox.mjs';
+import {idsOf} from '../aspects/personal.mjs';
 import {createDispatcher} from '../lead-dispatcher.mjs';
 import {command} from '../inbox-command.mjs';
 import {claimLease} from './lease.ts';
 
+process.env.IYEN_PRIVATE_DIR=new URL('../../private.example',import.meta.url).pathname;
 const T=Date.parse('2026-12-31T00:00:00Z'),MIN=60000;
 async function setup(t:any,first:any={}){
  const dir=await mkdtemp(join(tmpdir(),'work-wake-'));t.after(()=>rm(dir,{recursive:true,force:true}));
@@ -33,9 +35,20 @@ async function setup(t:any,first:any={}){
 test('routine bot posts are held, exact mentions and DM bypass',async t=>{
  const h=await setup(t);h.add('1');await h.at(1000);assert.equal(h.out.length,0);
  assert.equal(h.get('slack-1').wakeGate.verdict,'hold');
- h.add('2',{text:'<@U0AUWNHLELD> 확인 부탁합니다'});await h.at(2000);
+ h.add('2',{text:'<@U0TEST00037> 확인 부탁합니다'});await h.at(2000);
  assert.equal(h.out.length,1);assert.ok(h.out[0].eventId==='slack-2');await h.finish('slack-2');
  await h.at(3000);assert.equal(h.out.length,2);assert.equal(h.get('slack-1').text,'착수: 결과 전달 준비 / 예상 10분');
+});
+
+test('the lead\'s own ID comes from the settings; without one the message waits like any other and the setting is named',async t=>{
+ const before=process.env.IYEN_PRIVATE_DIR,said:string[]=[];
+ process.env.IYEN_PRIVATE_DIR=join(tmpdir(),'no-such-private-folder');t.after(()=>{process.env.IYEN_PRIVATE_DIR=before;});
+ t.mock.method(process.stderr,'write',(text:string)=>said.push(text)>0);
+ const h=await setup(t);h.add('1',{text:'착수: <@U0TEST00037> 요청 반영 / 예상 5분'});await h.at(1000);
+ assert.notEqual(h.get('slack-1').wakeGate.reason,'called');
+ assert.match(said.join(''),/setting missing: identity\/people\.json roles\.iyen\.slack/);
+ process.env.IYEN_PRIVATE_DIR=before;assert.deepEqual(idsOf('iyen','slack'),['U0TEST00037']);
+ h.add('2',{text:'착수: <@U0TEST00037> 요청 반영 / 예상 5분'});await h.at(2000);assert.equal(h.get('slack-2').wakeGate.reason,'called');
 });
 
 test('subscription errors steer a busy lead while routine bot posts remain held',async t=>{
@@ -179,7 +192,7 @@ test('turns that were open when the switch went on are only written down; a new 
 
 test('the duty to answer a message in the inbox does not wake again; once late it does, one time',async t=>{
  const cases=[['telegram',{source:'telegram',user:'OWNER',owner:true,channel:undefined,threadTs:undefined,ts:undefined,text:'이거 봐 줘'},'telegram-62-1000940','msg:telegram:62/1000940#iyen'],
-  ['slack',{text:'<@U0AUWNHLELD> 확인 부탁합니다',mention:true,ts:'5.5'},'5.5','msg:slack:C1/5.5#iyen']] as any[];
+  ['slack',{text:'<@U0TEST00037> 확인 부탁합니다',mention:true,ts:'5.5'},'5.5','msg:slack:C1/5.5#iyen']] as any[];
  for(const [name,item,id,ref] of cases)await t.test(name,async st=>{
   const h=await setup(st);h.add(id,item);await h.at(1000);assert.equal(h.out.length,1);
   const ob='reply:'+ref,more={kind:'reply',source_ref:ref};
@@ -219,7 +232,7 @@ test('a one-line start note with an estimate is the only bot post that is held',
 test('a bot post that differs from it in any way comes at once',async t=>{
  for(const text of ['착수: 본문 대조','착수: / 예상 5분','착수: 본문 대조 / 예상 5분 뒤 보고','확인했습니다. 착수: 본문 대조 / 예상 5분','착수: 본문 대조 / 예상 5분\n막혔습니다','착수: 본문 대조\n/ 예상 5분','<@UPLAN>\n착수: 본문 대조 / 예상 5분',
   '착수: 이연이가 승인한 범위 확인 / 예상 5분','착수: 리드 의견 반영 / 예상 5분','착수: 회장님 시안 반영 / 예상 5분','착수: 오빠 의견 반영 / 예상 5분','착수: 이 순서가 맞나요? / 예상 5분','<!channel> 착수: 본문 대조 / 예상 5분','착수: <!here> 본문 대조 / 예상 5분',
-  '착수: <@UDEV> <@UPLAN> 요청 반영 / 예상 5분','착수: <@UHUMAN> 요청 반영 / 예상 5분','착수: <@U0AUWNHLELD> 요청 반영 / 예상 5분',
+  '착수: <@UDEV> <@UPLAN> 요청 반영 / 예상 5분','착수: <@UHUMAN> 요청 반영 / 예상 5분','착수: <@U0TEST00037> 요청 반영 / 예상 5분',
   '진행: 본문 대조 / 예상 5분','지연: 검사는 통과했고 게시만 남음 / 예상 8분','<@UDEV> 두 항목을 수정해 주세요.','시험을 완료했습니다.',
   // What the reviews found.
   '지연: 인증 오류로 작업이 차단됐습니다 / 예상 20분','진행: <@UDEV> 수정 완료. 이연이 님, 병합해 주세요.','진행: 인증이 거부되어 작업을 진행할 수 없는 상태입니다','진행: <@UDEV> 수정 완료. 이연이 님, 병합 바랍니다.',

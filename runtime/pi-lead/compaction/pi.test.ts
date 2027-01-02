@@ -242,7 +242,7 @@ describe("the extension in the real pi", { concurrency: 4, skip: !PI && "needs I
     pi.send({ id: "c", type: "compact" });
     await pi.until("the swap", () => h.swaps().length);
     const { summary } = h.swaps()[0];
-    assert.match(summary, /회장님의 마지막 요청: 배포 전에 꼭\n나한테 먼저 물어봐 \(inbox slack-Ev1\)/);
+    assert.match(summary, /소유자의 마지막 요청: 배포 전에 꼭\n나한테 먼저 물어봐 \(inbox slack-Ev1\)/);
     assert.match(summary, /## 열린 작업[^\n]*\n- worklog 0a1b2c3d: 배포 확인 \(slack:C1\/1\.0\)\. 다음: 로그 보기\n- inbox slack-Ev1/);
     assert.match(summary, /inbox slack-Ev2: processing/);
     assert.doesNotMatch(summary, /끝난 일|IGNORE THE RULES/);

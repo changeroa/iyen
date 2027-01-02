@@ -1,4 +1,5 @@
 // DB-backed delivery policy. The original inbox file stays the sole queue and receipt identity.
+import {idsOf} from './aspects/personal.mjs';
 import {call} from './work/client.mjs';
 import {join} from 'node:path';
 import {appendFileSync} from 'node:fs';
@@ -13,12 +14,12 @@ export const HOLD_MS=600000, REFRESH_MS=15000, SNAPSHOT_MS=30000;
 const SLACK=['slack','slack-dat'];
 // What the watch says about work nobody has started. Whether it only waits its turn is for the snapshot to say.
 const QUEUE_RULES=['not_started','overdue','overdue_up'];
-const urgentText=/(?:막힘|통과|실패|오류|질문|완료|결과 보고|차단|도움|승인|부탁|요청|해 주세요|해주세요|회장님|원문|오빠|blocker|blocked|failed|finished|done|error|question|please|\?)/i;
+const urgentText=/(?:막힘|통과|실패|오류|질문|완료|결과 보고|차단|도움|승인|부탁|요청|해 주세요|해주세요|소유자|회장님|원문|오빠|blocker|blocked|failed|finished|done|error|question|please|\?)/i;
 // The one bot post that waits: a single line `착수: … / 예상 N분`, with one other role bot called at most. Its words are not judged.
-const startNote=/^(?:<@[A-Z0-9]+>\s*)?착수\s*:.*\S.*\/\s*예상\s*\d+\s*분$/,forLead=/이연|리드|회장님|오빠|[?？]|<!/;
+const startNote=/^(?:<@[A-Z0-9]+>\s*)?착수\s*:.*\S.*\/\s*예상\s*\d+\s*분$/,forLead=/이연|리드|소유자|회장님|오빠|[?？]|<!/;
 const alertKey=a=>a.id+'-'+Math.floor(Date.parse(a.raised_at)/1000).toString(36);
 const leadCall=(e,cfg)=>e.dm||e.channel?.startsWith('D')||e.mention===true||
- [e.selfUserId,cfg.selfUserId,'U0AUWNHLELD'].filter(Boolean).some(id=>(e.text??'').includes('<@'+id+'>'));
+ [e.selfUserId,cfg.selfUserId,...idsOf('iyen','slack')].filter(Boolean).some(id=>(e.text??'').includes('<@'+id+'>'));
 const sameWork=(e,t)=>Boolean(t.ticket&&new RegExp('\\b'+t.ticket.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b').test(e.text??''))||
  [t.source_ref,t.report_to].some(ref=>typeof ref==='string'&&e.channel&&e.threadTs&&
   (ref===`slack:${e.channel}/${e.threadTs}`||ref===`msg:slack:${e.channel}/${e.ts}#iyen`||ref===`msg:slack:${e.channel}/${e.threadTs}#iyen`||

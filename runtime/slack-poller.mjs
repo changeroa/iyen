@@ -50,7 +50,7 @@ export async function pollInbox({cfg,token,api,json,atomic}){
   }
  };
  if(cfg.pollOwnerDms){
-  for(const c of await readAll('conversations.list',{types:'im',exclude_archived:true},'channels'))if(cfg.ownerUserIds.includes(c.user)&&!c.is_user_deleted)channels.push(c.id);
+  for(const c of await readAll('conversations.list',{types:'im',exclude_archived:true},'channels'))if((cfg.ownerUserIds??[]).includes(c.user)&&!c.is_user_deleted)channels.push(c.id);
  }
  const threadRoots=new Map(),rootMetadata=new Map();
  for(const key of Object.keys(cursors.threads)){

@@ -4,6 +4,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { ownerTitle } from "../aspects/personal.mjs";
 import { inboxDir, itemPath, list, readJson, settings } from "../inbox.mjs";
 import { assertLeadMay } from "../lead-mode.mjs";
 import { locked } from "../slack-common.mjs";
@@ -121,7 +122,11 @@ export function sensitive(text: string): boolean {
 const SOURCE = /^\s*(?:[-*]\s*)?출처\s*[:\uFF1A].*$/gm;
 const sourceLines = (text: string): string[] => text.match(SOURCE) ?? [];
 const SOURCE_LINE = /^\s*(?:[-*]\s*)?출처\s*[:\uFF1A]/;
-const OWNER_LINE = /^\s*(?:[-*]\s*)?출처\s*[:\uFF1A]\s*회장님 말씀 /;
+// Lines saved under an earlier title stay protected, whatever the owner is called now.
+const ownerLine = (line: string): boolean => {
+  const said = /^\s*(?:[-*]\s*)?출처\s*[:\uFF1A]\s*(.*)$/.exec(line)?.[1] ?? "";
+  return ["소유자", "회장님", ownerTitle()].some((title) => said.startsWith(`${title} 말씀 `));
+};
 
 /** Every quote of the owner in a file, with the text it stands under: the lines since the last blank or 출처 line. */
 function quoted(content: string): { line: string; body: string }[] {
@@ -131,7 +136,7 @@ function quoted(content: string): { line: string; body: string }[] {
   for (const line of content.replace(/^---\n[\s\S]*?\n---\n/, "").split("\n")) {
     if (SOURCE_LINE.test(line)) {
       sources = true;
-      if (OWNER_LINE.test(line)) found.push({ line: line.trim(), body: body.join("\n") });
+      if (ownerLine(line)) found.push({ line: line.trim(), body: body.join("\n") });
       continue;
     }
     if (sources || !line.trim()) body = [];
@@ -154,11 +159,12 @@ function carry(text: string, quotes: { line: string; body: string }[]): string {
   }
   return lines.join("\n");
 }
-const WRITERS = {
-  owner: "회장님 메시지를 보고 정리함(말씀 그대로가 아님)",
-  other: "다른 사람의 글(회장님 말씀 아님)",
-  lead: "이연의 글(회장님 말씀 아님)",
-};
+const writer = (speaker: Line["speaker"]): string =>
+  ({
+    owner: `${ownerTitle()} 메시지를 보고 정리함(말씀 그대로가 아님)`,
+    other: `다른 사람의 글(${ownerTitle()} 말씀 아님)`,
+    lead: `이연의 글(${ownerTitle()} 말씀 아님)`,
+  })[speaker];
 
 /** The line a source becomes. Who said it comes from the session and the inbox, never from the job. */
 async function sourceLine({ by, session, ts, item, quote }: Source): Promise<string> {
@@ -167,12 +173,12 @@ async function sourceLine({ by, session, ts, item, quote }: Source): Promise<str
   const at = (line: { item?: string }) => `(세션 ${session}, ${ts}${line.item ? `, ${line.item}` : ""})`;
   if (by !== "owner") {
     if (new Set(lines.map(({ speaker }) => speaker)).size > 1) throw new Error("this entry holds several messages: name the item");
-    return `  - 출처: ${WRITERS[lines[0].speaker]} ${at(lines[0])}`;
+    return `  - 출처: ${writer(lines[0].speaker)} ${at(lines[0])}`;
   }
   if (!quote || quote.length > 500) throw new Error("the owner's words need a quote of at most 500 characters");
   const said = lines.find((line) => line.speaker === "owner" && says(line.text, quote));
   if (!said) throw new Error("the owner did not write this there. Quote whole sentences exactly, not words the owner passes on, or use by: other");
-  return `  - 출처: 회장님 말씀 "${quote.replace(/\s+/g, " ").trim()}" ${at(said)}`;
+  return `  - 출처: ${ownerTitle()} 말씀 "${quote.replace(/\s+/g, " ").trim()}" ${at(said)}`;
 }
 
 async function jobChange(repo: string, change: JobChange): Promise<Change> {
@@ -193,7 +199,7 @@ async function jobChange(repo: string, change: JobChange): Promise<Change> {
   const carried = merged.flatMap(quoted);
   const added = await Promise.all(sources.map(sourceLine));
   const lines = [
-    ...[...kept, ...merged.flatMap(sourceLines).filter((line) => !OWNER_LINE.test(line))].filter((line) => !text.includes(line)),
+    ...[...kept, ...merged.flatMap(sourceLines).filter((line) => !ownerLine(line))].filter((line) => !text.includes(line)),
     ...added,
     ...(from.length ? [`  - 출처: ${merge ? "합친 기억" : "기억 대조"} ${from.join(", ")}`] : []),
   ];
@@ -214,7 +220,7 @@ async function jobChange(repo: string, change: JobChange): Promise<Change> {
  * rewrite that text, and no quote appears, disappears or changes except through a checked source.
  */
 function keepQuotes(before: ReturnType<typeof quoted>, after: ReturnType<typeof quoted>, carried: ReturnType<typeof quoted>, added: string[]): void {
-  const fresh = added.filter((line) => OWNER_LINE.test(line)).map((line) => line.trim());
+  const fresh = added.filter((line) => ownerLine(line)).map((line) => line.trim());
   const same = (a: { line: string; body: string }, b: { line: string; body: string }) => a.line === b.line && a.body === b.body;
   const lost = before.find((b) => !after.some((a) => (fresh.length ? a.line === b.line : same(a, b))));
   const made = after.find((a) => ![...before, ...carried].some((b) => b.line === a.line) && !fresh.includes(a.line));

@@ -46,7 +46,7 @@ export function received(item, cfg) {
   if (!subject) return null;
   const owner = fromOwner(item), app = item.source.replace('slack-dat', 'slack');
   // What the owner writes on the board waits its turn in the queue; the messengers go to the lead at once.
-  const reply = owner ? {title: `회장님 글에 답하기 (${app})`, due_in: app === 'dui' ? '30 min' : '2 min'} :
+  const reply = owner ? {title: `소유자 글에 답하기 (${app})`, due_in: app === 'dui' ? '30 min' : '2 min'} :
     called(item) ? {title: `부른 글에 답하기 (${app})`, due_in: '30 min'} : null;
   return event('message.received', subject, receiver, item.receivedAt ?? item.at, {
     recipient: actor, sender: owner ? 'owner' : `${app}:${item.user ?? item.userKey ?? '?'}`, posted_at: iso(postedAt(item)), ...(reply ? {reply} : {}),

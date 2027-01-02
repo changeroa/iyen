@@ -6,6 +6,8 @@ import type { Approval, Principal, Result, Rule, Violation } from "./model.ts";
 import { classifyArgv, classifyShell, type Classified } from "./classify.ts";
 import { decide } from "./decide.ts";
 import { foldApprovals } from "./approvals.ts";
+import { privateFile, warn } from "../../runtime/aspects/personal.mjs";
+import { validateRule } from "./rules-source.ts";
 
 export const RULES_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "rules.json");
 
@@ -23,8 +25,23 @@ export function appendJsonl(file: string, row: object): void {
   fs.appendFileSync(file, JSON.stringify(row) + "\n", { mode: 0o600 });
 }
 
-export function loadRules(file = process.env.GUARDRAIL_RULES || RULES_FILE): Rule[] {
-  return JSON.parse(fs.readFileSync(file, "utf8")).rules as Rule[];
+const readRules = (file: string): Rule[] => JSON.parse(fs.readFileSync(file, "utf8")).rules as Rule[];
+
+// GUARDRAIL_RULES, else the private layer's guardrail/rules.json, else the rules of this repository. Those exempt no one
+// but the owner, so a private file that is missing or broken never lets more through.
+export function loadRules(file = process.env.GUARDRAIL_RULES): Rule[] {
+  if (file) return readRules(file);
+  const own = privateFile("guardrail/rules.json");
+  if (own) {
+    try {
+      const rules = readRules(own).map((rule) => validateRule(rule, own));
+      if (rules.length) return rules;
+      warn(`${own} has no rules; using the rules of this repository`);
+    } catch (error) {
+      warn(`${own} cannot be used (${(error as Error).message}); using the rules of this repository`);
+    }
+  }
+  return readRules(RULES_FILE);
 }
 
 // GitHub "owner/name" of the git checkout at dir, or undefined outside one.
@@ -99,7 +116,7 @@ export function explain(vs: Verdict[]): string {
     .map((v) => {
       const head = `guardrail: ${v.action} ${v.resource.id} → ${v.result.message}`;
       return v.result.effect === "require-approval"
-        ? `${head}\n  회장님(또는 승우님) 승인이 필요합니다. Slack 스레드에서 결정을 요청하고, 이연이가 \`guardrail approve\`로 그 메시지 링크를 기록한 뒤 다시 실행하세요.`
+        ? `${head}\n  소유자(또는 규칙이 정한 승인자) 승인이 필요합니다. Slack 스레드에서 결정을 요청하고, 이연이가 \`guardrail approve\`로 그 메시지 링크를 기록한 뒤 다시 실행하세요.`
         : head;
     })
     .join("\n");

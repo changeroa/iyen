@@ -8,7 +8,7 @@ import {atomic, json} from '../../runtime/slack-common.mjs';
 const roots = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, {recursive: true, force: true}); });
 const channel = 'C0TEST';
-const ts = '1797672882.904879';
+const ts = '1700000000.000100';
 const result = {text: 'Review', gate: {since: 'next', posted: {item: 'date'}}};
 
 async function fixture() {

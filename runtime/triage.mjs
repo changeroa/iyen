@@ -82,7 +82,7 @@ export function skipReason(e,{ownerTexts=[],ownerIds=[],userIds}={}){
  if(!e.user||!userIds.includes(e.user))return 'sender_not_listed';
  if(e.files?.length)return 'has_files';
  if(!text.trim())return 'no_text';
- if(/^\s*(?:>|&gt;)/m.test(text)||/회장님|오빠|원문/.test(text)||ownerIds.some(id=>text.includes('<@'+id))||repeats(text,ownerTexts))return 'may_quote_owner';
+ if(/^\s*(?:>|&gt;)/m.test(text)||/소유자|회장님|오빠|원문/.test(text)||ownerIds.some(id=>text.includes('<@'+id))||repeats(text,ownerTexts))return 'may_quote_owner';
  return null;
 }
 

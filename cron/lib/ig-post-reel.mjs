@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Publish today's @fomodang Reel through the official Instagram API (Instagram Login).
+// Publish today's queued Reel through the official Instagram API (Instagram Login).
 // Usage: ig-post-reel.mjs post [--dry-run] [--date YYYY-MM-DD]
 //        ig-post-reel.mjs refresh            (refresh long-lived token if older than 7 days)
 //        ig-post-reel.mjs check              (token + account + publishing limit, no writes)
@@ -18,9 +18,9 @@ const QUEUE = `${iyenHome()}/state/fomodang-ig-queue.json`;
 const OP_ITEM = 'Fomodang Instagram API';
 // New Meta apps only get unified login: a never-expiring system user token on graph.facebook.com.
 const GRAPH = 'https://graph.facebook.com/v23.0';
-const CF_ACC = '8277c1acc712e4a9d00479255015c200';
-const BUCKET = 'fomodang-ig-temp';
-const R2_PUBLIC = 'https://pub-0eab8e2cfffe4b1e8bfaf02eaee3e306.r2.dev';
+// The Cloudflare R2 bucket the video waits in while Instagram fetches it, from the job's private job.env.
+const R2_SETTINGS = ['IG_R2_ACCOUNT_ID', 'IG_R2_BUCKET', 'IG_R2_PUBLIC_URL'];
+const [CF_ACC, BUCKET, R2_PUBLIC] = R2_SETTINGS.map((name) => process.env[name]);
 
 const args = process.argv.slice(2);
 const cmd = args[0];
@@ -146,6 +146,9 @@ async function post() {
     interrupted = q.items.filter((i) => i.status === 'publishing').map((i) => `${i.date} ${i.time ?? ''} ${i.title}`);
   }
   if (!item) out({ ok: true, skip: true, reason: `no pending item due by ${slotLimit} on ${date}`, interrupted });
+  // Before the item is touched, so that it stays pending.
+  const missing = R2_SETTINGS.filter((name) => !process.env[name]);
+  if (missing.length) out({ ok: false, error: `setting missing: ${missing.join(', ')} in the private jobs/fomodang-ig-reels/job.env` }, 1);
   const key = `${date}-${item.youtubeId}-${Date.now()}.mp4`;
   const fail = (e) => {
     if (!dry) { item.status = 'failed'; item.reason = String(e.message ?? e); saveQueue(q); }

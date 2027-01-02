@@ -41,3 +41,28 @@ test('a gate copied out of the repository still finds its code', () => {
   expect(r.stderr).toBe('');
   expect(r.stdout).toContain('[disk-guard]');
 });
+
+test('private files of a public job are used: message, added settings and the rules every job gets', () => {
+  const state = temp(), job = join(state, 'cron/jobs/check'), own = join(state, 'private/jobs/check');
+  for (const dir of [job, own, join(state, 'cron/bin'), join(state, 'private/prompts')]) mkdirSync(dir, {recursive: true});
+  symlinkSync(node, join(state, 'cron/bin/node'));
+  writeFileSync(join(job, 'job.env'), 'KIND=static\nTARGET=\nWORKDIR=$IYEN_DIR\n');
+  writeFileSync(join(job, 'message.txt'), 'public');
+  writeFileSync(join(own, 'message.txt'), 'private');
+  writeFileSync(join(own, 'job.env'), 'KIND=command\nTHREAD=1.2\nCMD=(echo "added $THREAD")\n');
+  const env = {...process.env, IYEN_HOME: state, IYEN_PRIVATE_DIR: join(state, 'private')};
+  const run = () => {
+    expect(spawnSync('/bin/bash', [join(repo, 'cron/bin/run-job'), 'check'], {encoding: 'utf8', env}).status).toBe(0);
+    const logs = join(state, 'cron/logs/check'), out = readdirSync(logs).filter(name => name.endsWith('.out')).sort().at(-1);
+    const text = readFileSync(join(logs, out), 'utf8').trim();
+    rmSync(logs, {recursive: true});
+    return text;
+  };
+  expect(run()).toBe('added 1.2');
+  rmSync(join(own, 'job.env'));
+  expect(run()).toBe('private');
+  const system = () => spawnSync(node, [join(repo, 'cron/lib/jobs.mjs'), 'system'], {encoding: 'utf8', env}).stdout.trim();
+  expect(system()).toBe(join(repo, 'cron/lib/job-system.md'));
+  writeFileSync(join(state, 'private/prompts/job-system.md'), 'x');
+  expect(system()).toBe(join(state, 'private/prompts/job-system.md'));
+});
